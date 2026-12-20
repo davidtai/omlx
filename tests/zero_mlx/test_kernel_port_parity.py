@@ -13,7 +13,11 @@ import sys
 
 import mlx.core as mx
 import numpy as np
-import pytest
+
+try:
+    import pytest
+except ImportError:  # run as a script on a box venv without pytest
+    pytest = None
 
 from omlx.custom_kernels.attention import fast as attention_fast
 from omlx.custom_kernels.quant_matmul import fast as quant_fast
@@ -271,8 +275,6 @@ def _available() -> bool:
     )
 
 
-@pytest.mark.slow
-@pytest.mark.skipif(not _available(), reason="needs Metal and the native kernels")
 def test_kernel_port_parity():
     failures = [row for row in run_cases() if row[3] == "FAIL"]
     assert failures == []
@@ -290,3 +292,9 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+if pytest is not None:
+    test_kernel_port_parity = pytest.mark.slow(
+        pytest.mark.skipif(not _available(), reason="needs Metal and the native kernels")(test_kernel_port_parity)
+    )
