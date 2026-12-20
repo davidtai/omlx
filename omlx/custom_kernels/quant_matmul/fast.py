@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import platform
 import re
@@ -10,11 +11,19 @@ from typing import Any
 
 import mlx.core as mx
 
+from .. import _metal_port
 from .._loader import load_extension
 from .._loader import native_stream_kwargs as _native_stream_kwargs
 
 logger = logging.getLogger(__name__)
-_ext, _IMPORT_ERROR = load_extension(__package__, Path(__file__).parent)
+_DIR = Path(__file__).parent
+_ext, _IMPORT_ERROR = load_extension(__package__, _DIR)
+
+_MOE_WEIGHTED_SUM_FILE = "affine_quantized.h"
+# The tiled kernel uses no helper of its file, so its port has no header.
+_PORTED_KERNELS = {
+    "moe_weighted_sum": (_MOE_WEIGHTED_SUM_FILE, ("moe_weighted_sum_tiled",), False),
+}
 
 
 def is_native_available() -> bool:
@@ -27,6 +36,15 @@ def import_error() -> Exception | None:
 
 def has_symbol(name: str) -> bool:
     return hasattr(_ext, name)
+
+
+def has_kernel(name: str) -> bool:
+    """True when ``name`` runs natively or through its ``metal_kernel`` port."""
+    if has_symbol(name):
+        return True
+    return name in _PORTED_KERNELS and _metal_port.sources_present(
+        _DIR, *_PORTED_KERNELS[name]
+    )
 
 
 def share_command_queue(stream) -> int | None:
@@ -343,7 +361,82 @@ def moe_weighted_sum(
             scores,
             **_native_stream_kwargs(stream),
         )
-    raise RuntimeError("moe_weighted_sum native kernel is unavailable")
+    return _port_moe_weighted_sum(x_sorted, inv_order, scores, stream=stream)
+
+
+_MOE_WEIGHTED_SUM_TOP_KS = (4, 6, 8, 10, 16)
+
+_MOE_WEIGHTED_SUM_PROLOGUE = """\
+  uint token = threadgroup_position_in_grid.x;
+  uint lid = thread_index_in_threadgroup;
+"""
+
+
+@functools.cache
+def _moe_weighted_sum_kernel():
+    kernel = "moe_weighted_sum_tiled"
+    return mx.fast.metal_kernel(
+        name="omlx_" + kernel,
+        input_names=["x_sorted", "inv_order", "scores", "tokens", "D"],
+        output_names=["y"],
+        source=_MOE_WEIGHTED_SUM_PROLOGUE
+        + _metal_port.kernel_body(_DIR, _MOE_WEIGHTED_SUM_FILE, kernel),
+    )
+
+
+def _port_moe_weighted_sum(
+    x_sorted: mx.array,
+    inv_order: mx.array,
+    scores: mx.array,
+    *,
+    stream=None,
+) -> mx.array:
+    if (
+        x_sorted.ndim != 3
+        or x_sorted.shape[-2] != 1
+        or x_sorted.dtype not in (mx.float16, mx.bfloat16)
+        or scores.ndim < 2
+        or scores.shape[-1] not in _MOE_WEIGHTED_SUM_TOP_KS
+        or scores.dtype != mx.float32
+        or inv_order.ndim != 1
+        or inv_order.dtype != mx.uint32
+        or x_sorted.shape[0] != scores.size
+        or inv_order.size != scores.size
+    ):
+        raise ValueError(
+            "[quant_matmul.moe_weighted_sum] unsupported shape: "
+            f"{x_sorted.shape}, {inv_order.shape}, {scores.shape}."
+        )
+    threads = 256
+    topk = scores.shape[-1]
+    tokens = scores.size // topk
+    hidden = x_sorted.shape[-1]
+    key = ("moe_weighted_sum", str(x_sorted.dtype), topk)
+    if _metal_port.failed(key):
+        raise RuntimeError("moe_weighted_sum metal_kernel port failed")
+    (y,) = _moe_weighted_sum_kernel()(
+        inputs=[
+            x_sorted,
+            inv_order,
+            scores,
+            mx.array(tokens, dtype=mx.int32),
+            mx.array(hidden, dtype=mx.int32),
+        ],
+        template=[
+            ("T", x_sorted.dtype),
+            ("S", mx.float32),
+            ("TOPK", topk),
+            ("THREADS", threads),
+        ],
+        grid=(tokens * threads, 1, 1),
+        threadgroup=(threads, 1, 1),
+        output_shapes=[scores.shape[:-1] + (hidden,)],
+        output_dtypes=[x_sorted.dtype],
+        stream=_native_stream_kwargs(stream)["stream"],
+    )
+    if not _metal_port.prove(key, y):
+        raise RuntimeError("moe_weighted_sum metal_kernel port failed")
+    return y
 
 
 def moe_weighted_sum_top_ks() -> tuple[int, ...]:

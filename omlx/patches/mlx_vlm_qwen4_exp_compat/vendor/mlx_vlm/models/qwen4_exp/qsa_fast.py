@@ -802,9 +802,7 @@ def _native_indexer_scores(
     try:
         from omlx.custom_kernels.sparse_index import fast
 
-        if not fast.is_native_available() or not fast.has_symbol(
-            "qsa_indexer_scores"
-        ):
+        if not fast.has_kernel("qsa_indexer_scores"):
             _NATIVE_QSA_SCORE_DISABLED = True
             return None
         # The caller's [B,M,H,D] view transposes back to the GEMM-friendly
@@ -851,9 +849,7 @@ def _native_topk_indices(scores: mx.array, topk: int) -> mx.array | None:
     try:
         from omlx.custom_kernels.sparse_index import fast
 
-        if not fast.is_native_available() or not fast.has_symbol(
-            "qsa_topk_indices"
-        ):
+        if not fast.has_kernel("qsa_topk_indices"):
             _NATIVE_QSA_TOPK_DISABLED = True
             return None
         indices = fast.qsa_topk_indices(scores, topk=topk).astype(mx.int32)
@@ -903,9 +899,7 @@ def _native_sparse_gqa_attention(
     try:
         from omlx.custom_kernels.attention import fast
 
-        if not fast.is_native_available() or not fast.has_symbol(
-            "sparse_gqa_attention"
-        ):
+        if not fast.has_kernel("sparse_gqa_attention"):
             _NATIVE_QSA_MAIN_DISABLED = True
             return None
         native_blocks = mx.contiguous(selected_blocks.astype(mx.uint32)[:, None])
@@ -1006,13 +1000,7 @@ def _decode_qsa_sdpa(
     try:
         from omlx.custom_kernels.attention import fast
 
-        extension = getattr(fast, "_ext", None)
-        supported = getattr(extension, "sdpa_decode_supported", None)
-        if (
-            bool(getattr(fast, "NATIVE_AVAILABLE", False))
-            and supported is not None
-            and bool(supported(queries, keys, values))
-        ):
+        if fast.sdpa_decode_supported(queries, keys, values):
             return fast.sdpa_decode(
                 queries,
                 keys,
@@ -1230,9 +1218,7 @@ def contiguous_causal_gathered_qsa(
             try:
                 from omlx.custom_kernels.attention import fast
 
-                if fast.is_native_available() and fast.has_symbol(
-                    "sparse_gqa_attention"
-                ):
+                if fast.has_kernel("sparse_gqa_attention"):
                     query_chunk = max(
                         query_chunk, _native_causal_query_chunk(key_tokens)
                     )

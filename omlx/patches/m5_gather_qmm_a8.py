@@ -72,6 +72,7 @@ import threading
 import mlx.core as mx
 import mlx.nn as nn
 
+from ..custom_kernels._metal_port import read_mlx_headers
 from . import m5_gather_qmm_nax as _nax
 from .m5_gather_qmm import _swiglu_limit
 from .mlx_lm_mtp.batch_generator import _mtp_language_model, _mtp_module
@@ -741,9 +742,7 @@ def _get_kernel():
     with _lock:
         if _kernel is not None or _kernel_failed:
             return _kernel
-        mlx_src = _nax._read_mlx_headers(
-            _nax._MLX_MM_HEADERS + _nax._MLX_OPS_HEADERS
-        )
+        mlx_src = read_mlx_headers(_nax._MLX_MM_HEADERS + _nax._MLX_OPS_HEADERS)
         if mlx_src is None:
             _kernel_failed = True
             logger.warning("mlx kernel headers not found; A8 gather disabled")
