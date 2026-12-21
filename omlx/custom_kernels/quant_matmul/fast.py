@@ -20,9 +20,23 @@ _DIR = Path(__file__).parent
 _ext, _IMPORT_ERROR = load_extension(__package__, _DIR)
 
 _MOE_WEIGHTED_SUM_FILE = "affine_quantized.h"
+_QMM_FILE = "affine_qmm.metal"
+_QMM_NAX_FILE = "affine_qmm_nax.metal"
+# The qmm kernels are macros of bits; the classic one has a kernel per group
+# size, the NAX one takes it as a parameter.
+_QMM_KERNELS = {
+    64: "qwen35_q##bits##_affine_qmm_t",
+    128: "qwen35_q##bits##_affine_qmm128_t",
+}
+_QMM_NAX_KERNEL = "qwen35_q##bits##_affine_qmm##suffix##_t_nax"
+_QMM_BITS = (2, 4, 5, 6, 8)
 # The tiled kernel uses no helper of its file, so its port has no header.
 _PORTED_KERNELS = {
     "moe_weighted_sum": (_MOE_WEIGHTED_SUM_FILE, ("moe_weighted_sum_tiled",), False),
+    **{
+        f"affine_q{bits}_qmm_t": (_QMM_FILE, tuple(_QMM_KERNELS.values()))
+        for bits in _QMM_BITS
+    },
 }
 
 
@@ -84,8 +98,13 @@ def qmm_supports_group_size(group_size: int) -> bool:
     gs=64 always works (the pre-group_size builds are gs=64-only).  Other
     group sizes require the rebuilt binding; routing a gs=128 layer through
     an old build would silently run the gs=64 kernel on gs=128 data.
+    Without the native qmm, the ports run gs=64 and gs=128.
     """
-    return group_size == 64 or _EXT_HAS_QMM_GROUP_SIZE
+    return (
+        group_size == 64
+        or _EXT_HAS_QMM_GROUP_SIZE
+        or (group_size in _QMM_KERNELS and not has_symbol("affine_q4_qmm_t"))
+    )
 
 
 _NAX_ARCH_RE = re.compile(r"applegpu_g(\d+)([a-z])")
@@ -191,9 +210,10 @@ def is_nax_available() -> bool:
 
 
 def nax_qmm_kernels_built() -> bool:
-    if not _EXT_HAS_NAX:
-        return False
-    return bool(_ext.nax_qmm_kernels_built())
+    if _EXT_HAS_NAX:
+        return bool(_ext.nax_qmm_kernels_built())
+    # Without the native qmm, the port compiles the NAX kernels at runtime.
+    return not has_symbol("affine_q4_qmm_t") and _port_nax_sources_present()
 
 
 def _qmm_use_nax() -> bool:
@@ -244,7 +264,9 @@ def affine_q2_qmm_t(
             **_qmm_group_size_kwargs(group_size),
             **_native_stream_kwargs(stream),
         )
-    raise RuntimeError("affine_q2_qmm_t native kernel is unavailable")
+    if not has_kernel("affine_q2_qmm_t"):
+        raise RuntimeError("affine_q2_qmm_t kernel is unavailable")
+    return _port_qmm(2, x, weight, scales, biases, variant, group_size, stream)
 
 
 # mlx: with more 64x64 output tiles than this, the NAX qmm does not split K.
@@ -271,8 +293,8 @@ def _affine_qmm_t(
     stream,
 ) -> mx.array:
     name = f"affine_q{bits}_qmm_t"
-    if not has_symbol(name):
-        raise RuntimeError(f"{name} native kernel is unavailable")
+    if not has_kernel(name):
+        raise RuntimeError(f"{name} kernel is unavailable")
     if _stock_nax_qmm_matches(x, weight):
         return mx.quantized_matmul(
             x,
@@ -283,6 +305,8 @@ def _affine_qmm_t(
             bits=bits,
             **_native_stream_kwargs(stream),
         )
+    if not has_symbol(name):
+        return _port_qmm(bits, x, weight, scales, biases, variant, group_size, stream)
     return getattr(_ext, name)(
         x,
         weight,
@@ -345,6 +369,218 @@ def affine_q8_qmm_t(
     stream=None,
 ) -> mx.array:
     return _affine_qmm_t(8, x, weight, scales, biases, variant, group_size, stream)
+
+
+# affine_qmm_variant() in affine_qmm.cpp: (bm, bk, bn), 2 x 2 simdgroups.
+_QMM_TILES = (
+    (32, 32, 32),
+    (32, 64, 32),
+    (32, 64, 64),
+    (64, 64, 64),
+    (16, 64, 64),
+    (64, 64, 128),
+    (128, 64, 64),
+    (128, 64, 32),
+    (64, 32, 64),
+    (128, 32, 64),
+)
+
+# affine_qmm_nax_variant(): (bm, bk, bn, wm, wn) of each NAX_QMM_VARIANTS.
+_QMM_NAX_TILES = (
+    (64, 64, 64, 2, 2),
+    (32, 64, 64, 2, 2),
+    (128, 64, 64, 2, 2),
+    (64, 64, 128, 2, 2),
+    (64, 32, 64, 2, 2),
+    (64, 64, 64, 4, 1),
+)
+
+_QMM_PROLOGUE = """\
+  uint3 tid = threadgroup_position_in_grid;
+  uint lid = thread_index_in_threadgroup;
+  uint simd_gid = simdgroup_index_in_threadgroup;
+  uint simd_lid = thread_index_in_simdgroup;
+"""
+
+# nax_qmm_runtime_ok of affine_qmm.cpp: a failed NAX launch moves the process
+# to the classic kernels.
+_port_nax_qmm_ok = True
+
+
+@functools.cache
+def _port_nax_sources_present() -> bool:
+    return _metal_port.sources_present(_DIR, _QMM_NAX_FILE, (_QMM_NAX_KERNEL,))
+
+
+@functools.cache
+def _port_nax_ready() -> bool:
+    """is_nax_available() and nax_qmm_kernels_built() of the port."""
+    return _nax_available_fallback() and _port_nax_sources_present()
+
+
+def _port_qmm_nax_kwargs(bits: int) -> dict[str, object]:
+    # _qmm_nax_kwargs() with _qmm_use_nax() for the port.
+    if bits == 2:
+        return {}
+    return {"use_nax": _port_nax_ready(), "nax_variant": QMM_NAX_VARIANT}
+
+
+@functools.cache
+def _qmm_kernel(filename: str, kernel: str):
+    return mx.fast.metal_kernel(
+        name="omlx_" + kernel.replace("#", ""),
+        input_names=["w", "scales", "biases", "x", "K", "N", "M"],
+        output_names=["y"],
+        source=_QMM_PROLOGUE + _metal_port.kernel_body(_DIR, filename, kernel),
+        header=_metal_port.kernel_header(_DIR, filename),
+    )
+
+
+def _port_qmm(
+    bits: int,
+    x: mx.array,
+    weight: mx.array,
+    scales: mx.array,
+    biases: mx.array,
+    variant: int,
+    group_size: int,
+    stream,
+) -> mx.array:
+    y = _port_affine_qmm_t(
+        x,
+        weight,
+        scales,
+        biases,
+        bits,
+        variant,
+        group_size=group_size,
+        **_port_qmm_nax_kwargs(bits),
+        stream=stream,
+    )
+    if y is not None:
+        return y
+    # Stock mlx computes the same product (to rounding) when the port fails.
+    return mx.quantized_matmul(
+        x,
+        weight,
+        scales,
+        biases,
+        group_size=group_size,
+        bits=bits,
+        **_native_stream_kwargs(stream),
+    )
+
+
+def _port_affine_qmm_t(
+    x: mx.array,
+    weight: mx.array,
+    scales: mx.array,
+    biases: mx.array,
+    bits: int,
+    variant: int = 8,
+    use_nax: bool = False,
+    nax_variant: int = 0,
+    group_size: int = 64,
+    *,
+    stream=None,
+) -> mx.array | None:
+    """``affine_qmm_t`` of affine_qmm.cpp; None when the kernel failed."""
+    global _port_nax_qmm_ok
+    op = f"[quant_matmul.affine_q{bits}_qmm_t]"
+    if not 0 <= variant < len(_QMM_TILES):
+        raise ValueError(f"Unsupported affine qmm variant {variant}.")
+    if bits not in _QMM_BITS:
+        raise ValueError(f"{op} unsupported bits.")
+    if group_size not in _QMM_KERNELS:
+        raise ValueError(f"{op} unsupported group_size {group_size}.")
+    if x.ndim < 2 or weight.ndim != 2 or scales.ndim != 2 or biases.ndim != 2:
+        raise ValueError(
+            f"{op} expected x [...,K], packed weight, scales/biases "
+            f"[N,K/{group_size}], got {x.shape}, {weight.shape}, "
+            f"{scales.shape}, {biases.shape}."
+        )
+    K, N = x.shape[-1], weight.shape[0]
+    if (
+        K <= 0
+        or N <= 0
+        or K % group_size != 0
+        or weight.shape[1] <= 0
+        or weight.shape[1] * 32 != K * bits
+        or scales.shape != (N, K // group_size)
+        or biases.shape != scales.shape
+    ):
+        raise ValueError(
+            f"{op} incompatible shapes: {x.shape}, {weight.shape}, "
+            f"{scales.shape}, {biases.shape}."
+        )
+    if x.dtype not in (mx.float16, mx.bfloat16):
+        raise ValueError(f"{op} expected float16 or bfloat16 input, got {x.dtype}.")
+    if weight.dtype != mx.uint32 or scales.dtype != x.dtype or biases.dtype != x.dtype:
+        raise ValueError(
+            f"{op} expected uint32 weight and scale/bias dtype {x.dtype}, got "
+            f"{weight.dtype}, {scales.dtype}, {biases.dtype}."
+        )
+    bm, bk, bn = _QMM_TILES[variant]
+    if x.size <= 0 or K % bk != 0 or N % bn != 0:
+        raise ValueError("[quant_matmul.affine_qmm_t] unsupported shape.")
+    M = x.size // K
+    # Demoted, as natively, when the NAX tile does not fit or NAX is absent.
+    nax = use_nax and _port_nax_ready() and _port_nax_qmm_ok
+    if nax:
+        if nax_variant not in NAX_QMM_VARIANTS:
+            raise ValueError(f"Unsupported affine qmm NAX variant {nax_variant}.")
+        nbm, nbk, nbn, wm, wn = _QMM_NAX_TILES[nax_variant]
+        nax = K % nbk == 0 and N % nbn == 0
+    if nax and bits == 2:
+        # affine_qmm_nax.metal has no 2-bit kernel: the native lookup fails
+        # and moves the process to the classic kernels.
+        _port_nax_qmm_ok = nax = False
+    inputs = [
+        weight,
+        scales,
+        biases,
+        x,
+        mx.array(K, dtype=mx.int32),
+        mx.array(N, dtype=mx.int32),
+        mx.array(M, dtype=mx.int32),
+    ]
+    out = {
+        "output_shapes": [x.shape[:-1] + (N,)],
+        "output_dtypes": [x.dtype],
+        "stream": _native_stream_kwargs(stream)["stream"],
+    }
+    if nax:
+        (y,) = _qmm_kernel(_QMM_NAX_FILE, _QMM_NAX_KERNEL)(
+            inputs=inputs,
+            template=[
+                ("T", x.dtype),
+                ("BM", nbm),
+                ("BK", nbk),
+                ("BN", nbn),
+                ("WM", wm),
+                ("WN", wn),
+                ("bits", bits),
+                ("group_size", group_size),
+            ],
+            grid=((N + nbn - 1) // nbn * 32, (M + nbm - 1) // nbm * wm, wn),
+            threadgroup=(32, wm, wn),
+            **out,
+        )
+        key = ("affine_qmm_t_nax", bits, group_size, str(x.dtype), nax_variant)
+        if _metal_port.prove(key, y):
+            return y
+        _port_nax_qmm_ok = False
+    key = ("affine_qmm_t", bits, group_size, str(x.dtype), variant)
+    if _metal_port.failed(key):
+        return None
+    (y,) = _qmm_kernel(_QMM_FILE, _QMM_KERNELS[group_size])(
+        inputs=inputs,
+        template=[("T", x.dtype), ("BM", bm), ("BK", bk), ("BN", bn), ("bits", bits)],
+        grid=((N + bn - 1) // bn * 32, (M + bm - 1) // bm * 2, 2),
+        threadgroup=(32, 2, 2),
+        **out,
+    )
+    return y if _metal_port.prove(key, y) else None
 
 
 def moe_weighted_sum(

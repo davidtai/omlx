@@ -28,6 +28,10 @@ from omlx.custom_kernels.sparse_index import fast as index_fast
 HEADS, KV_HEADS, HEAD_DIM = 16, 2, 256
 INDEX_HEADS, INDEX_DIM, RATIO, BLOCK_TOPK = 4, 128, 4, 512
 EXPERTS_PER_TOKEN, HIDDEN = 8, 2048
+# Projections the Qwen quantized prefill patch routes: gated q and GDN qkv
+# (8192), GDN z (4096), k/v and the 512-wide shared expert, o/out (4096 in).
+QKV, Z_DIM, KV_DIM, SHARED, O_IN = 8192, 4096, 512, 512, 4096
+QMM_VARIANT = 8  # qwen35_q4_mlp._QMM_VARIANT
 POOLED_SENTINEL = np.frombuffer(np.uint32(0xFF7FFFFF).tobytes(), np.float32)[0]
 
 
@@ -229,6 +233,83 @@ def _moe_cases():
     yield _moe_case(42, 4096)
 
 
+# -- affine_q{bits}_qmm_t ----------------------------------------------------
+
+
+def _native_nax_qmm() -> bool:
+    ext = quant_fast._ext
+    return bool(
+        hasattr(ext, "nax_qmm_kernels_built")
+        and ext.is_nax_available()
+        and ext.nax_qmm_kernels_built()
+    )
+
+
+def _qmm_case(seed, bits, group_size, rows, k, n, nax, dtype=mx.bfloat16):
+    name = f"affine_q{bits}_qmm_t"
+    path = "nax" if nax else "classic"
+    label = f"x1x{rows}x{k} w{n}x{k} gs{group_size} {path}"
+    if nax and not _native_nax_qmm():
+        return name, label, dtype, None, "native NAX qmm kernels unavailable"
+    rng = np.random.default_rng(seed)
+    x = _normal(rng, (1, rows, k), dtype)
+    w, scales, biases = mx.quantize(
+        _normal(rng, (n, k), dtype), group_size=group_size, bits=bits
+    )
+    args = (x, w, scales, biases)
+    nax_variant = quant_fast.QMM_NAX_VARIANT
+
+    def native():
+        y = getattr(quant_fast._ext, name)(
+            *args,
+            QMM_VARIANT,
+            use_nax=nax,
+            nax_variant=nax_variant,
+            group_size=group_size,
+        )
+        mx.eval(y)
+        # A failed NAX launch falls back to the classic kernel.
+        return None if nax and not quant_fast._ext.nax_qmm_runtime_active() else y
+
+    def port():
+        y = quant_fast._port_affine_qmm_t(
+            *args, bits, QMM_VARIANT, nax, nax_variant, group_size
+        )
+        ran_nax = quant_fast._port_nax_ready() and quant_fast._port_nax_qmm_ok
+        return None if nax and not ran_nax else y
+
+    return name, label, dtype, native, port
+
+
+def _qmm_cases():
+    seed = 50
+    for nax in (False, True):
+        shapes = [
+            # 8-bit gs64: attention and GDN projections of the oQ4e pack.
+            (8, 64, 8192, HIDDEN, QKV),
+            (8, 64, 8192, HIDDEN, Z_DIM),
+            (8, 64, 2048, O_IN, HIDDEN),
+            (8, 64, 2051, HIDDEN, KV_DIM),
+            # 8-bit gs128: its shared expert gate/up and down.
+            (8, 128, 8192, HIDDEN, SHARED),
+            (8, 128, 2051, SHARED, HIDDEN),
+            # 4-bit: the pack default, gs64 and gs128.
+            (4, 64, 2048, HIDDEN, SHARED),
+            (4, 64, 8192, SHARED, HIDDEN),
+            (4, 64, 2051, HIDDEN, QKV),
+            (4, 128, 2048, HIDDEN, SHARED),
+            (5, 64, 2051, HIDDEN, SHARED),
+            (6, 64, 2051, HIDDEN, SHARED),
+        ]
+        if not nax:  # NAX is never requested for 2-bit
+            shapes.append((2, 64, 2048, HIDDEN, SHARED))
+        for bits, group_size, rows, k, n in shapes:
+            seed += 1
+            yield _qmm_case(seed, bits, group_size, rows, k, n, nax)
+        seed += 1
+        yield _qmm_case(seed, 4, 64, 2051, HIDDEN, SHARED, nax, mx.float16)
+
+
 # -- driver ------------------------------------------------------------------
 
 _SUITES = (
@@ -237,6 +318,7 @@ _SUITES = (
     (index_fast, "qsa_indexer_scores", _indexer_cases),
     (index_fast, "qsa_topk_indices", _topk_cases),
     (quant_fast, "moe_weighted_sum", _moe_cases),
+    (quant_fast, "affine_q4_qmm_t", _qmm_cases),
 )
 
 
@@ -248,7 +330,13 @@ def run_cases() -> list[tuple[str, str, str, str, str]]:
             results.append((kernel, "-", "-", "SKIP", "native kernel not built"))
             continue
         for name, shape, dtype, native, port in cases():
+            if native is None:
+                results.append((name, shape, str(dtype), "SKIP", port))
+                continue
             expected = native()
+            if expected is None:
+                results.append((name, shape, str(dtype), "FAIL", "native failed"))
+                continue
             actual = port()
             if actual is None:
                 results.append((name, shape, str(dtype), "FAIL", "port failed"))

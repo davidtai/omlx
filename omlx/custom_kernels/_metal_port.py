@@ -7,7 +7,9 @@ writes the ``[[kernel]]`` signature itself, so a port keeps the native kernel's
 body unchanged as ``source`` (Metal declares ``threadgroup`` arrays only in a
 kernel function, so the body cannot move into a callable helper) and the rest
 of its file as ``header``. Function constants become template arguments of
-the same name.
+the same name. A kernel defined by a macro is found by its pasted name
+(``qwen35_q##bits##_affine_qmm_t``); its body keeps the macro's line splices
+and the macro parameters become template arguments too.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import mlx.core as mx
 
 logger = logging.getLogger(__name__)
 
-_KERNEL_RE = re.compile(r"\[\[kernel\b[^\]]*\]\]\s*void\s+(\w+)\s*\(")
+_KERNEL_RE = re.compile(r"\[\[kernel\b[^\]]*\]\]\s*void\s+([\w#]+)\s*\(")
 _TEMPLATE_RE = re.compile(r"template\s*<[^;{}]*>\s*")
 _FUNCTION_CONSTANT_RE = re.compile(
     r"^[ \t]*constant\s+\w+\s+\w+\s*\[\[function_constant\(\d+\)\]\];[ \t]*\n",
@@ -132,7 +134,9 @@ def kernel_header(package_dir: Path, filename: str) -> Optional[str]:
     """``filename`` without its kernels and function constants, includes inlined.
 
     Local headers are inlined in place and mlx headers flattened from the
-    installed package ahead of them. None when a source is missing.
+    installed package ahead of them. A file whose kernels are macros holds
+    only those macros and their instantiations besides its includes, so only
+    its includes are kept. None when a source is missing.
     """
     mlx_includes: list[str] = []
     seen: set[str] = set()
@@ -142,8 +146,10 @@ def kernel_header(package_dir: Path, filename: str) -> Optional[str]:
             return ""
         seen.add(name)
         text = _csrc_text(package_dir, name)
+        spans = list(_kernel_spans(text))
+        macros = any("#" in kernel for kernel, *_ in spans)
         kept, pos = [], 0
-        for _, start, _, body_close in _kernel_spans(text):
+        for _, start, _, body_close in spans:
             kept.append(text[pos:start])
             pos = body_close + 1
         kept.append(text[pos:])
@@ -151,7 +157,7 @@ def kernel_header(package_dir: Path, filename: str) -> Optional[str]:
         for line in _FUNCTION_CONSTANT_RE.sub("", "".join(kept)).splitlines():
             include = _INCLUDE_RE.match(line)
             if include is None:
-                if line.strip() != "#pragma once":
+                if line.strip() != "#pragma once" and not macros:
                     lines.append(line)
             elif include.group(1).startswith("mlx/"):
                 mlx_includes.append(include.group(1))

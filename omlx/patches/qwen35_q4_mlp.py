@@ -121,7 +121,7 @@ def _native_qmm_for_bits(bits: int) -> Callable[..., mx.array] | None:
     except Exception:
         return None
     name = f"affine_q{bits}_qmm_t"
-    if bits not in _SUPPORTED_QMM_BITS or not fast.has_symbol(name):
+    if bits not in _SUPPORTED_QMM_BITS or not fast.has_kernel(name):
         return None
     return getattr(fast, name)
 
