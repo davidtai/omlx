@@ -33,7 +33,7 @@ def _native_weighted_sum():
         from omlx.custom_kernels.quant_matmul import fast
     except Exception:
         return None
-    if not fast.has_symbol("moe_weighted_sum"):
+    if not fast.has_kernel("moe_weighted_sum"):
         return None
     return fast.moe_weighted_sum
 

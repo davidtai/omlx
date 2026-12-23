@@ -108,6 +108,8 @@ from typing import NamedTuple, Optional
 import mlx.core as mx
 import mlx.nn as nn
 
+from ..custom_kernels._metal_port import read_mlx_headers
+
 logger = logging.getLogger(__name__)
 
 # Output tile width and column simdgroups (fixed; the Metal source assumes
@@ -126,16 +128,6 @@ _GX = 32
 # Scale group of the FP4 formats (E8M0 and E4M3 scales).
 _FP4_GROUP = {"mxfp4": 32, "nvfp4": 16}
 
-_MLX_UTILS_HEADERS = (
-    "mlx/backend/metal/kernels/utils.h",
-    "mlx/backend/metal/kernels/bf16.h",
-    "mlx/backend/metal/kernels/bf16_math.h",
-    "mlx/backend/metal/kernels/complex.h",
-    "mlx/backend/metal/kernels/defines.h",
-    "mlx/backend/metal/kernels/logging.h",
-)
-
-
 # mlx headers the matmul kernels build on: the NAX tile primitives and the
 # fp4/fp8 element types.
 _MLX_MM_HEADERS = (
@@ -143,38 +135,6 @@ _MLX_MM_HEADERS = (
     "mlx/backend/metal/kernels/fp4.h",
     "mlx/backend/metal/kernels/fp8.h",
 )
-
-
-def _read_mlx_headers(paths: tuple[str, ...]) -> Optional[str]:
-    """Flatten mlx kernel headers from the installed package.
-
-    ``mx.fast.metal_kernel`` already prepends mlx's ``utils.h`` preamble, so
-    it (and what it includes) is skipped; quoted mlx includes are inlined
-    once and ``#pragma once`` dropped, system includes are kept.
-    """
-    root = Path(mx.__file__).parent / "include"
-    if not root.is_dir():
-        return None
-    seen = {root / p for p in _MLX_UTILS_HEADERS}
-
-    def expand(rel: str) -> str:
-        path = root / rel
-        if path in seen:
-            return ""
-        seen.add(path)
-        lines = []
-        for line in path.read_text().splitlines():
-            stripped = line.strip()
-            if stripped.startswith('#include "mlx/') and stripped.endswith('"'):
-                lines.append(expand(stripped[len('#include "') : -1]))
-            elif stripped != "#pragma once":
-                lines.append(line)
-        return "\n".join(lines)
-
-    try:
-        return "\n".join(expand(p) for p in paths)
-    except OSError:
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -1402,7 +1362,7 @@ def _get_act_kernel(kind: str):
         kernel = _kernels.get(kind)
         if kernel is not None:
             return kernel
-        mlx_src = _read_mlx_headers(_MLX_MM_HEADERS + _MLX_OPS_HEADERS)
+        mlx_src = read_mlx_headers(_MLX_MM_HEADERS + _MLX_OPS_HEADERS)
         if mlx_src is None:
             _act_header_failed = True
             logger.warning(
@@ -1473,7 +1433,7 @@ def _get_kernel(kind: str):
                 source=_SCAN_SOURCE,
             )
         else:
-            mlx_src = _read_mlx_headers(_MLX_MM_HEADERS)
+            mlx_src = read_mlx_headers(_MLX_MM_HEADERS)
             if mlx_src is None:
                 _header_failed = True
                 logger.warning(

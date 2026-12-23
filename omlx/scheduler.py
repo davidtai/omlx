@@ -3753,9 +3753,7 @@ class Scheduler:
             if is_qwen4:
                 from .custom_kernels.attention import fast
 
-                if not fast.is_native_available() or not fast.has_symbol(
-                    "sparse_gqa_attention"
-                ):
+                if not fast.has_kernel("sparse_gqa_attention"):
                     return 0
             if model_type.startswith("glm5_next"):
                 return _glm5_next_prefill_floor()
@@ -3821,10 +3819,7 @@ class Scheduler:
             from .custom_kernels.nax import is_nax_available
             from .settings import get_system_memory
 
-            if not (
-                fast.is_native_available()
-                and fast.has_symbol("sparse_gqa_attention")
-            ):
+            if not fast.has_kernel("sparse_gqa_attention"):
                 return 0
             # Offloaded experts are streamed once per prefill forward, so a
             # wider step reads them fewer times; the memory guard still clamps it.

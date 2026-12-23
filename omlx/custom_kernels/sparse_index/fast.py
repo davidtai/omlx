@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import functools
+import math
 from pathlib import Path
 from typing import Any
 
 import mlx.core as mx
 
+from .. import _metal_port
 from .._loader import load_extension
 from .._loader import native_stream_kwargs as _native_stream_kwargs
 
-_ext, _IMPORT_ERROR = load_extension(__package__, Path(__file__).parent)
+_DIR = Path(__file__).parent
+_ext, _IMPORT_ERROR = load_extension(__package__, _DIR)
+
+_QSA_FILE = "steel_dsa_indexer_score.h"
+_PORTED_KERNELS = {
+    "qsa_indexer_scores": (_QSA_FILE, ("qwen4_qsa_indexer_score",)),
+    "qsa_topk_indices": (_QSA_FILE, ("dspark_fp32_topk_indices",)),
+}
 
 
 def is_native_available() -> bool:
@@ -23,6 +33,15 @@ def import_error() -> Exception | None:
 
 def has_symbol(name: str) -> bool:
     return hasattr(_ext, name)
+
+
+def has_kernel(name: str) -> bool:
+    """True when ``name`` runs natively or through its ``metal_kernel`` port."""
+    if has_symbol(name):
+        return True
+    return name in _PORTED_KERNELS and _metal_port.sources_present(
+        _DIR, *_PORTED_KERNELS[name]
+    )
 
 
 def _probe_mask_fold(ext) -> bool:
@@ -224,9 +243,12 @@ def qsa_indexer_scores(
     fallback; ``qsa_fast`` owns the portable float32 fallback.
     """
     if _ext is None or not hasattr(_ext, "qsa_indexer_scores"):
-        raise RuntimeError(
-            "qsa_indexer_scores requires a local extension build that "
-            "exposes the Qwen4 QSA score kernel"
+        return _port_qsa_indexer_scores(
+            queries,
+            pooled_keys,
+            mask_ratio=mask_ratio,
+            mask_q_offset=mask_q_offset,
+            stream=stream,
         )
     return _ext.qsa_indexer_scores(
         queries,
@@ -252,12 +274,155 @@ def qsa_topk_indices(
     fails closed when the rebuilt extension or production geometry is absent.
     """
     if _ext is None or not hasattr(_ext, "qsa_topk_indices"):
-        raise RuntimeError("qsa_topk_indices native kernel is unavailable")
+        return _port_qsa_topk_indices(scores, topk, stream=stream)
     return _ext.qsa_topk_indices(
         scores,
         topk,
         **_native_stream_kwargs(stream),
     )
+
+
+_QSA_HEADER = """
+struct OMLXDSATopKParams {
+  int rows;
+  int L;
+  int K;
+  int topk;
+  bool causal_valid_prefix;
+};
+"""
+
+_QSA_SCORE_PROLOGUE = """\
+  const int omlx_M = Q_shape[2];
+  const int omlx_N = K_shape[2];
+  const int omlx_D = Q_shape[3];
+  const GEMMParams omlx_params = {
+      omlx_M, omlx_N, omlx_D, omlx_D, omlx_D, omlx_N,
+      (omlx_N + BN - 1) / BN, (omlx_M + BM - 1) / BM,
+      int64_t(Q_shape[1]) * omlx_M * omlx_D, int64_t(omlx_N) * omlx_D,
+      int64_t(omlx_M) * omlx_N, 0, omlx_D / BK, 1};
+  const thread GEMMParams* params = &omlx_params;
+  uint simd_lane_id = thread_index_in_simdgroup;
+  uint simd_group_id = simdgroup_index_in_threadgroup;
+  uint3 tid = threadgroup_position_in_grid;
+  uint3 lid = thread_position_in_threadgroup;
+"""
+
+_QSA_TOPK_PROLOGUE = """\
+  const OMLXDSATopKParams omlx_params = {
+      scores_shape[1], scores_shape[1], scores_shape[2], TOPK, false};
+  const thread OMLXDSATopKParams* params = &omlx_params;
+  uint tid = thread_position_in_threadgroup.x;
+  uint row = threadgroup_position_in_grid.x;
+"""
+
+
+@functools.cache
+def _qsa_kernel(
+    kernel: str, prologue: str, input_names: tuple[str, ...], output_name: str
+):
+    return mx.fast.metal_kernel(
+        name="omlx_" + kernel,
+        input_names=list(input_names),
+        output_names=[output_name],
+        source=prologue + _metal_port.kernel_body(_DIR, _QSA_FILE, kernel),
+        header=_metal_port.kernel_header(_DIR, _QSA_FILE) + _QSA_HEADER,
+    )
+
+
+def _port_qsa_indexer_scores(
+    queries: mx.array,
+    pooled_keys: mx.array,
+    mask_ratio: int = 4,
+    mask_q_offset: int = 0,
+    *,
+    stream=None,
+) -> mx.array:
+    if (
+        queries.ndim != 4
+        or pooled_keys.ndim != 4
+        or queries.dtype != pooled_keys.dtype
+        or queries.dtype not in (mx.float16, mx.bfloat16)
+        or mask_ratio != 4
+        or mask_q_offset < 0
+        or queries.shape[0] != 1
+        or queries.shape[1] != 4
+        or queries.shape[2] <= 0
+        or queries.shape[3] != 128
+        or pooled_keys.shape[:2] != (1, 1)
+        or pooled_keys.shape[2] <= 0
+        or pooled_keys.shape[3] != 128
+    ):
+        raise ValueError(
+            "[sparse_index.qsa_indexer_scores] expected float16/bfloat16 q "
+            "[1,4,M,128] and k [1,1,N,128], mask_ratio=4 and a non-negative "
+            f"mask_q_offset; got {queries.shape}, {pooled_keys.shape}, "
+            f"{mask_ratio} and {mask_q_offset}."
+        )
+    bm, bn, wm, wn = 64, 64, 2, 2
+    rows, blocks, dim = queries.shape[2], pooled_keys.shape[2], queries.shape[3]
+    (scores,) = _qsa_kernel(
+        "qwen4_qsa_indexer_score",
+        _QSA_SCORE_PROLOGUE,
+        ("Q", "K", "mask_ratio", "mask_q_offset", "score_divisor"),
+        "O",
+    )(
+        inputs=[
+            queries,
+            pooled_keys,
+            mx.array(mask_ratio, dtype=mx.int32),
+            mx.array(mask_q_offset, dtype=mx.int32),
+            mx.array(math.sqrt(dim), dtype=mx.float32),
+        ],
+        template=[
+            ("T", queries.dtype),
+            ("BM", bm),
+            ("BN", bn),
+            ("BK", 16),
+            ("WM", wm),
+            ("WN", wn),
+        ],
+        grid=((blocks + bn - 1) // bn * wm * wn * 32, (rows + bm - 1) // bm, 1),
+        threadgroup=(wm * wn * 32, 1, 1),
+        output_shapes=[(1, rows, blocks)],
+        output_dtypes=[mx.float32],
+        stream=_native_stream_kwargs(stream)["stream"],
+    )
+    return scores
+
+
+def _port_qsa_topk_indices(
+    scores: mx.array,
+    topk: int = 512,
+    *,
+    stream=None,
+) -> mx.array:
+    if (
+        scores.ndim != 3
+        or scores.shape[0] != 1
+        or scores.shape[1] < 1
+        or scores.dtype != mx.float32
+        or topk != 512
+        or scores.shape[2] < topk
+    ):
+        raise ValueError(
+            "[sparse_index.qsa_topk_indices] expected FP32 scores "
+            f"[1, M>=1, N>=512] and topk=512, got {scores.shape}, topk={topk}."
+        )
+    threads = 256
+    rows = scores.shape[1]
+    (indices,) = _qsa_kernel(
+        "dspark_fp32_topk_indices", _QSA_TOPK_PROLOGUE, ("scores",), "out"
+    )(
+        inputs=[scores],
+        template=[("TOPK", topk), ("THREADS", threads), ("HIGHEST_INDEX_TIES", True)],
+        grid=(rows * threads, 1, 1),
+        threadgroup=(threads, 1, 1),
+        output_shapes=[(1, rows, topk)],
+        output_dtypes=[mx.uint32],
+        stream=_native_stream_kwargs(stream)["stream"],
+    )
+    return indices
 
 
 def msa_block_topk(
