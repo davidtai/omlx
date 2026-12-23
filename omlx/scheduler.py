@@ -78,6 +78,7 @@ from .patches.inkling2.kernels import (
 from .patches.mlx_lm_mtp import prompt_priming as _mtp_priming
 from .patches.mlx_lm_mtp.batch_generator import _drafter_for as _block_drafter_for
 from .patches.mlx_lm_mtp.batch_generator import interrupt_batch_timing
+from .patches.prefill_last_logits import last_logits_only
 from .patches.vlm_batch_kv_capacity import (
     allow_early_kv_growth,
     apply_batch_kv_capacity_patch,
@@ -5004,11 +5005,12 @@ class Scheduler:
                     first_chunk=processed_tokens == 0,
                 )
                 _bind_prefill_prompt_ids(self.model, request)
-                prefill_out = prefill_model(
-                    input_arr[:, :n_to_process],
-                    cache=prompt_cache,
-                    **model_kwargs,
-                )
+                with last_logits_only(self.model):
+                    prefill_out = prefill_model(
+                        input_arr[:, :n_to_process],
+                        cache=prompt_cache,
+                        **model_kwargs,
+                    )
                 if capture_from is not None:
                     self._dflash_seed_prefill(
                         request, prefill_out, capture_from, chunk_start + capture_from
@@ -7870,7 +7872,8 @@ class Scheduler:
             first_chunk=state.tokens_processed == 0,
         )
         _bind_prefill_prompt_ids(self.model, state.request)
-        prefill_out = prefill_model(chunk, cache=state.cache, **chunk_kwargs)
+        with last_logits_only(self.model):
+            prefill_out = prefill_model(chunk, cache=state.cache, **chunk_kwargs)
         if capture_from is not None:
             self._dflash_seed_prefill(
                 state.request, prefill_out, capture_from, chunk_start + capture_from
@@ -7892,7 +7895,8 @@ class Scheduler:
                     rope_delta=getattr(state.request, "rope_deltas", 0.0) or 0.0,
                 )
             )
-        run_packed_prefill(self.model, rows)
+        with last_logits_only(self.model):
+            run_packed_prefill(self.model, rows)
         mx.eval([c.state for plan in plans for c in plan.state.cache])
 
     def _finish_prefill_row(self, plan: _PrefillChunkPlan) -> None:
