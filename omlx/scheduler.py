@@ -82,7 +82,7 @@ from .patches.inkling2.kernels import (
 from .patches.mlx_lm_mtp import prompt_priming as _mtp_priming
 from .patches.mlx_lm_mtp.batch_generator import _drafter_for as _block_drafter_for
 from .patches.mlx_lm_mtp.batch_generator import interrupt_batch_timing
-from .patches.prefill_last_logits import last_logits_only
+from .patches.prefill_last_logits import cache_only_prefill
 from .patches.vlm_batch_kv_capacity import (
     allow_early_kv_growth,
     apply_batch_kv_capacity_patch,
@@ -5100,7 +5100,15 @@ class Scheduler:
                     first_chunk=processed_tokens == 0,
                 )
                 _bind_prefill_prompt_ids(self.model, request)
-                with last_logits_only(self.model):
+                allow_stop = (
+                    capture_from is None
+                    and not model_kwargs.get("return_hidden")
+                    and not model_kwargs.get("capture_layer_ids")
+                )
+                prefill_out = None
+                with cache_only_prefill(
+                    self.model, prompt_cache, allow_stop=allow_stop
+                ):
                     prefill_out = prefill_model(
                         input_arr[:, :n_to_process],
                         cache=prompt_cache,
@@ -8001,7 +8009,13 @@ class Scheduler:
             first_chunk=state.tokens_processed == 0,
         )
         _bind_prefill_prompt_ids(self.model, state.request)
-        with last_logits_only(self.model):
+        allow_stop = (
+            capture_from is None
+            and not chunk_kwargs.get("return_hidden")
+            and not chunk_kwargs.get("capture_layer_ids")
+        )
+        prefill_out = None
+        with cache_only_prefill(self.model, state.cache, allow_stop=allow_stop):
             prefill_out = prefill_model(chunk, cache=state.cache, **chunk_kwargs)
         if capture_from is not None:
             self._dflash_seed_prefill(
@@ -8031,7 +8045,11 @@ class Scheduler:
                     next_prefill_tokens=next_n,
                 )
             )
-        with last_logits_only(self.model):
+        with cache_only_prefill(
+            self.model,
+            [row.cache for row in rows],
+            packed=True,
+        ):
             run_packed_prefill(self.model, rows)
         mx.eval([c.state for plan in plans for c in plan.state.cache])
 
