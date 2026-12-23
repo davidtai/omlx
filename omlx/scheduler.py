@@ -4920,6 +4920,7 @@ class Scheduler:
                 prompt_cache=prompt_cache,
             )
 
+        in_flight = None  # marker of an overlapped chunk that may still run
         while input_arr.shape[1] > 0:
             _trace_chunk_start = time.perf_counter()
             _trace_processed_before = processed_tokens
@@ -5119,7 +5120,23 @@ class Scheduler:
                         request, prefill_out, capture_from, chunk_start + capture_from
                     )
                 del prefill_out
-                mx.eval([c.state for c in prompt_cache])
+                overlap = Scheduler._may_overlap_prefill_chunk(
+                    self, prompt_cache, rest, boundary_enabled
+                )
+                if overlap:
+                    # Submit this chunk and encode the next one while it runs.
+                    # The marker is a new one-element array, so waiting on it
+                    # holds no KV buffer and in-place cache updates still work.
+                    state = [c.state for c in prompt_cache]
+                    marker = mx.sum(state[-1][0][..., -1:, :1])
+                    mx.async_eval(state, marker)
+                    del state
+                    if in_flight is not None:
+                        mx.eval(in_flight)  # never more than one chunk ahead
+                    in_flight = marker
+                else:
+                    mx.eval([c.state for c in prompt_cache])
+                    in_flight = None
                 input_arr = input_arr[:, n_to_process:]
                 if embeds_array is not None:
                     embeds_array = embeds_array[:, n_to_process:]
@@ -5232,8 +5249,11 @@ class Scheduler:
                 Scheduler._clear_cache(self)
                 raise _PrefillAbortedError(abort_uids, processed_tokens)
 
-            # Reclaim Metal intermediates between prefill chunks.
-            Scheduler._clear_cache(self)
+            # Reclaim Metal intermediates between prefill chunks. An overlapped
+            # chunk is still running: the pool must not be cleared under it, and
+            # the next chunk reuses its buffers.
+            if not overlap:
+                Scheduler._clear_cache(self)
             if vlm_embeds is None:
                 self._accrue_decode_debt(time.perf_counter() - _trace_chunk_start)
             if getattr(request, "benchmark_trace", False):
@@ -7167,6 +7187,29 @@ class Scheduler:
                     else " (no solo baseline yet)"
                 ),
             )
+
+    def _may_overlap_prefill_chunk(
+        self, prompt_cache: list[Any], rest: int, boundary_enabled: bool
+    ) -> bool:
+        """Whether the next prefill chunk may be encoded while this one runs.
+
+        Off for the last chunk, for boundary snapshots (they read the cache),
+        while other requests decode, when the last cache holds no array to
+        wait on, and above half of the memory limit, where the guards need
+        settled numbers.
+        """
+        if rest <= 0 or boundary_enabled or self._decode_contention():
+            return False
+        state = prompt_cache[-1].state if prompt_cache else None
+        if (
+            not isinstance(state, (list, tuple))
+            or not state
+            or not isinstance(state[0], mx.array)
+            or state[0].ndim < 2
+        ):
+            return False
+        limit = self._memory_limit_bytes
+        return limit <= 0 or 2 * self._current_usage_bytes() < limit
 
     def _should_clear_after_chunk(self) -> bool:
         """Whether the end-of-chunk Metal pool flush should run.
