@@ -193,6 +193,37 @@ def test_non_kv_and_opt_out_cases_fall_back_to_last_logits_only():
     assert out.shape == (1, 1, 16)
     assert model.post_kv_calls == [0, 1, "lm_head"]
 
+    # VLMModelAdapter always defines a forwarding prefetch_engram shim: must
+    # still stop early when _language_model has no prefetch_engram, and opt out
+    # only when _language_model itself defines prefetch_engram.
+    class _VlmShim:
+        def __init__(self, lm):
+            self._language_model = lm
+
+        def prefetch_engram(self, *args, **kwargs):
+            hook = getattr(self._language_model, "prefetch_engram", None)
+            if hook is not None:
+                hook(*args, **kwargs)
+
+        def __call__(self, *args, **kwargs):
+            return self._language_model(*args, **kwargs)
+
+    lm_plain = _TwoLayerModel()
+    vlm_plain = _VlmShim(lm_plain)
+    vlm_cache = [_FakeArraysCache(), _FakeKVCache()]
+    with cache_only_prefill(vlm_plain, vlm_cache):
+        vlm_plain(ids, cache=vlm_cache)
+    assert lm_plain.post_kv_calls == [0]
+
+    lm_engram = _TwoLayerModel()
+    lm_engram.prefetch_engram = lambda *a, **kw: None
+    vlm_engram = _VlmShim(lm_engram)
+    engram_cache = [_FakeKVCache(), _FakeKVCache()]
+    with cache_only_prefill(vlm_engram, engram_cache):
+        out = vlm_engram(ids, cache=engram_cache)
+    assert out.shape == (1, 1, 16)
+    assert lm_engram.post_kv_calls == [0, 1, "lm_head"]
+
 
 def test_real_exception_propagates_and_restores_cache_class():
     class _BrokenKVCache(_FakeKVCache):

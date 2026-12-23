@@ -69,14 +69,16 @@ def _model_needs_post_cache_work(model) -> bool:
     lm = getattr(model, "_language_model", None)
     if lm is None and hasattr(model, "_omlx_prefill"):
         return True
+    # VLMModelAdapter always defines a forwarding ``prefetch_engram`` shim; check
+    # the underlying language model when wrapped.
+    if getattr(lm if lm is not None else model, "prefetch_engram", None) is not None:
+        return True
     for host in (model, lm):
         if host is None:
             continue
         if getattr(host, "_omlx_mtp_decode_enabled", False):
             return True
         if getattr(host, "_omlx_mtp_prime_ctx", None) is not None:
-            return True
-        if getattr(host, "prefetch_engram", None) is not None:
             return True
     return False
 
