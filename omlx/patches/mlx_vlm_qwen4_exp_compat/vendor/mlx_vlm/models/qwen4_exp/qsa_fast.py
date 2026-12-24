@@ -2284,8 +2284,6 @@ def contiguous_causal_gathered_qsa(
             if not chronological:
                 selected_block_rows = mx.sort(selected_block_rows, axis=-1)
 
-            selected_count = mx.minimum(complete_counts, block_budget)
-
             nax_output = _nax_sparse_gqa_attention(
                 queries[:, :, start:stop],
                 keys,
@@ -2308,6 +2306,7 @@ def contiguous_causal_gathered_qsa(
                 outputs.append(native_output)
                 continue
 
+            selected_count = mx.minimum(complete_counts, block_budget)
             selected_indices = (
                 selected_block_rows[..., None] * ratio
                 + mx.arange(ratio, dtype=mx.int32)

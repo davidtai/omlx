@@ -219,12 +219,12 @@ class SwitchGLU(nn.Module):
         inv_order = None
         token_rows = None
         if do_sort:
-            # The replicated rows x_tok[row_map] stay lazy: never computed
-            # when the gate/up kernel reads the token rows in place.
+            # Defer x_tok[row_map] until a fallback actually needs the
+            # gathered rows (avoids an eager dead copy when
+            # fused_gate_up_activation reads x_tok in place).
             x_tok, row_map, idx, inv_order = _sort_rows(
                 x, indices, inverse_scatter=self.inverse_scatter
             )
-            x = x_tok[row_map]
             token_rows = (x_tok, row_map)
         if self.training:
             idx = mx.stop_gradient(idx)
@@ -235,9 +235,11 @@ class SwitchGLU(nn.Module):
                 # matmul's epilogue, token rows read in place (bit-identical;
                 # None keeps this path).
                 x_act = fused_gate_up_activation(
-                    self.gate_up_proj, x, idx, self.activation, token_rows=token_rows
+                    self.gate_up_proj, None, idx, self.activation, token_rows=token_rows
                 )
             if x_act is None:
+                if do_sort:
+                    x = x_tok[row_map]
                 x_gate_up = self.gate_up_proj(x, idx, sorted_indices=do_sort)
                 x_gate, x_up = mx.split(x_gate_up, 2, axis=-1)
                 x_act = self.activation(x_up, x_gate)
@@ -247,6 +249,8 @@ class SwitchGLU(nn.Module):
                 sorted_indices=do_sort,
             )
         else:
+            if do_sort:
+                x = x_tok[row_map]
             x_up = self.up_proj(x, idx, sorted_indices=do_sort)
             x_gate = self.gate_proj(x, idx, sorted_indices=do_sort)
             x = self.down_proj(

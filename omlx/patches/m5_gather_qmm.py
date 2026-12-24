@@ -310,9 +310,7 @@ def fused_gate_up_activation(
     scales = proj.get("scales")
     if not isinstance(w, mx.array) or not isinstance(scales, mx.array):
         return None
-    if not isinstance(x, mx.array) or not isinstance(indices, mx.array):
-        return None
-    if not _nax_rows_ok(x.shape[0] if x.ndim == 3 else 0, w, min_rows_per_expert):
+    if not isinstance(indices, mx.array):
         return None
     kw = dict(
         group_size=int(proj.group_size),
@@ -323,11 +321,47 @@ def fused_gate_up_activation(
     if token_rows is not None:
         x_tok, row_map = token_rows
         if isinstance(x_tok, mx.array) and isinstance(row_map, mx.array):
+            if not _nax_rows_ok(
+                int(row_map.shape[0]) if row_map.ndim == 1 else 0,
+                w,
+                min_rows_per_expert,
+            ):
+                return None
             out = _nax.sorted_gather_qmm_swiglu(
                 x_tok, w, scales, proj.get("biases"), indices, row_map=row_map, **kw
             )
             if out is not None:
                 return out
+            if x is None:
+                # Avoid gathering x_tok[row_map] just to fail the unmapped
+                # kernel for the same non-row_map reason (caller would gather
+                # a second time for its own fallback).
+                if (
+                    row_map.ndim == 1
+                    and row_map.dtype == mx.uint32
+                    and x_tok.ndim == 3
+                    and int(x_tok.shape[0]) * int(x_tok.shape[2]) < 2**32
+                    and (
+                        int(w.shape[1]) % _nax._BN != 0
+                        or not _nax.supports(
+                            x_tok,
+                            w,
+                            scales,
+                            proj.get("biases"),
+                            indices,
+                            kw["group_size"],
+                            kw["bits"],
+                            kw["mode"],
+                            row_map=row_map,
+                        )
+                    )
+                ):
+                    return None
+                x = x_tok[row_map]
+    if not isinstance(x, mx.array):
+        return None
+    if not _nax_rows_ok(x.shape[0] if x.ndim == 3 else 0, w, min_rows_per_expert):
+        return None
     return _nax.sorted_gather_qmm_swiglu(
         x, w, scales, proj.get("biases"), indices, **kw
     )
@@ -342,7 +376,7 @@ def nax_sorted_switch(switch_mlp, x_tok, row_map, indices):
         return None
     x_act = fused_gate_up_activation(
         gate_up,
-        x_tok[row_map],
+        None,
         indices,
         switch_mlp.activation,
         token_rows=(x_tok, row_map),

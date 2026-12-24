@@ -254,14 +254,17 @@ class QuantizedSwitchLinear(nn.Module):
             and quant_fast.has_symbol("mxfp4_gather_qmm_blocks")
         )
 
-    def _can_use_affine_blocks(self, x, sorted_indices: bool, dtype=None) -> bool:
+    def _can_use_affine_blocks(
+        self, x, sorted_indices: bool, dtype=None, n_rows: int | None = None
+    ) -> bool:
         dtype = dtype or x.dtype
         biases = self.get("biases")
+        rows = int(x.shape[0]) if n_rows is None else int(n_rows)
         return (
             sorted_indices
             and x.ndim == 3
             and x.shape[-2] == 1
-            and int(x.shape[0]) >= _AFFINE_NATIVE_MIN_ROUTES
+            and rows >= _AFFINE_NATIVE_MIN_ROUTES
             and dtype in (mx.float16, mx.bfloat16)
             and self.group_size == 64
             and self.bits in (2, 3)
@@ -286,12 +289,15 @@ class QuantizedSwitchLinear(nn.Module):
             and biases.dtype == dtype
         )
 
-    def _native_block_kind(self, x, sorted_indices: bool, dtype=None) -> str | None:
-        if x.ndim == 3 and _nax_prefers_stock(int(x.shape[0])):
+    def _native_block_kind(
+        self, x, sorted_indices: bool, dtype=None, n_rows: int | None = None
+    ) -> str | None:
+        rows = int(x.shape[0]) if n_rows is None else int(n_rows)
+        if x.ndim == 3 and _nax_prefers_stock(rows):
             return None
         if self._can_use_mxfp4_blocks(x, sorted_indices):
             return "mxfp4"
-        if self._can_use_affine_blocks(x, sorted_indices, dtype=dtype):
+        if self._can_use_affine_blocks(x, sorted_indices, dtype=dtype, n_rows=rows):
             return "affine"
         return None
 
@@ -491,10 +497,11 @@ class SwitchGLU(nn.Module):
         inv_order = None
         token_rows = None
         if do_sort:
-            # The replicated rows x_tok[row_map] stay lazy: never computed
-            # when the fused gate/up kernel reads the token rows in place.
+            # Defer x_tok[row_map] until a fallback actually needs the
+            # gathered rows (avoids an eager dead copy when
+            # split_affine_swiglu or fused_gate_up_activation reads x_tok
+            # in place).
             x_tok, row_map, idx, inv_order = sort_routes(x, indices)
-            x = x_tok[row_map]
             token_rows = (x_tok, row_map)
         if self.training:
             idx = mx.stop_gradient(idx)
@@ -515,10 +522,16 @@ class SwitchGLU(nn.Module):
             )
         )
         if do_sort and all(isinstance(p, QuantizedSwitchLinear) for p in projections):
-            native_kinds = tuple(p._native_block_kind(x, do_sort) for p in projections)
-            if x.dtype == mx.bfloat16:
+            n_rows = int(idx.size)
+            native_kinds = tuple(
+                p._native_block_kind(x_tok, do_sort, n_rows=n_rows)
+                for p in projections
+            )
+            if x_tok.dtype == mx.bfloat16:
                 f16_native_kinds = tuple(
-                    p._native_block_kind(x, do_sort, dtype=mx.float16)
+                    p._native_block_kind(
+                        x_tok, do_sort, dtype=mx.float16, n_rows=n_rows
+                    )
                     for p in projections
                 )
                 if (
@@ -543,9 +556,11 @@ class SwitchGLU(nn.Module):
                 block_plan = (block_meta, block_count, block_variant)
 
         if use_f16_moe:
-            x = x.astype(mx.float16)
             if token_rows is not None:
                 token_rows = (token_rows[0].astype(mx.float16), token_rows[1])
+            else:
+                x = x.astype(mx.float16)
+        act_dtype = token_rows[0].dtype if token_rows is not None else x.dtype
 
         use_pair_proj = (
             not fused_gate_up
@@ -580,7 +595,7 @@ class SwitchGLU(nn.Module):
             and _nax_prefers_stock(idx.size)
             and all(
                 isinstance(proj, QuantizedSwitchLinear)
-                and proj._has_affine_metadata_dtype(x.dtype)
+                and proj._has_affine_metadata_dtype(act_dtype)
                 for proj in (self.gate_proj, self.up_proj)
             )
             and self.gate_proj.bits == self.up_proj.bits
@@ -614,9 +629,11 @@ class SwitchGLU(nn.Module):
                 # activation in the [gate; up] matmul's epilogue
                 # (bit-identical; None keeps the path below).
                 x_act = fused_gate_up_activation(
-                    self.gate_up_proj, x, idx, self.activation, token_rows=token_rows
+                    self.gate_up_proj, None, idx, self.activation, token_rows=token_rows
                 )
             if x_act is None:
+                if token_rows is not None:
+                    x = token_rows[0][token_rows[1]]
                 # One gather_qmm over the [gate; up] expert rows; each output
                 # column is the same K-reduction as in the separate calls.
                 x_gate_up = self.gate_up_proj(
@@ -624,6 +641,8 @@ class SwitchGLU(nn.Module):
                 )
                 x_gate, x_up = mx.split(x_gate_up, 2, axis=-1)
         elif use_pair_proj:
+            if token_rows is not None:
+                x = token_rows[0][token_rows[1]]
             block_meta, block_count, block_variant = _unpack_mxfp4_block_plan(
                 block_plan
             )
@@ -655,6 +674,8 @@ class SwitchGLU(nn.Module):
                 x_up = x_pair[0]
                 x_gate = x_pair[1]
         elif use_affine_pair_proj:
+            if token_rows is not None:
+                x = token_rows[0][token_rows[1]]
             block_meta, block_count, block_variant = _unpack_mxfp4_block_plan(
                 block_plan
             )
@@ -676,6 +697,8 @@ class SwitchGLU(nn.Module):
             x_up = x_pair[..., :hidden_dims]
             x_gate = x_pair[..., hidden_dims:]
         else:
+            if token_rows is not None:
+                x = token_rows[0][token_rows[1]]
             x_up = self.up_proj(x, idx, sorted_indices=do_sort, block_plan=block_plan)
             x_gate = self.gate_proj(
                 x, idx, sorted_indices=do_sort, block_plan=block_plan

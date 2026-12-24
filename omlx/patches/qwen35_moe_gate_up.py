@@ -156,9 +156,10 @@ def _make_patched_call(orig_call):
         inv_order = None
         token_rows = None
         if do_sort:
-            # mlx-lm's _gather_sort with the replicated rows left lazy.
+            # mlx-lm's _gather_sort; defer x_tok[row_map] until a fallback
+            # actually needs the gathered rows (avoids an eager dead copy when
+            # try_routed_a8 or fused_gate_up_activation reads x_tok in place).
             x_tok, row_map, idx, inv_order = sort_routes(x, indices)
-            x = x_tok[row_map]
             token_rows = (x_tok, row_map)
         if self.training:
             idx = mx.stop_gradient(idx)
@@ -180,9 +181,11 @@ def _make_patched_call(orig_call):
             # matmul's epilogue, token rows read in place (bit-identical;
             # None keeps this path).
             x_act = fused_gate_up_activation(
-                gate_up, x, idx, self.activation, token_rows=token_rows
+                gate_up, None, idx, self.activation, token_rows=token_rows
             )
         if x_act is None:
+            if do_sort:
+                x = x_tok[row_map]
             x_gate_up = gate_up(x, idx, sorted_indices=do_sort)
             x_gate, x_up = mx.split(x_gate_up, 2, axis=-1)
             x_act = self.activation(x_up, x_gate)

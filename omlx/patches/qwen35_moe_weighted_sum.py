@@ -107,7 +107,6 @@ def _native_switch_weighted_sum(
                 mx.contiguous(inv_order.astype(mx.uint32)),
                 mx.contiguous(scores.astype(mx.float32)),
             )
-    x_sorted = x_tok[row_map]
     if switch_mlp.training:
         idx = mx.stop_gradient(idx)
 
@@ -116,19 +115,21 @@ def _native_switch_weighted_sum(
     if gate_up is not None:
         if not switch_mlp.training:
             # M5: the activation in the [gate; up] matmul's epilogue, rows
-            # read through the row map (bit-identical; None keeps the split
-            # + activation below).
+            # read through the row map without materialising x_tok[row_map]
+            # (bit-identical; None keeps the split + activation below).
             x_act = fused_gate_up_activation(
                 gate_up,
-                x_sorted,
+                None,
                 idx,
                 switch_mlp.activation,
                 token_rows=(x_tok, row_map),
             )
         if x_act is None:
+            x_sorted = x_tok[row_map]
             x_gate_up = gate_up(x_sorted, idx, sorted_indices=True)
             x_gate, x_up = mx.split(x_gate_up, 2, axis=-1)
     else:
+        x_sorted = x_tok[row_map]
         x_up = switch_mlp.up_proj(x_sorted, idx, sorted_indices=True)
         x_gate = switch_mlp.gate_proj(x_sorted, idx, sorted_indices=True)
     if x_act is None:

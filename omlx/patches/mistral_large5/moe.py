@@ -148,7 +148,8 @@ class SwitchClampedReLU2MLP(nn.Module):
                     bits=w.bits,
                     mode=w.mode,
                 )
-            x = x_tok[row_map]
+            if h is None:
+                x = x_tok[row_map]
         if fused:
             h = mxfp4_relu2(x, w.weight, w.scales, indices, self.clamp_scale)
             w2 = self.w2
