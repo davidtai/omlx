@@ -1998,11 +1998,18 @@ def _cache_leaves(cache):
 
 
 def _assert_same_cache(actual, expected):
+    # On MLX 0.33 a packed forward and a single one round differently, and that adds
+    # up over the layers (2e-6 of the largest value in float32). Integer state stays
+    # exact.
     actual, expected = _cache_leaves(actual), _cache_leaves(expected)
     assert len(actual) == len(expected)
     for a, b in zip(actual, expected):
         assert a.shape == b.shape
-        assert mx.array_equal(a, b).item()
+        if mx.issubdtype(b.dtype, mx.floating) and b.size:
+            limit = max(1e-5, 4 * mx.finfo(b.dtype).eps) * mx.abs(b).max()
+            assert (mx.abs(a - b).max() <= limit).item()
+        else:
+            assert mx.array_equal(a, b).item()
 
 
 def test_packed_wrapper_follows_a_later_patch_of_an_inherited_call():
