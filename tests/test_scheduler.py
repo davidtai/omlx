@@ -4977,6 +4977,11 @@ class TestSchedulerArraysCacheBlockAlignment:
                 "omlx.custom_kernels.attention.fast.has_symbol",
                 return_value=symbol_available,
             ),
+            # The metal_kernel port stands in for the native kernel; this test is
+            # about a machine that has neither.
+            patch.dict(
+                "omlx.custom_kernels.attention.fast._PORTED_KERNELS", clear=True
+            ),
         ):
             scheduler = Scheduler(
                 model=self._hybrid_model(model_type=model_type),

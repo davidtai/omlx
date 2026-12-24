@@ -38,7 +38,7 @@ def _header():
 
 @cache
 def _kernels():
-    headers = nax._read_mlx_headers(nax._MLX_MM_HEADERS)
+    headers = nax.read_mlx_headers(nax._MLX_MM_HEADERS)
     scan = nax._get_kernel("scan")
     if headers is None or scan is None:
         raise RuntimeError("NAX sorted gather kernels unavailable")

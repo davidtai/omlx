@@ -1052,8 +1052,11 @@ class DFlashDrafter:
             for index, (n, slots_b) in enumerate(zip(lengths, write_slots)):
                 if not n:
                     continue
-                ring_keys[index, :, slots_b, :] = ctx_keys[index, :, :n, :]
-                ring_values[index, :, slots_b, :] = ctx_values[index, :, :n, :]
+                # A slice for the row, not an integer: MLX 0.33 moves the slot axis
+                # first when an integer and an array index have a slice between them.
+                row = slice(index, index + 1)
+                ring_keys[row, :, slots_b, :] = ctx_keys[row, :, :n, :]
+                ring_values[row, :, slots_b, :] = ctx_values[row, :, :n, :]
             new_keys.append(ring_keys)
             new_values.append(ring_values)
 
