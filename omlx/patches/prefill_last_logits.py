@@ -156,7 +156,9 @@ def cache_only_prefill(model, cache, *, allow_stop=True, packed=False):
     target.__class__ = _stop_after_update(cls)
     try:
         yield
-    except _StopForward:
-        pass
+    except _StopForward as stop:
+        # contextlib's __exit__ frame holds the exception, and its traceback holds that frame and the
+        # forward's, with the request's whole cache, until the garbage collector runs.
+        stop.__traceback__ = None
     finally:
         target.__class__ = cls

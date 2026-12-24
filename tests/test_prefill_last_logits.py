@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
+import gc
+import weakref
+
 import mlx.core as mx
 import mlx.nn as nn
 import pytest
@@ -276,3 +279,22 @@ def test_packed_prefill_stops_only_after_last_row_last_cache():
         assert mx.array_equal(stop_c[1].keys, ref_c[1].keys)
         assert mx.array_equal(stop_c[1].values, ref_c[1].values)
         assert stop_c[1].offset == ref_c[1].offset
+
+
+def test_a_stopped_prefill_leaves_nothing_for_the_garbage_collector():
+    model = _TwoLayerModel()
+    enabled = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+
+        def prefill():
+            cache = [_FakeArraysCache(), _FakeKVCache()]
+            with cache_only_prefill(model, cache):
+                model(mx.array([[1, 2, 3]]), cache=cache)
+            return weakref.ref(cache[0])
+
+        assert prefill()() is None
+    finally:
+        if enabled:
+            gc.enable()
