@@ -5120,9 +5120,15 @@ class Scheduler:
                         request, prefill_out, capture_from, chunk_start + capture_from
                     )
                 del prefill_out
-                overlap = Scheduler._may_overlap_prefill_chunk(
-                    self, prompt_cache, rest, boundary_enabled
+                # The first chunk runs alone: the memory guard learns from it.
+                settled = in_flight is None
+                overlap = (
+                    processed_tokens > 0
+                    and Scheduler._may_overlap_prefill_chunk(
+                        self, prompt_cache, rest, boundary_enabled
+                    )
                 )
+                settled = settled and not overlap
                 if overlap:
                     # Submit this chunk and encode the next one while it runs.
                     # The marker is a new one-element array, so waiting on it
@@ -5163,16 +5169,19 @@ class Scheduler:
                         base_size + processed_tokens,
                     )
                 gathered_core = actual_gathered_core
-            self._record_chunk_transient(
-                n_to_process,
-                _throttle_pre,
-                _throttle_post,
-                request_id=request.request_id,
-                loop_label="external",
-                kv_len=base_size + processed_tokens,
-                requested_step=prefill_step_size,
-                gathered_core=gathered_core,
-            )
+            # An overlapped chunk, or one that follows it, shares its memory with
+            # another: its growth would teach the guard a wrong price.
+            if settled:
+                self._record_chunk_transient(
+                    n_to_process,
+                    _throttle_pre,
+                    _throttle_post,
+                    request_id=request.request_id,
+                    loop_label="external",
+                    kv_len=base_size + processed_tokens,
+                    requested_step=prefill_step_size,
+                    gathered_core=gathered_core,
+                )
             self._maybe_record_fixed_state_bytes(prompt_cache)
             # Enforcer-requested hard-pressure drain. The flag's normal
             # consumption point is the end-of-step cleanup, but this loop
