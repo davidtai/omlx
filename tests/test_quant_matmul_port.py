@@ -32,6 +32,11 @@ def test_zero_ext_availability_gates(zero_ext):
     assert fast.qmm_supports_group_size(128) is True
     assert fast.has_kernel("oq_a8_quantize") is True
     assert fast.has_kernel("oq_a8_decode_weights") is True
+    assert fast._affine_qmm_nax_header().endswith("\n")
+    assert fast._affine_qmm_classic_header().endswith("\n")
+    assert fast._metal_port.kernel_header(fast._DIR, fast._OQ_A8_FILE).endswith("\n")
+    assert fast._metal_port.kernel_header(fast._DIR, fast._OQ_A8_NAX_FILE).endswith("\n")
+    assert fast._metal_port.kernel_header(fast._DIR, fast._OQ_Q8_A8_NAX_FILE).endswith("\n")
     assert q4patch._has_native_qmm() is True
     if fast.is_nax_available():
         assert fast.nax_qmm_kernels_built() is True

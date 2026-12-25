@@ -83,7 +83,7 @@ def read_mlx_headers(
         return "\n".join(lines)
 
     try:
-        return "\n".join(expand(p) for p in paths)
+        return "\n".join(expand(p) for p in paths) + "\n"
     except OSError:
         return None
 
@@ -183,11 +183,11 @@ def kernel_header(package_dir: Path, filename: str) -> Optional[str]:
     except OSError:
         return None
     if not mlx_includes:
-        return header
+        return header + "\n"
     mlx_src = read_mlx_headers(tuple(mlx_includes))
     if mlx_src is None:
         return None
-    return mlx_src + "\n" + header
+    return mlx_src + "\n" + header + "\n"
 
 
 def sources_present(
