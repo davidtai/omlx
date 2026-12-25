@@ -60,6 +60,44 @@ def _bits_equal(a, b) -> bool:
     return bool(mx.array_equal(a, b).item())
 
 
+def _assert_cache_arrays_bit_equal(cand_cache, ref_cache) -> int:
+    """Compare only ``mx.array`` slots in ``cand_cache`` vs ``ref_cache``.
+
+    Walks composite ``CacheList`` sub-caches via ``.caches`` so non-array
+    serialization metadata (such as ``CacheList.state`` class-name strings
+    and ``meta_state`` tuples) is skipped rather than passed to
+    ``_bits_equal``; sub-cache types and ``offset`` values are checked
+    explicitly instead. Returns the count of compared ``mx.array`` tensors
+    (and fails if zero arrays were compared).
+    """
+    cand_subs = list(cand_cache.caches) if hasattr(cand_cache, "caches") else [cand_cache]
+    ref_subs = list(ref_cache.caches) if hasattr(ref_cache, "caches") else [ref_cache]
+    assert len(cand_subs) == len(ref_subs)
+    compared = 0
+    for cc, rc in zip(cand_subs, ref_subs):
+        assert type(cc).__name__ == type(rc).__name__
+        assert cc.offset == rc.offset
+        # Compare only mx.array / None slots in each leaf cache's .state;
+        # skip non-array metadata fields (str class tags, dict keys, etc.).
+        c_state = cc.state
+        r_state = rc.state
+        if isinstance(c_state, (tuple, list)) and isinstance(r_state, (tuple, list)):
+            assert len(c_state) == len(r_state)
+            for cx, rx in zip(c_state, r_state):
+                if cx is None and rx is None:
+                    continue
+                if isinstance(cx, mx.array) or isinstance(rx, mx.array):
+                    assert isinstance(cx, mx.array) and isinstance(rx, mx.array)
+                    assert _bits_equal(cx, rx)
+                    compared += 1
+        elif isinstance(c_state, mx.array) or isinstance(r_state, mx.array):
+            assert isinstance(c_state, mx.array) and isinstance(r_state, mx.array)
+            assert _bits_equal(c_state, r_state)
+            compared += 1
+    assert compared > 0, "expected at least one mx.array field in cache state"
+    return compared
+
+
 def _eval_caches(caches) -> None:
     arrs = []
     for c in caches:
@@ -892,7 +930,9 @@ def test_deepseek_v4_mtp_prime_cache_only_bit_identical(
             _eval_caches(cand_cache)
 
     assert skipped == []
-    assert _bits_equal(cand_cache[0].state, ref_cache[0].state)
+    # CacheList.state includes non-array metadata (sub-cache class-name strings);
+    # walk .caches and compare only mx.array state fields + sub-cache types/offsets.
+    _assert_cache_arrays_bit_equal(cand_cache[0], ref_cache[0])
 
     ref_logits = model.mtp_forward(decode_h, decode_t, ref_cache, logits_keep=1)
     cand_logits = model.mtp_forward(decode_h, decode_t, cand_cache, logits_keep=1)
