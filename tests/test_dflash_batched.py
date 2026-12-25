@@ -851,8 +851,8 @@ def test_short_context_matches_reference_draft_block(make_drafter, longest):
         got = drafter._draft_batched(
             [(SimpleNamespace(uid=0), row, context, anchor, None)]
         )[0][0]
-        if isinstance(got, list):
-            got = mx.concatenate(got)[None]
+        if not isinstance(got, mx.array):
+            got = mx.concatenate(list(got))[None]
         assert got.tolist() == expected.tolist()
 
 
