@@ -239,6 +239,7 @@ def _affine_qmm_case(
     k,
     n,
     *,
+    batch=1,
     group_size=64,
     dtype=mx.bfloat16,
     variant=8,
@@ -247,7 +248,7 @@ def _affine_qmm_case(
     half_tile=False,
 ):
     rng = np.random.default_rng(seed)
-    x = _normal(rng, (1, m, k), dtype=mx.float16 if half_tile else dtype)
+    x = _normal(rng, (batch, m, k), dtype=mx.float16 if half_tile else dtype)
     w_f = _normal(rng, (n, k), dtype=dtype) * 0.05
     w, scales, biases = mx.quantize(w_f, group_size=group_size, bits=bits, mode="affine")
     scales = scales.astype(dtype)
@@ -277,9 +278,10 @@ def _affine_qmm_case(
         )
 
     mode = "half" if half_tile else (f"nax{nax_variant}" if use_nax else f"cls{variant}")
+    btag = f"b{batch}x" if batch != 1 else ""
     return (
         fn_name,
-        f"m{m}xk{k}xn{n} gs{group_size} {mode}",
+        f"{btag}m{m}xk{k}xn{n} gs{group_size} {mode}",
         dtype,
         native,
         port,
@@ -296,15 +298,22 @@ def _affine_qmm_cases():
         yield _affine_qmm_case(53, 8, 192, 512, 256, group_size=64, dtype=mx.bfloat16, use_nax=True, nax_variant=0)
         for nv in range(1, 6):
             yield _affine_qmm_case(54 + nv, 4, 192, 512, 256, group_size=64, dtype=mx.bfloat16, use_nax=True, nax_variant=nv)
+        # Non-multiple-of-tile M tails (70 and 1000) across NAX variants 0 (bm=64), 1 (bm=32), 2 (bm=128).
+        for idx, (m_tail, nv) in enumerate(((70, 0), (1000, 0), (70, 1), (1000, 1), (70, 2), (1000, 2))):
+            yield _affine_qmm_case(200 + idx, 4, m_tail, 512, 256, group_size=64, dtype=mx.bfloat16, use_nax=True, nax_variant=nv)
+        # Batch > 1 (M = x.size / K = 140).
+        yield _affine_qmm_case(210, 4, 70, 512, 256, batch=2, group_size=64, dtype=mx.bfloat16, use_nax=True, nax_variant=0)
         if quant_fast._EXT_HAS_QMM_GROUP_SIZE:
-            yield _affine_qmm_case(60, 4, 192, 512, 256, group_size=128, dtype=mx.bfloat16, use_nax=True, nax_variant=0)
+            yield _affine_qmm_case(60, 4, 70, 512, 256, group_size=128, dtype=mx.bfloat16, use_nax=True, nax_variant=0)
             yield _affine_qmm_case(61, 8, 192, 512, 256, group_size=128, dtype=mx.float16, use_nax=True, nax_variant=0)
-    # Classic variants (Q4/5/6/8 + half_tile + Q2).
-    yield _affine_qmm_case(70, 4, 70, 256, 128, group_size=64, dtype=mx.bfloat16, variant=8, use_nax=False)
+    # Classic variants: cover all 0..9 + Q4/5/6/8 + half_tile + Q2 + gs128 + batch > 1.
+    for v in range(10):
+        yield _affine_qmm_case(220 + v, 4, 70, 256, 128, group_size=64, dtype=mx.bfloat16, variant=v, use_nax=False)
     yield _affine_qmm_case(71, 5, 70, 256, 128, group_size=64, dtype=mx.float16, variant=3, use_nax=False)
     yield _affine_qmm_case(72, 6, 70, 256, 128, group_size=64, dtype=mx.bfloat16, variant=8, use_nax=False)
     yield _affine_qmm_case(73, 8, 70, 256, 128, group_size=64, dtype=mx.bfloat16, variant=8, use_nax=False)
     yield _affine_qmm_case(74, 4, 70, 256, 128, group_size=64, dtype=mx.bfloat16, variant=8, use_nax=False, half_tile=True)
+    yield _affine_qmm_case(77, 4, 70, 256, 128, batch=2, group_size=64, dtype=mx.bfloat16, variant=8, use_nax=False)
     if quant_fast._EXT_HAS_QMM_GROUP_SIZE:
         yield _affine_qmm_case(75, 2, 70, 256, 128, group_size=64, dtype=mx.bfloat16, variant=8, use_nax=False)
         yield _affine_qmm_case(76, 4, 70, 256, 128, group_size=128, dtype=mx.bfloat16, variant=8, use_nax=False)
@@ -313,9 +322,9 @@ def _affine_qmm_cases():
 # -- oq_a8_quantize / oq_a8_decode_weights / oq_a8_qmm_t ---------------------
 
 
-def _oq_quantize_case(seed, m, k, *, act_mode=0, dtype=mx.bfloat16, zero_row=False):
+def _oq_quantize_case(seed, m, k, *, batch=1, act_mode=0, dtype=mx.bfloat16, zero_row=False):
     rng = np.random.default_rng(seed)
-    arr = rng.standard_normal((1, m, k), dtype=np.float32)
+    arr = rng.standard_normal((batch, m, k), dtype=np.float32)
     if zero_row:
         arr[0, 0, :] = 0.0
     x = mx.array(arr).astype(dtype)
@@ -334,6 +343,7 @@ def _oq_quantize_cases():
     yield _oq_quantize_case(81, 128, 512, act_mode=1, dtype=mx.bfloat16)
     yield _oq_quantize_case(82, 67, 256, act_mode=0, dtype=mx.float16)
     yield _oq_quantize_case(83, 67, 256, act_mode=1, dtype=mx.float16)
+    yield _oq_quantize_case(84, 70, 256, batch=2, act_mode=0, dtype=mx.bfloat16)
 
 
 def _oq_decode_cases():
@@ -357,13 +367,14 @@ def _oq_qmm_case(
     k,
     n,
     *,
+    batch=1,
     act_mode=0,
     dtype=mx.bfloat16,
     variant=800,
     packed=False,
 ):
     rng = np.random.default_rng(seed)
-    x = _normal(rng, (1, m, k), dtype=dtype)
+    x = _normal(rng, (batch, m, k), dtype=dtype)
     w_f = _normal(rng, (n, k), dtype=dtype) * 0.05
     w, scales, biases = mx.quantize(w_f, group_size=64, bits=bits, mode="affine")
     scales = scales.astype(dtype)
@@ -388,7 +399,8 @@ def _oq_qmm_case(
         else:
             scales = mx.contiguous(scales.T)
             biases = mx.contiguous(biases.T)
-    label = f"q{bits} m{m}xk{k}xn{n} am{act_mode} v{variant}" + (" packed" if packed else "")
+    btag = f"b{batch}x" if batch != 1 else ""
+    label = f"q{bits} {btag}m{m}xk{k}xn{n} am{act_mode} v{variant}" + (" packed" if packed else "")
     return (
         "oq_a8_qmm_t",
         label,
@@ -405,17 +417,19 @@ def _oq_qmm_case(
 def _oq_qmm_cases():
     if not quant_fast.oq_a8_available():
         return
-    # Q4, Q5, Q6 normal + Q4 packed + tiny M=3 (<8 sa/ra device-buffer guard)
+    # Q4, Q5, Q6 normal + Q4 packed + batch > 1 + tiny M=3 (<8 sa/ra device-buffer guard)
     yield _oq_qmm_case(100, 4, 131, 512, 256, act_mode=0, dtype=mx.bfloat16, variant=806)
     yield _oq_qmm_case(101, 4, 131, 512, 256, act_mode=1, dtype=mx.float16, variant=800)
     yield _oq_qmm_case(102, 5, 131, 512, 256, act_mode=0, dtype=mx.bfloat16, variant=800)
     yield _oq_qmm_case(103, 6, 131, 512, 256, act_mode=1, dtype=mx.bfloat16, variant=802)
     yield _oq_qmm_case(104, 4, 131, 512, 256, act_mode=0, dtype=mx.bfloat16, variant=806, packed=True)
     yield _oq_qmm_case(105, 4, 3, 64, 128, act_mode=1, dtype=mx.bfloat16, variant=800)
-    # Q8 wide (M <= 1024) and narrow (M > 1024), both act modes.
+    yield _oq_qmm_case(109, 4, 70, 256, 128, batch=2, act_mode=0, dtype=mx.bfloat16, variant=800)
+    # Q8 wide (M <= 1024), narrow (M > 1024), and batch > 1, both act modes.
     yield _oq_qmm_case(106, 8, 131, 512, 256, act_mode=0, dtype=mx.bfloat16)
     yield _oq_qmm_case(107, 8, 131, 512, 256, act_mode=1, dtype=mx.bfloat16)
     yield _oq_qmm_case(108, 8, 1025, 256, 128, act_mode=1, dtype=mx.float16)
+    yield _oq_qmm_case(110, 8, 70, 256, 128, batch=2, act_mode=1, dtype=mx.bfloat16)
 
 
 # -- driver ------------------------------------------------------------------
@@ -444,7 +458,11 @@ def run_cases() -> list[tuple[str, str, str, str, str]]:
         if not module.has_symbol(kernel):
             results.append((kernel, "-", "-", "SKIP", "native kernel not built"))
             continue
-        for name, shape, dtype, native, port in cases():
+        suite_cases = list(cases())
+        if not suite_cases:
+            results.append((kernel, "-", "-", "SKIP", "0 cases yielded"))
+            continue
+        for name, shape, dtype, native, port in suite_cases:
             expected = native()
             actual = port()
             if actual is None:
@@ -485,13 +503,22 @@ def test_kernel_port_parity():
 
 
 def main() -> int:
+    strict = "--strict" in sys.argv[1:]
     if not mx.metal.is_available():
         print("Metal is unavailable")
         return 1
     results = run_cases()
+    counts: dict[str, list[int]] = {}
     for kernel, shape, dtype, verdict, detail in results:
         print(f"{kernel:21s} {shape:56s} {dtype:14s} {verdict:4s} {detail}")
-    return 1 if any(row[3] == "FAIL" for row in results) else 0
+        c = counts.setdefault(kernel, [0, 0, 0])
+        c[0 if verdict == "PASS" else (1 if verdict == "FAIL" else 2)] += 1
+    print("--- per-kernel summary (PASS / FAIL / SKIP) ---")
+    for kernel, (p, f, s) in counts.items():
+        print(f"{kernel:21s} PASS={p:2d} FAIL={f:2d} SKIP={s:2d}")
+    has_fail = any(row[3] == "FAIL" for row in results)
+    has_skip = any(row[3] == "SKIP" for row in results)
+    return 1 if (has_fail or (strict and has_skip)) else 0
 
 
 if __name__ == "__main__":
