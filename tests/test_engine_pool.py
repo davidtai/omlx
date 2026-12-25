@@ -4346,6 +4346,14 @@ class TestResolveModelId:
 class TestMemorySettleBarrier:
     """Tests for memory settle barrier in _unload_engine()."""
 
+    @pytest.fixture(autouse=True)
+    def _isolate_phys_footprint(self, monkeypatch):
+        """Insulate settle-barrier unit tests from the live pytest worker's OS
+        physical footprint (which can exceed the 3 GiB settle floor under xdist
+        and keep footprint_pending=True for all 10 rounds). Tests that verify
+        footprint-lag behavior patch get_phys_footprint explicitly."""
+        monkeypatch.setattr("omlx.engine_pool.get_phys_footprint", lambda: 0)
+
     @pytest.fixture
     def pool_with_loaded_model(self, small_mock_model_dir, monkeypatch):
         """Create pool with a mock-loaded model for settle barrier testing.
