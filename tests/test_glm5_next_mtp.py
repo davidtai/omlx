@@ -1465,8 +1465,8 @@ def _native_indexer_available() -> bool:
         from omlx.custom_kernels.sparse_index import fast
 
         return bool(
-            fast.has_symbol("dsa_indexer_scores")
-            and fast.has_symbol("dsa_topk_indices")
+            fast.has_kernel("dsa_indexer_scores")
+            and fast.has_kernel("dsa_topk_indices")
         )
     except Exception:  # noqa: BLE001
         return False

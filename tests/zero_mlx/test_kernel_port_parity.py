@@ -432,6 +432,189 @@ def _oq_qmm_cases():
     yield _oq_qmm_case(110, 8, 70, 256, 128, batch=2, act_mode=1, dtype=mx.bfloat16)
 
 
+# -- sparse_index DSA kernels ------------------------------------------------
+
+
+def _dsa_indexer_case(
+    seed,
+    batch,
+    heads,
+    m,
+    n,
+    *,
+    dtype=mx.bfloat16,
+    causal=False,
+    weights_lh=True,
+    causal_q_offset=-1,
+    mask_ratio=0,
+    mask_q_offset=0,
+    transposed_q=False,
+):
+    rng = np.random.default_rng(seed)
+    if transposed_q:
+        q_raw = _normal(rng, (batch, m, heads, 128), dtype=dtype)
+        q = q_raw.transpose(0, 2, 1, 3)
+    else:
+        q = _normal(rng, (batch, heads, m, 128), dtype=dtype)
+    k = _normal(rng, (batch, 1, n, 128), dtype=dtype)
+    w_shape = (batch, m, heads) if weights_lh else (batch, heads, m, 1)
+    w = _normal(rng, w_shape, dtype=dtype) * 0.1
+    kwargs = dict(
+        causal=causal,
+        causal_q_offset=causal_q_offset,
+        mask_ratio=mask_ratio,
+        mask_q_offset=mask_q_offset,
+    )
+
+    def native():
+        if index_fast._EXT_MASK_FOLD:
+            return index_fast._ext.dsa_indexer_scores(q, k, w, **kwargs)
+        return index_fast._ext.dsa_indexer_scores(
+            q, k, w, causal=causal, causal_q_offset=causal_q_offset
+        )
+
+    def port():
+        return index_fast._port_dsa_indexer_scores(q, k, w, **kwargs)
+
+    flags = []
+    if causal:
+        flags.append(f"c@{causal_q_offset}")
+    if not weights_lh:
+        flags.append("w4d")
+    if mask_ratio:
+        flags.append(f"mr{mask_ratio}@{mask_q_offset}")
+    if transposed_q:
+        flags.append("tq")
+    ftag = (" " + ",".join(flags)) if flags else ""
+    return (
+        "dsa_indexer_scores",
+        f"b{batch}xh{heads}xm{m}xn{n}{ftag}",
+        dtype,
+        native,
+        port,
+    )
+
+
+def _dsa_indexer_cases():
+    # GLM-5.3 prefill shapes (H=32, bf16/fp16, transposed Q, non-64 tails, batch>1)
+    yield _dsa_indexer_case(301, 1, 32, 128, 512, dtype=mx.bfloat16, causal=False, transposed_q=True)
+    yield _dsa_indexer_case(302, 1, 32, 70, 520, dtype=mx.float16, causal=False)
+    yield _dsa_indexer_case(303, 2, 32, 67, 256, dtype=mx.bfloat16, causal=False)
+    # 4D weights, causal (default & explicit offset), pooled-ratio mask fold
+    yield _dsa_indexer_case(304, 1, 32, 75, 192, dtype=mx.bfloat16, causal=True, weights_lh=False)
+    yield _dsa_indexer_case(305, 1, 32, 70, 200, dtype=mx.float16, causal=True, causal_q_offset=80)
+    if index_fast._EXT_MASK_FOLD:
+        yield _dsa_indexer_case(
+            306, 1, 32, 70, 192, dtype=mx.bfloat16, causal=False, mask_ratio=4, mask_q_offset=256
+        )
+    # Remaining supported head counts: H=16 (Hy4) and H=64 (DeepSeek V4)
+    yield _dsa_indexer_case(307, 1, 16, 64, 128, dtype=mx.bfloat16, causal=False)
+    yield _dsa_indexer_case(308, 1, 64, 64, 128, dtype=mx.bfloat16, causal=False)
+
+
+def _dsa_decode_case(
+    seed,
+    batch,
+    s_len,
+    *,
+    dtype=mx.bfloat16,
+    fp32_scores=False,
+    weights_3d=False,
+    capacity_slice=False,
+):
+    rng = np.random.default_rng(seed)
+    q = _normal(rng, (batch, 32, 1, 128), dtype=dtype)
+    if capacity_slice:
+        k_full = _normal(rng, (batch, 1, s_len + 128, 128), dtype=dtype)
+        k = k_full[:, :, :s_len, :]
+    else:
+        k = _normal(rng, (batch, 1, s_len, 128), dtype=dtype)
+    w_shape = (batch, 1, 32) if weights_3d else (batch, 32)
+    w = _normal(rng, w_shape, dtype=dtype) * 0.1
+    flags = []
+    if fp32_scores:
+        flags.append("f32")
+    if weights_3d:
+        flags.append("w3d")
+    if capacity_slice:
+        flags.append("slice")
+    ftag = (" " + ",".join(flags)) if flags else ""
+    return (
+        "dsa_decode_scores",
+        f"b{batch}xs{s_len}{ftag}",
+        dtype,
+        lambda: index_fast._ext.dsa_decode_scores(q, k, w, fp32_scores=fp32_scores),
+        lambda: index_fast._port_dsa_decode_scores(q, k, w, fp32_scores=fp32_scores),
+    )
+
+
+def _dsa_decode_cases():
+    yield _dsa_decode_case(321, 1, 1024, dtype=mx.bfloat16, fp32_scores=False)
+    yield _dsa_decode_case(322, 1, 4103, dtype=mx.bfloat16, fp32_scores=True, weights_3d=True)
+    yield _dsa_decode_case(323, 2, 2051, dtype=mx.float16, fp32_scores=False, capacity_slice=True)
+    yield _dsa_decode_case(324, 3, 1500, dtype=mx.bfloat16, fp32_scores=True, capacity_slice=True)
+
+
+def _dsa_topk_case(
+    seed,
+    batch,
+    length,
+    keys,
+    topk,
+    *,
+    dtype=mx.bfloat16,
+    causal_valid_prefix=False,
+    ties=False,
+    with_nan=False,
+):
+    rng = np.random.default_rng(seed)
+    arr = rng.standard_normal((batch, 1, length, keys), dtype=np.float32)
+    if ties:
+        arr = np.round(arr * 4.0) / 4.0
+        arr[..., ::7] = -1e30
+    if with_nan:
+        arr[0, 0, 0, 7] = np.nan
+    scores = mx.array(arr).astype(dtype)
+    flags = []
+    if causal_valid_prefix:
+        flags.append("cvp")
+    if ties:
+        flags.append("ties")
+    if with_nan:
+        flags.append("nan")
+    ftag = (" " + ",".join(flags)) if flags else ""
+    return (
+        "dsa_topk_indices",
+        f"b{batch}xl{length}xk{keys} top{topk}{ftag}",
+        dtype,
+        lambda: index_fast._ext.dsa_topk_indices(
+            scores, topk, bucketed=False, causal_valid_prefix=causal_valid_prefix
+        ),
+        lambda: index_fast._port_dsa_topk_indices(
+            scores, topk, bucketed=False, causal_valid_prefix=causal_valid_prefix
+        ),
+    )
+
+
+def _dsa_topk_cases():
+    yield _dsa_topk_case(341, 1, 16, 4096, 512, dtype=mx.bfloat16, ties=True, with_nan=True)
+    yield _dsa_topk_case(342, 2, 8, 4099, 512, dtype=mx.float16, ties=True)
+    yield _dsa_topk_case(343, 1, 12, 4096, 2048, dtype=mx.bfloat16, ties=True)
+    yield _dsa_topk_case(344, 1, 8, 2060, 2048, dtype=mx.float16, causal_valid_prefix=True)
+    yield _dsa_topk_case(345, 1, 6, 516, 512, dtype=mx.bfloat16, causal_valid_prefix=True)
+    # Row-parallel boundary: native _ext dispatches DSATopKRowParallelPrimitive
+    # when bucketed=False, rows <= 8, and K >= 29,777 + 10,007 * (rows - 1):
+    #   rows=1 floor 29,777; rows=2 floor 39,784; rows=4 floor 59,798.
+    # Single-TG metal_kernel port must match both paths 0-ULP bit-for-bit.
+    yield _dsa_topk_case(346, 1, 1, 66000, 512, dtype=mx.bfloat16, ties=True)
+    # Below rows=4 floor (36,000 < 59,798): stays on native single-TG at long K.
+    yield _dsa_topk_case(347, 1, 4, 36000, 2048, dtype=mx.bfloat16, ties=True)
+    # Above rows=2 (39,784) and rows=4 (59,798) floors: native runs row-parallel.
+    yield _dsa_topk_case(348, 1, 2, 50000, 512, dtype=mx.bfloat16, ties=True)
+    yield _dsa_topk_case(349, 1, 4, 66000, 512, dtype=mx.bfloat16, ties=True, with_nan=True)
+    yield _dsa_topk_case(350, 1, 4, 66000, 2048, dtype=mx.bfloat16, ties=True)
+
+
 # -- driver ------------------------------------------------------------------
 
 _SUITES = (
@@ -439,6 +622,9 @@ _SUITES = (
     (attention_fast, "sparse_gqa_attention", _sparse_gqa_cases),
     (index_fast, "qsa_indexer_scores", _indexer_cases),
     (index_fast, "qsa_topk_indices", _topk_cases),
+    (index_fast, "dsa_indexer_scores", _dsa_indexer_cases),
+    (index_fast, "dsa_decode_scores", _dsa_decode_cases),
+    (index_fast, "dsa_topk_indices", _dsa_topk_cases),
     (quant_fast, "moe_weighted_sum", _moe_cases),
     (quant_fast, "affine_q4_qmm_t", _affine_qmm_cases),
     (quant_fast, "oq_a8_quantize", _oq_quantize_cases),

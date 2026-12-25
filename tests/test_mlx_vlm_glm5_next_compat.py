@@ -711,7 +711,7 @@ def test_native_glm_indexer_scores_match_mlx_reference_when_available():
 
     from omlx.custom_kernels.sparse_index import fast as index_fast
 
-    if not index_fast.has_symbol("dsa_indexer_scores"):
+    if not index_fast.has_kernel("dsa_indexer_scores"):
         pytest.skip("GLM DSA native indexer extension is not built")
 
     config = _tiny_config().text_config
@@ -2417,7 +2417,7 @@ def test_nax_indexer_scores_match_fp32_reference_and_mask(S, P, before):
 def test_nax_indexer_scores_match_native_kernel_within_rounding():
     from omlx.custom_kernels.sparse_index import fast as index_fast
 
-    if not index_fast.has_symbol("dsa_indexer_scores"):
+    if not index_fast.has_kernel("dsa_indexer_scores"):
         pytest.skip("native DSA indexer kernel unavailable")
     S, P, before = 512, 1024, 3584
     q, k, w = _ixn_inputs(S, P, seed=1)
@@ -2524,7 +2524,7 @@ def _require_native_scores():
     apply."""
     from omlx.custom_kernels.sparse_index import fast as index_fast
 
-    if not index_fast.has_symbol("dsa_indexer_scores"):
+    if not index_fast.has_kernel("dsa_indexer_scores"):
         pytest.skip("native DSA indexer kernel unavailable")
 
 
@@ -2612,7 +2612,7 @@ def test_topk_differences_are_threshold_near_ties():
     from mlx_vlm.models.glm5_next import language
     from omlx.custom_kernels.sparse_index import fast as index_fast
 
-    if not index_fast.has_symbol("dsa_topk_indices"):
+    if not index_fast.has_kernel("dsa_topk_indices"):
         pytest.skip("native top-k kernel unavailable")
     S, P, before = 512, 4096, 16384 - 512
     q, k, w = _ixn_inputs(S, P, seed=11)
@@ -4161,7 +4161,7 @@ def _indexer(hidden=256, seed=0):
 def _native_indexer_available():
     from omlx.custom_kernels.sparse_index import fast as index_fast
 
-    return index_fast.has_symbol("dsa_indexer_scores") and index_fast.has_symbol("dsa_topk_indices")
+    return index_fast.has_kernel("dsa_indexer_scores") and index_fast.has_kernel("dsa_topk_indices")
 
 
 @pytest.mark.usefixtures("glm5_fused_decode")
@@ -4259,11 +4259,11 @@ def test_indexer_fast_selection_matches_general_path(monkeypatch, native_topk):
     if not native_topk:
         from omlx.custom_kernels.sparse_index import fast as index_fast
 
-        has_symbol = index_fast.has_symbol
+        has_kernel = index_fast.has_kernel
         monkeypatch.setattr(
             index_fast,
-            "has_symbol",
-            lambda name: name != "dsa_topk_indices" and has_symbol(name),
+            "has_kernel",
+            lambda name: name != "dsa_topk_indices" and has_kernel(name),
         )
 
     language = _language()
@@ -5646,7 +5646,7 @@ def _pin_gpu_without_fused_decode(monkeypatch):
 def _require_native_kernel(symbol):
     from omlx.custom_kernels.sparse_index import fast
 
-    if not fast.has_symbol(symbol):
+    if not fast.has_kernel(symbol):
         pytest.skip(f"GLM DSA native {symbol} kernel is not built")
     return fast
 
@@ -5756,7 +5756,7 @@ def test_glm5_next_indexer_without_the_decode_scan_never_pads_short_batched_quer
 
     # Only the prefill tile is built: short batched queries still take the fallback.
     _pin_gpu_without_fused_decode(monkeypatch)
-    monkeypatch.setattr(fast, "has_symbol", lambda name: name == "dsa_indexer_scores")
+    monkeypatch.setattr(fast, "has_kernel", lambda name: name == "dsa_indexer_scores")
     _forbid_padded_tile(monkeypatch, fast)
     _forbid_decode_scan(monkeypatch, fast)
     indexer, _ = _native_decode_indexer()
@@ -5775,7 +5775,7 @@ def test_glm5_next_decode_scan_receives_the_kernel_call_shapes(monkeypatch):
         seen.update(q=q.shape, keys=keys.shape, weights=weights.shape)
         return mx.zeros((q.shape[0], 1, 1, keys.shape[2]), dtype=q.dtype)
 
-    monkeypatch.setattr(fast, "has_symbol", lambda name: True)
+    monkeypatch.setattr(fast, "has_kernel", lambda name: True)
     monkeypatch.setattr(fast, "dsa_decode_scores", decode_scan)
     _forbid_padded_tile(monkeypatch, fast)
     indexer, _ = _native_decode_indexer()
@@ -5817,7 +5817,7 @@ def test_glm5_next_indexer_routes_short_queries(
         return mx.zeros((q.shape[0], 1, 1, keys.shape[2]), dtype=q.dtype)
 
     monkeypatch.setattr(dk, "fused_decode_supported", lambda: fused_gpu)
-    monkeypatch.setattr(fast, "has_symbol", lambda name: True)
+    monkeypatch.setattr(fast, "has_kernel", lambda name: True)
     monkeypatch.setattr(fast, "dsa_indexer_scores", tile)
     monkeypatch.setattr(fast, "dsa_decode_scores", scan)
     indexer, _ = _native_decode_indexer()
@@ -5836,7 +5836,7 @@ def test_glm5_next_indexer_routes_short_queries(
 def test_glm5_next_indexer_falls_back_when_the_pool_dtype_differs(rows, monkeypatch):
     from omlx.custom_kernels.sparse_index import fast
 
-    monkeypatch.setattr(fast, "has_symbol", lambda name: True)
+    monkeypatch.setattr(fast, "has_kernel", lambda name: True)
     _forbid_padded_tile(monkeypatch, fast)
     _forbid_decode_scan(monkeypatch, fast)
     indexer, _ = _native_decode_indexer()

@@ -839,7 +839,7 @@ def _small_selector_ok(indexer, pool, batch_size, query_rows):
     from omlx.custom_kernels.sparse_index import fast
 
     try:
-        if not fast.has_symbol("dsa_topk_indices"):
+        if not fast.has_kernel("dsa_topk_indices"):
             return False
     except (AttributeError, RuntimeError, TypeError, ValueError):
         return False
@@ -984,7 +984,7 @@ class Glm5NextIndexer(nn.Module):
                 q.shape[1] == 1
                 and not fused_reference
                 and pool_keys.shape[1] >= _NATIVE_DECODE_MIN_POOL
-                and fast.has_symbol("dsa_decode_scores")
+                and fast.has_kernel("dsa_decode_scores")
             ):
                 # Decode should not pay for a 64-row prefill tile.
                 # The kernel assumes a unit-stride last axis at eval; its
@@ -1000,7 +1000,7 @@ class Glm5NextIndexer(nn.Module):
                 # keeps the tile, whose fp32 head sum the bf16 chain does not
                 # match.
                 return None
-            if not fast.has_symbol("dsa_indexer_scores"):
+            if not fast.has_kernel("dsa_indexer_scores"):
                 return None
             keys = pool_keys[:, None]
             q_pad = (-qt.shape[2]) % _NATIVE_INDEXER_MATRIX_TILE_ROWS
@@ -1033,7 +1033,7 @@ class Glm5NextIndexer(nn.Module):
         try:
             from omlx.custom_kernels.sparse_index import fast
 
-            if fast.has_symbol("dsa_topk_indices"):
+            if fast.has_kernel("dsa_topk_indices"):
                 return fast.dsa_topk_indices(scores[:, None], topk)[:, 0]
         except (AttributeError, RuntimeError, TypeError, ValueError):
             pass
@@ -1053,7 +1053,7 @@ class Glm5NextIndexer(nn.Module):
 
         # The fused top-k follows the native kernel's order (which covers
         # select_k == 512 only), not the argpartition fallback.
-        if select_k != 512 or not fast.has_symbol("dsa_topk_indices"):
+        if select_k != 512 or not fast.has_kernel("dsa_topk_indices"):
             return None
         if isinstance(before, list):
             if len(before) != 1 or after[0] - before[0] != S:
