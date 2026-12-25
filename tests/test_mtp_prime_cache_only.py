@@ -285,12 +285,23 @@ def test_qwen4_mtp_prime_cache_only_bit_identical(
     mx.eval(ref_logits, cand_logits)
     assert _bits_equal(cand_logits, ref_logits)
 
-    # Fail-closed on unsupported cache / batch > 1.
+    # Fail-closed on unsupported cache / batch > 1 / forwarded kwargs / multi-layer.
     batch_cache = [q4_language.BatchQSAKVCache([0, 0])]
     h2 = mx.zeros((2, 4, width), dtype=mx.bfloat16)
     t2 = mx.zeros((2, 4), dtype=mx.int32)
     assert lm.mtp_update_cache_only(h2, t2, batch_cache) is False
     assert batch_cache[0].index_offset == 0
+    kw_cache = _make_cache()
+    assert lm.mtp_update_cache_only(decode_h, decode_t, kw_cache, rope_deltas=mx.zeros((1, 1))) is False
+    assert kw_cache[0].offset == 0
+    orig_layers = lm.mtp.layers
+    try:
+        lm.mtp.layers = [orig_layers[0], orig_layers[0]]
+        two_cache = [_make_cache()[0], _make_cache()[0]]
+        assert lm.mtp_update_cache_only(decode_h, decode_t, two_cache) is False
+        assert two_cache[0].offset == 0 and two_cache[1].offset == 0
+    finally:
+        lm.mtp.layers = orig_layers
 
 
 @pytest.mark.skipif(not mx.metal.is_available(), reason="requires Metal")
@@ -415,7 +426,7 @@ def test_glm5_next_mtp_prime_cache_only_bit_identical(monkeypatch):
     mx.eval(ref_logits, cand_logits)
     assert _bits_equal(cand_logits, ref_logits)
 
-    # Fail-closed on B > 1 or missing caches.
+    # Fail-closed on B > 1, missing caches, forwarded kwargs, or multi-layer.
     assert (
         lm.mtp_update_cache_only(
             mx.zeros((2, 4, config.hidden_size), dtype=mx.bfloat16),
@@ -425,6 +436,17 @@ def test_glm5_next_mtp_prime_cache_only_bit_identical(monkeypatch):
         is False
     )
     assert lm.mtp_update_cache_only(decode_h, decode_t, None) is False
+    kw_cache = lm.make_mtp_cache()
+    assert lm.mtp_update_cache_only(decode_h, decode_t, kw_cache, rope_deltas=mx.zeros((1, 1))) is False
+    assert kw_cache[0].offset == 0 and kw_cache[1].offset == 0
+    orig_mtp = lm.mtp
+    try:
+        lm.mtp = [orig_mtp[0], orig_mtp[0]]
+        two_cache = lm.make_mtp_cache()
+        assert lm.mtp_update_cache_only(decode_h, decode_t, two_cache) is False
+        assert all(c.offset == 0 for c in two_cache)
+    finally:
+        lm.mtp = orig_mtp
 
 
 @pytest.mark.skipif(not mx.metal.is_available(), reason="requires Metal")
@@ -500,7 +522,7 @@ def test_qwen35_mlx_lm_mtp_prime_cache_only_bit_identical(monkeypatch):
     mx.eval(ref_logits, cand_logits)
     assert _bits_equal(cand_logits, ref_logits)
 
-    # Fail-closed on BatchKVCache / B > 1.
+    # Fail-closed on BatchKVCache / B > 1 / forwarded kwargs / multi-layer.
     batch_c = [BatchKVCache.merge([KVCache(), KVCache()])]
     assert (
         model.mtp_update_cache_only(
@@ -510,6 +532,17 @@ def test_qwen35_mlx_lm_mtp_prime_cache_only_bit_identical(monkeypatch):
         )
         is False
     )
+    kw_cache = model.make_mtp_cache()
+    assert model.mtp_update_cache_only(decode_h, decode_t, kw_cache, rope_deltas=mx.zeros((1, 1))) is False
+    assert kw_cache[0].offset == 0
+    orig_layers = model.mtp.layers
+    try:
+        model.mtp.layers = [orig_layers[0], orig_layers[0]]
+        two_cache = [KVCache(), KVCache()]
+        assert model.mtp_update_cache_only(decode_h, decode_t, two_cache) is False
+        assert two_cache[0].offset == 0 and two_cache[1].offset == 0
+    finally:
+        model.mtp.layers = orig_layers
 
 
 @pytest.mark.skipif(not mx.metal.is_available(), reason="requires Metal")
@@ -521,7 +554,7 @@ def test_qwen35_vlm_mtp_prime_cache_only_bit_identical(monkeypatch, moe: bool):
         pytest.importorskip("mlx_vlm.models.qwen3_5_moe.language")
         from omlx.patches.mlx_vlm_mtp import qwen35_moe_vlm_runtime
 
-        qwen35_moe_vlm_runtime.apply_qwen35_moe_vlm_mtp_runtime_patch()
+        assert qwen35_moe_vlm_runtime.apply()
         lang = importlib.import_module("mlx_vlm.models.qwen3_5_moe.language")
         cfg_kwargs = dict(
             model_type="qwen3_5_moe_text",
@@ -557,7 +590,7 @@ def test_qwen35_vlm_mtp_prime_cache_only_bit_identical(monkeypatch, moe: bool):
         pytest.importorskip("mlx_vlm.models.qwen3_5.language")
         from omlx.patches.mlx_vlm_mtp import qwen35_vlm_runtime
 
-        qwen35_vlm_runtime.apply_qwen35_vlm_mtp_runtime_patch()
+        assert qwen35_vlm_runtime.apply()
         lang = importlib.import_module("mlx_vlm.models.qwen3_5.language")
         cfg_kwargs = dict(
             model_type="qwen3_5_text",
@@ -636,6 +669,10 @@ def test_qwen35_vlm_mtp_prime_cache_only_bit_identical(monkeypatch, moe: bool):
     cand_logits = lm.mtp_forward(decode_h, decode_t, cand_cache, logits_keep=1)
     mx.eval(ref_logits, cand_logits)
     assert _bits_equal(cand_logits, ref_logits)
+
+    kw_cache = lm.make_mtp_cache()
+    assert lm.mtp_update_cache_only(decode_h, decode_t, kw_cache, rope_deltas=mx.zeros((1, 1))) is False
+    assert kw_cache[0].offset == 0
 
 
 @pytest.mark.skipif(not mx.metal.is_available(), reason="requires Metal")
@@ -743,6 +780,10 @@ def test_glm_moe_dsa_mtp_prime_cache_only_bit_identical(monkeypatch):
     mx.eval(ref_logits, cand_logits)
     assert _bits_equal(cand_logits, ref_logits)
 
+    kw_cache = model.make_mtp_cache()
+    assert model.mtp_update_cache_only(decode_h, decode_t, kw_cache, rope_deltas=mx.zeros((1, 1))) is False
+    assert all(c.offset == 0 for c in kw_cache)
+
 
 @pytest.mark.skipif(not mx.metal.is_available(), reason="requires Metal")
 @pytest.mark.parametrize(
@@ -846,6 +887,10 @@ def test_deepseek_v4_mtp_prime_cache_only_bit_identical(
     mx.eval(ref_logits, cand_logits)
     assert _bits_equal(cand_logits, ref_logits)
 
-    # DSpark mode refuses mtp_update_cache_only cleanly (uses dspark_append_context).
+    # DSpark mode and forwarded kwargs refuse mtp_update_cache_only cleanly.
+    kw_cache = model.make_mtp_cache()
+    assert model.mtp_update_cache_only(decode_h, decode_t, kw_cache, rope_deltas=mx.zeros((1, 1))) is False
+    anchor = kw_cache[0][0] if hasattr(kw_cache[0], "caches") else kw_cache[0]
+    assert anchor.offset == 0
     monkeypatch.setattr(model, "_omlx_dspark_decode_enabled", True)
     assert model.mtp_update_cache_only(decode_h, decode_t, cand_cache) is False

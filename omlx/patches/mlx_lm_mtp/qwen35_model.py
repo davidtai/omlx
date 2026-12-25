@@ -266,23 +266,19 @@ def _register_mtp_classes(q35: Any) -> None:
         ) -> bool:
             if (
                 cache is None
-                or len(cache) != len(self.layers)
-                or not self.layers
+                or len(self.layers) != 1
+                or len(cache) != 1
                 or hidden_states.ndim != 3
                 or hidden_states.shape[0] != 1
-                or cache[-1] is None
-                or not isinstance(getattr(cache[-1], "offset", None), int)
+                or cache[0] is None
+                or not isinstance(getattr(cache[0], "offset", None), int)
             ):
                 return False
             embeds = embed_tokens(next_token_ids)
             e = self.pre_fc_norm_embedding(embeds)
             h = self.pre_fc_norm_hidden(hidden_states)
             fused = self.fc(mx.concatenate([e, h], axis=-1))
-            if len(self.layers) > 1:
-                mask = create_attention_mask(fused, cache[0])
-                for layer, c in zip(self.layers[:-1], cache[:-1]):
-                    fused = layer(fused, mask, c)
-            return self.layers[-1].update_cache_only(fused, cache[-1])
+            return self.layers[0].update_cache_only(fused, cache[0])
 
     q35.MTPDecoderLayer = MTPDecoderLayer
     q35.MTPModule = MTPModule
@@ -703,8 +699,9 @@ def _patch_text_model(q35: Any) -> None:
         hidden_states,
         next_token_ids,
         mtp_cache,
+        **kwargs,
     ) -> bool:
-        if not hasattr(self, "mtp"):
+        if kwargs or not hasattr(self, "mtp"):
             return False
         return self.mtp.update_cache_only(
             hidden_states,
@@ -912,7 +909,10 @@ def _patch_outer_model(q35: Any) -> None:
         hidden_states,
         next_token_ids,
         mtp_cache,
+        **kwargs,
     ) -> bool:
+        if kwargs:
+            return False
         fn = getattr(self.language_model, "mtp_update_cache_only", None)
         if not callable(fn):
             return False

@@ -462,38 +462,26 @@ def _patch_model(glm: Any) -> None:
             return logits, h
         return logits
 
-    def mtp_update_cache_only(self, h, input_ids, cache=None) -> bool:
+    def mtp_update_cache_only(self, h, input_ids, cache=None, **kwargs) -> bool:
         if (
-            not hasattr(self, "mtp")
-            or not self.mtp
+            kwargs
+            or not hasattr(self, "mtp")
+            or len(self.mtp) != 1
             or cache is None
-            or len(cache) != 2 * len(self.mtp)
+            or len(cache) != 2
             or h.ndim != 3
             or h.shape[0] != 1
         ):
             return False
-        last_pair = cache[-2:]
-        if (
-            last_pair[0] is None
-            or not isinstance(getattr(last_pair[0], "offset", None), int)
+        if cache[0] is None or not isinstance(getattr(cache[0], "offset", None), int):
+            return False
+        if getattr(self.mtp[0].block.self_attn, "indexer", None) is not None and (
+            cache[1] is None
+            or not isinstance(getattr(cache[1], "offset", None), int)
         ):
             return False
-        if getattr(self.mtp[-1].block.self_attn, "indexer", None) is not None and (
-            last_pair[1] is None
-            or not isinstance(getattr(last_pair[1], "offset", None), int)
-        ):
-            return False
-        if len(self.mtp) > 1:
-            mask = create_attention_mask(h, cache[0], return_array=True)
-            for i, mtp_block in enumerate(self.mtp[:-1]):
-                layer_cache = cache[2 * i : 2 * i + 2]
-                if layer_cache[0] is None:
-                    layer_cache = None
-                h = mtp_block(
-                    h, self.model.embed_tokens, input_ids, mask, layer_cache
-                )
-        return self.mtp[-1].update_cache_only(
-            h, self.model.embed_tokens, input_ids, last_pair
+        return self.mtp[0].update_cache_only(
+            h, self.model.embed_tokens, input_ids, cache
         )
 
     def mtp_partial_rollback(self, cache, accepted: int, num_drafts: int) -> bool:

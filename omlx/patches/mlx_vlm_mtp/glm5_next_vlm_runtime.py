@@ -861,35 +861,19 @@ def _patch_language_model(g5_lang: Any) -> None:
             return logits, h
         return logits
 
-    def mtp_update_cache_only(self, h, input_ids, cache=None) -> bool:
+    def mtp_update_cache_only(self, h, input_ids, cache=None, **kwargs) -> bool:
         if (
-            not hasattr(self, "mtp")
-            or not self.mtp
+            kwargs
+            or not hasattr(self, "mtp")
+            or len(self.mtp) != 1
             or cache is None
-            or len(cache) != 2 * len(self.mtp)
+            or len(cache) != 2
             or h.ndim != 3
             or h.shape[0] != 1
         ):
             return False
-        last_pair = cache[-2:]
-        if (
-            last_pair[0] is None
-            or last_pair[1] is None
-            or not isinstance(getattr(last_pair[0], "offset", None), int)
-            or isinstance(
-                self.mtp[-1].block.self_attn.indexer._processed(last_pair[1]), list
-            )
-        ):
-            return False
-        if len(self.mtp) > 1:
-            mask = create_attention_mask(h, cache[0], return_array=True)
-            for i, blk in enumerate(self.mtp[:-1]):
-                pair = cache[2 * i : 2 * i + 2]
-                if pair and pair[0] is None:
-                    pair = None
-                h = blk(h, self.model.embed_tokens, input_ids, mask, pair)
-        return self.mtp[-1].update_cache_only(
-            h, self.model.embed_tokens, input_ids, last_pair
+        return self.mtp[0].update_cache_only(
+            h, self.model.embed_tokens, input_ids, cache
         )
 
     def sanitize(self, weights):
@@ -1077,18 +1061,6 @@ def _patch_vlm_model_adapter() -> None:
             )
 
         VLMModelAdapter.mtp_forward = mtp_forward
-
-    if not hasattr(VLMModelAdapter, "mtp_update_cache_only"):
-
-        def mtp_update_cache_only(
-            self, hidden_states, next_token_ids, mtp_cache, **kwargs
-        ) -> bool:
-            fn = getattr(self._language_model, "mtp_update_cache_only", None)
-            if not callable(fn):
-                return False
-            return bool(fn(hidden_states, next_token_ids, mtp_cache, **kwargs))
-
-        VLMModelAdapter.mtp_update_cache_only = mtp_update_cache_only
 
     if not hasattr(VLMModelAdapter, "make_mtp_cache"):
 

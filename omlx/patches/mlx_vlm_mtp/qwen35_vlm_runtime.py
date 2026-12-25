@@ -299,29 +299,22 @@ def _register_mtp_classes_for_vlm(q35_lang: Any) -> None:
         ) -> bool:
             if (
                 cache is None
-                or len(cache) != len(self.layers)
-                or not self.layers
+                or len(self.layers) != 1
+                or len(cache) != 1
                 or hidden_states.ndim != 3
                 or hidden_states.shape[0] != 1
-                or cache[-1] is None
-                or not isinstance(getattr(cache[-1], "offset", None), int)
+                or cache[0] is None
+                or not isinstance(getattr(cache[0], "offset", None), int)
             ):
                 return False
             embeds = embed_tokens(next_token_ids)
             e = self.pre_fc_norm_embedding(embeds)
             h = self.pre_fc_norm_hidden(hidden_states)
             fused = self.fc(mx.concatenate([e, h], axis=-1))
-            offset = getattr(cache[0], "offset", 0)
-            position_ids = None
-            if isinstance(offset, int):
-                batch, length = fused.shape[:2]
-                positions = mx.arange(offset, offset + length)
-                position_ids = mx.broadcast_to(positions, (3, batch, length))
-            if len(self.layers) > 1:
-                mask = create_attention_mask(fused, cache[0])
-                for layer, c in zip(self.layers[:-1], cache[:-1]):
-                    fused = layer(fused, mask, c, position_ids)
-            return self.layers[-1].update_cache_only(fused, cache[-1], position_ids)
+            batch, length = fused.shape[:2]
+            positions = mx.arange(cache[0].offset, cache[0].offset + length)
+            position_ids = mx.broadcast_to(positions, (3, batch, length))
+            return self.layers[0].update_cache_only(fused, cache[0], position_ids)
 
     q35_lang.MTPDecoderLayer = MTPDecoderLayer
     q35_lang.MTPModule = MTPModule
@@ -484,8 +477,9 @@ def _patch_vlm_language_model(q35_lang: Any) -> None:
         hidden_states,
         next_token_ids,
         mtp_cache,
+        **kwargs,
     ) -> bool:
-        if not hasattr(self, "mtp"):
+        if kwargs or not hasattr(self, "mtp"):
             return False
         return self.mtp.update_cache_only(
             hidden_states,

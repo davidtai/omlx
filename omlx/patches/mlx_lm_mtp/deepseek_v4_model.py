@@ -638,41 +638,26 @@ def _patch_model(dsv4: Any) -> None:
             return logits, h
         return logits
 
-    def mtp_update_cache_only(self, h, input_ids, cache=None) -> bool:
+    def mtp_update_cache_only(self, h, input_ids, cache=None, **kwargs) -> bool:
         if (
-            getattr(self, "_omlx_dspark_decode_enabled", False)
+            kwargs
+            or getattr(self, "_omlx_dspark_decode_enabled", False)
             or not hasattr(self, "mtp")
-            or not self.mtp
+            or len(self.mtp) != 1
             or cache is None
-            or len(cache) != len(self.mtp)
+            or len(cache) != 1
             or h.ndim != 4
             or h.shape[0] != 1
         ):
             return False
-        last_cache = cache[-1]
-        last_anchor = (
-            last_cache[0] if isinstance(last_cache, CacheList) else last_cache
+        layer_cache = cache[0]
+        anchor = (
+            layer_cache[0] if isinstance(layer_cache, CacheList) else layer_cache
         )
-        if last_anchor is None or not isinstance(
-            getattr(last_anchor, "offset", None), int
-        ):
+        if anchor is None or not isinstance(getattr(anchor, "offset", None), int):
             return False
-        if len(self.mtp) > 1:
-            first_cache = cache[0]
-            mask_cache = (
-                first_cache[0] if isinstance(first_cache, CacheList) else first_cache
-            )
-            mask_input = h[:, :, 0, :]
-            mask = create_attention_mask(
-                mask_input,
-                mask_cache,
-                window_size=self.args.sliding_window,
-                return_array=True,
-            )
-            for mtp_block, layer_cache in zip(self.mtp[:-1], cache[:-1]):
-                h = mtp_block(h, self.model.embed_tokens, input_ids, mask, layer_cache)
-        if not self.mtp[-1].update_cache_only(
-            h, self.model.embed_tokens, input_ids, last_cache
+        if not self.mtp[0].update_cache_only(
+            h, self.model.embed_tokens, input_ids, layer_cache
         ):
             return False
         materialize_cache_arrays(cache)

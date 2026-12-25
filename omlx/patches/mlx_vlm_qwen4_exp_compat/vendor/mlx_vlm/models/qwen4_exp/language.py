@@ -6859,49 +6859,35 @@ class Qwen4ExpMTPModule(nn.Module):
         """Update MTP head caches during prompt priming without running attention/MoE/mixer."""
         if (
             cache is None
-            or len(cache) != len(self.layers)
-            or not self.layers
+            or len(self.layers) != 1
+            or len(cache) != 1
             or hidden_states.ndim not in (3, 4)
             or hidden_states.shape[0] != 1
         ):
             return False
-        last_cache = cache[-1]
+        layer_cache = cache[0]
         if not (
-            isinstance(last_cache, (QSAKVCache, QSAQuantizedKVCache))
-            and isinstance(last_cache.offset, int)
+            isinstance(layer_cache, (QSAKVCache, QSAQuantizedKVCache))
+            and isinstance(layer_cache.offset, int)
         ):
             return False
         hidden_states = self.fuse_inputs(
             embed_tokens(next_token_ids),
             hidden_states,
         )
-        mask = _create_qwen3_5_attention_mask(hidden_states, cache[0])
-        offset = cache[0].offset if cache[0] is not None else 0
+        mask = _create_qwen3_5_attention_mask(hidden_states, layer_cache)
+        offset = layer_cache.offset
         positions = mx.maximum(mx.array(offset), 0).reshape(-1, 1)
         positions = positions + mx.arange(hidden_states.shape[1])[None]
         position_ids = mx.broadcast_to(positions, hidden_states.shape[:2])
-        defer_write = hc_fused.write_enabled()
-        write = None
-        for layer, layer_cache in zip(self.layers[:-1], cache[:-1]):
-            hidden_states = layer(
+        return bool(
+            self.layers[0].update_cache_only(
                 hidden_states,
                 next_token_ids,
                 mask=mask,
                 cache=layer_cache,
                 position_ids=position_ids,
-                write=write,
-                defer_write=defer_write,
-            )
-            if defer_write:
-                hidden_states, write = hidden_states[0], hidden_states[1:]
-        return bool(
-            self.layers[-1].update_cache_only(
-                hidden_states,
-                next_token_ids,
-                mask=mask,
-                cache=last_cache,
-                position_ids=position_ids,
-                write=write,
+                write=None,
             )
         )
 
@@ -7096,7 +7082,10 @@ class LanguageModel(Qwen3_5LanguageModel):
         hidden_states,
         next_token_ids,
         mtp_cache,
+        **kwargs,
     ) -> bool:
+        if kwargs:
+            return False
         mtp = self.get_mtp_module()
         if mtp is None:
             return False

@@ -239,8 +239,10 @@ class Model(nn.Module):
         return self.language_model.mtp_forward(*args, **kwargs)
 
     def mtp_update_cache_only(self, *args: Any, **kwargs: Any) -> bool:
+        if kwargs:
+            return False
         fn = getattr(self.language_model, "mtp_update_cache_only", None)
-        return bool(fn(*args, **kwargs)) if callable(fn) else False
+        return bool(fn(*args)) if callable(fn) else False
 
     def make_mtp_cache(self) -> Any:
         return self.language_model.make_mtp_cache()
