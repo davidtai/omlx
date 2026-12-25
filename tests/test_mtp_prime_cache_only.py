@@ -313,7 +313,7 @@ def test_glm5_next_mtp_prime_cache_only_bit_identical(monkeypatch):
     from omlx.patches.mlx_vlm_mtp import glm5_next_vlm_runtime
 
     if not apply_mlx_vlm_glm5_next_compat_patch():
-        pytest.skip("glm5_next compat patch unavailable")
+        pytest.importorskip("mlx_vlm.models.glm5_next")
     assert glm5_next_vlm_runtime.apply()
     from mlx_vlm.models.glm5_next import language as g5_lang
     from mlx_vlm.models.glm5_next.config import TextConfig

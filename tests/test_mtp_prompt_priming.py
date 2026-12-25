@@ -520,12 +520,21 @@ class TestCaptureFold:
 
         mtp_rows = []
         original_mtp_forward = model.mtp_forward
+        original_mtp_cache_only = getattr(model, "mtp_update_cache_only", None)
 
         def traced_mtp_forward(hidden, next_ids, cache, **kwargs):
             mtp_rows.append(int(next_ids.shape[1]))
             return original_mtp_forward(hidden, next_ids, cache, **kwargs)
 
         model.mtp_forward = traced_mtp_forward
+        if callable(original_mtp_cache_only):
+            def traced_mtp_cache_only(hidden, next_ids, cache, **kwargs):
+                ok = original_mtp_cache_only(hidden, next_ids, cache, **kwargs)
+                if ok:
+                    mtp_rows.append(int(next_ids.shape[1]))
+                return ok
+
+            model.mtp_update_cache_only = traced_mtp_cache_only
         _chunked_prefill(model, warm_cache, tokens[boundary:], [length - boundary])
         warm_final_ctx = prompt_priming._find_ctx(model)
         assert warm_final_ctx is not None
