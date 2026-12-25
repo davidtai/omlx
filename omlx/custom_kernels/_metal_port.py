@@ -28,6 +28,14 @@ _FUNCTION_CONSTANT_RE = re.compile(
     r"^[ \t]*constant\s+\w+\s+\w+\s*\[\[function_constant\(\d+\)\]\];[ \t]*\n",
     re.MULTILINE,
 )
+_INSTANTIATE_DEF_RE = re.compile(
+    r"^[ \t]*#define[ \t]+instantiate_\w+[^\n]*(?:\\\n[^\n]*)*\n?",
+    re.MULTILINE,
+)
+_INSTANTIATE_CALL_RE = re.compile(
+    r"^[ \t]*instantiate_\w+\s*\([^;]*\);\s*\n?",
+    re.MULTILINE,
+)
 _INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"\s*$')
 
 _MLX_UTILS_HEADERS = (
@@ -43,7 +51,9 @@ _proven: set[tuple] = set()
 _failed: set[tuple] = set()
 
 
-def read_mlx_headers(paths: tuple[str, ...]) -> Optional[str]:
+def read_mlx_headers(
+    paths: tuple[str, ...], *, strip_kernels: bool = False
+) -> Optional[str]:
     """Flatten mlx kernel headers from the installed package.
 
     ``mx.fast.metal_kernel`` already prepends mlx's ``utils.h`` preamble, so
@@ -60,8 +70,11 @@ def read_mlx_headers(paths: tuple[str, ...]) -> Optional[str]:
         if path in seen:
             return ""
         seen.add(path)
+        text = path.read_text()
+        if strip_kernels:
+            text = _strip_kernels_and_instantiations(text)
         lines = []
-        for line in path.read_text().splitlines():
+        for line in text.splitlines():
             stripped = line.strip()
             if stripped.startswith('#include "mlx/') and stripped.endswith('"'):
                 lines.append(expand(stripped[len('#include "') : -1]))
@@ -127,6 +140,17 @@ def kernel_body(package_dir: Path, filename: str, kernel: str) -> Optional[str]:
     return None
 
 
+def _strip_kernels_and_instantiations(text: str) -> str:
+    kept, pos = [], 0
+    for _, start, _, body_close in _kernel_spans(text):
+        kept.append(text[pos:start])
+        pos = body_close + 1
+    kept.append(text[pos:])
+    stripped = _FUNCTION_CONSTANT_RE.sub("", "".join(kept))
+    stripped = _INSTANTIATE_DEF_RE.sub("", stripped)
+    return _INSTANTIATE_CALL_RE.sub("", stripped)
+
+
 @functools.cache
 def kernel_header(package_dir: Path, filename: str) -> Optional[str]:
     """``filename`` without its kernels and function constants, includes inlined.
@@ -141,14 +165,9 @@ def kernel_header(package_dir: Path, filename: str) -> Optional[str]:
         if name in seen:
             return ""
         seen.add(name)
-        text = _csrc_text(package_dir, name)
-        kept, pos = [], 0
-        for _, start, _, body_close in _kernel_spans(text):
-            kept.append(text[pos:start])
-            pos = body_close + 1
-        kept.append(text[pos:])
+        text = _strip_kernels_and_instantiations(_csrc_text(package_dir, name))
         lines = []
-        for line in _FUNCTION_CONSTANT_RE.sub("", "".join(kept)).splitlines():
+        for line in text.splitlines():
             include = _INCLUDE_RE.match(line)
             if include is None:
                 if line.strip() != "#pragma once":

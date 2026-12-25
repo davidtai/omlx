@@ -22,10 +22,104 @@ _DIR = Path(__file__).parent
 _ext, _IMPORT_ERROR = load_extension(__package__, _DIR)
 
 _MOE_WEIGHTED_SUM_FILE = "affine_quantized.h"
+_AFFINE_QUANTIZED_FILE = "affine_quantized.h"
+_OQ_A8_FILE = "oq_a8.metal"
+_OQ_A8_NAX_FILE = "oq_a8_nax.metal"
+_OQ_Q8_A8_NAX_FILE = "oq_q8_a8_nax.metal"
+_AFFINE_QMM_NAX_MLX_HEADERS = (
+    "mlx/backend/metal/kernels/steel/gemm/gemm.h",
+    "mlx/backend/metal/kernels/steel/gemm/nax.h",
+    "mlx/backend/metal/kernels/steel/gemm/loader.h",
+    "mlx/backend/metal/kernels/quantized_nax.h",
+)
+_AFFINE_QMM_CLASSIC_MLX_HEADERS = ("mlx/backend/metal/kernels/steel/gemm/gemm.h",)
+_AFFINE_QMM_NAMES = frozenset(
+    f"affine_q{bits}_qmm_t" for bits in (2, 4, 5, 6, 8)
+)
 # The tiled kernel uses no helper of its file, so its port has no header.
 _PORTED_KERNELS = {
     "moe_weighted_sum": (_MOE_WEIGHTED_SUM_FILE, ("moe_weighted_sum_tiled",), False),
+    "oq_a8_quantize": (_OQ_A8_FILE, ("oq_a8_quantize",), True),
+    "oq_a8_decode_weights": (_OQ_A8_FILE, ("oq_a8_decode_weights",), True),
 }
+
+# Classic tile table (must match affine_qmm_variant in affine_qmm.cpp): (bm, bk, bn).
+_AFFINE_QMM_CLASSIC_VARIANTS = (
+    (32, 32, 32),
+    (32, 64, 32),
+    (32, 64, 64),
+    (64, 64, 64),
+    (16, 64, 64),
+    (64, 64, 128),
+    (128, 64, 64),
+    (128, 64, 32),
+    (64, 32, 64),
+    (128, 32, 64),
+)
+
+# NAX tile table (must match affine_qmm_nax_variant in affine_qmm.cpp): (bm, bk, bn, wm, wn).
+_AFFINE_QMM_NAX_VARIANTS = (
+    (64, 64, 64, 2, 2),
+    (32, 64, 64, 2, 2),
+    (128, 64, 64, 2, 2),
+    (64, 64, 128, 2, 2),
+    (64, 32, 64, 2, 2),
+    (64, 64, 64, 4, 1),
+)
+
+# oQ A8 NAX tile table (must match oq_a8_nax_variant in oq_a8.cpp): (bm, bn, wm, wn), base 800.
+_OQ_A8_NAX_VARIANTS = (
+    (64, 64, 2, 2),
+    (128, 64, 4, 2),
+    (64, 128, 2, 4),
+    (128, 128, 4, 4),
+    (32, 128, 1, 4),
+    (256, 64, 8, 2),
+    (32, 64, 1, 2),
+)
+
+_OQ_GROUP_SIZE = 64
+_OQ_PACKED_TILE_N = 128
+_OQ_QUANT_SIMDGROUPS = 8
+_OQ_Q8_WIDE_TILE_MAX_ROWS = 1024
+_OQ_Q8_TILE_N = 64
+_METAL_MIN_DEVICE_ELEMS = 8
+
+
+@functools.cache
+def _affine_qmm_nax_header() -> str | None:
+    return _metal_port.read_mlx_headers(
+        _AFFINE_QMM_NAX_MLX_HEADERS, strip_kernels=True
+    )
+
+
+@functools.cache
+def _affine_qmm_classic_header() -> str | None:
+    gemm = _metal_port.read_mlx_headers(_AFFINE_QMM_CLASSIC_MLX_HEADERS)
+    aff = _metal_port.kernel_header(_DIR, _AFFINE_QUANTIZED_FILE)
+    if gemm is None or aff is None:
+        return None
+    return gemm + "\n" + aff
+
+
+def _affine_qmm_classic_port_available() -> bool:
+    return mx.metal.is_available() and _affine_qmm_classic_header() is not None
+
+
+def _nax_qmm_port_available() -> bool:
+    return mx.metal.is_available() and _affine_qmm_nax_header() is not None
+
+
+def _oq_a8_port_available() -> bool:
+    return (
+        is_nax_available()
+        and mx.metal.is_available()
+        and _metal_port.sources_present(_DIR, _OQ_A8_FILE, ("oq_a8_quantize",))
+        and _metal_port.sources_present(_DIR, _OQ_A8_NAX_FILE, ("oq_a8_qmm_t_nax_v8",))
+        and _metal_port.sources_present(
+            _DIR, _OQ_Q8_A8_NAX_FILE, ("oq_q8_a8_qmm_t_nax",)
+        )
+    )
 
 
 def is_native_available() -> bool:
@@ -44,9 +138,13 @@ def has_kernel(name: str) -> bool:
     """True when ``name`` runs natively or through its ``metal_kernel`` port."""
     if has_symbol(name):
         return True
-    return name in _PORTED_KERNELS and _metal_port.sources_present(
-        _DIR, *_PORTED_KERNELS[name]
-    )
+    if name in _PORTED_KERNELS:
+        return _metal_port.sources_present(_DIR, *_PORTED_KERNELS[name])
+    if name in _AFFINE_QMM_NAMES:
+        return _affine_qmm_classic_port_available()
+    if name == "oq_a8_qmm_t":
+        return _oq_a8_port_available()
+    return False
 
 
 def share_command_queue(stream) -> int | None:
@@ -81,13 +179,18 @@ def _qmm_group_size_kwargs(group_size: int) -> dict:
 
 
 def qmm_supports_group_size(group_size: int) -> bool:
-    """True if the compiled extension can run qmm at this group size.
+    """True if the compiled extension or metal_kernel port can run qmm at this group size.
 
     gs=64 always works (the pre-group_size builds are gs=64-only).  Other
-    group sizes require the rebuilt binding; routing a gs=128 layer through
-    an old build would silently run the gs=64 kernel on gs=128 data.
+    group sizes require the rebuilt binding or the metal_kernel port; routing
+    a gs=128 layer through an old build would silently run the gs=64 kernel on
+    gs=128 data.
     """
-    return group_size == 64 or _EXT_HAS_QMM_GROUP_SIZE
+    return (
+        group_size == 64
+        or _EXT_HAS_QMM_GROUP_SIZE
+        or (group_size == 128 and _ext is None and has_kernel("affine_q4_qmm_t"))
+    )
 
 
 _NAX_ARCH_RE = re.compile(r"applegpu_g(\d+)([a-z])")
@@ -200,19 +303,24 @@ def is_nax_available() -> bool:
 
 
 def nax_qmm_kernels_built() -> bool:
-    if not _EXT_HAS_NAX:
-        return False
-    return bool(_ext.nax_qmm_kernels_built())
+    if _EXT_HAS_NAX:
+        return bool(_ext.nax_qmm_kernels_built())
+    if _ext is None:
+        return _nax_qmm_port_available()
+    return False
 
 
 def _qmm_use_nax() -> bool:
     global _qmm_nax_cache
     if _qmm_nax_cache is None:
-        _qmm_nax_cache = (
-            _EXT_HAS_NAX
-            and bool(_ext.is_nax_available())
-            and bool(_ext.nax_qmm_kernels_built())
-        )
+        if _EXT_HAS_NAX:
+            _qmm_nax_cache = bool(_ext.is_nax_available()) and bool(
+                _ext.nax_qmm_kernels_built()
+            )
+        elif _ext is None:
+            _qmm_nax_cache = is_nax_available() and _nax_qmm_port_available()
+        else:
+            _qmm_nax_cache = False
         if _qmm_nax_cache:
             logger.info(
                 "Affine qmm NAX dispatch enabled (nax_variant=%d)",
@@ -253,6 +361,18 @@ def affine_q2_qmm_t(
             **_qmm_group_size_kwargs(group_size),
             **_native_stream_kwargs(stream),
         )
+    if has_kernel("affine_q2_qmm_t"):
+        return _port_affine_qmm_t(
+            2,
+            x,
+            weight,
+            scales,
+            biases,
+            variant=variant,
+            use_nax=False,
+            group_size=group_size,
+            stream=stream,
+        )
     raise RuntimeError("affine_q2_qmm_t native kernel is unavailable")
 
 
@@ -276,7 +396,7 @@ def _stock_nax_qmm_matches(x: mx.array, weight: mx.array) -> bool:
 @functools.cache
 def _ext_has_half_tiles() -> bool:
     if not has_symbol("affine_q4_qmm_t"):
-        return False
+        return _ext is None and has_kernel("affine_q4_qmm_t")
     scales = mx.zeros((64, 1), dtype=mx.bfloat16)
     try:
         _ext.affine_q4_qmm_t(
@@ -304,6 +424,238 @@ def _half_tile_rows(x: mx.array, variant: int) -> mx.array:
     return (x * (1 / _HALF_TILE_SCALE)).astype(mx.float16)
 
 
+_AFFINE_QMM_NAX_SOURCE = """\
+  uint3 tid = threadgroup_position_in_grid;
+  uint lid = thread_index_in_threadgroup;
+  uint simd_gid = simdgroup_index_in_threadgroup;
+  uint simd_lid = thread_index_in_simdgroup;
+  constexpr int BK_padded = (BK + 16 / sizeof(T));
+  threadgroup T Ws[BN * BK_padded];
+  qmm_t_nax_tgp_impl<T, GROUP_SIZE, BITS, true, T, BM, BK, BN, WM, WN>(
+      w, scales, biases, x, y, Ws, K, N, M, K, tid, lid, simd_gid, simd_lid);
+"""
+
+_AFFINE_QMM_CLASSIC_SOURCE = """\
+  uint3 tid = threadgroup_position_in_grid;
+  uint lid = thread_index_in_threadgroup;
+  uint simd_gid = simdgroup_index_in_threadgroup;
+  uint simd_lid = thread_index_in_simdgroup;
+  constexpr int BK_padded = (BK + 16 / sizeof(T));
+  threadgroup T Xs[BM * BK_padded];
+  threadgroup T Ws[BN * BK_padded];
+  qmm_t_impl<T, GROUP_SIZE, BITS, true, BM, BK, BN>(
+      w, scales, biases, x, y, Xs, Ws, K, N, M, K, tid, lid, simd_gid, simd_lid);
+"""
+
+_AFFINE_QMM_HALF_TILE_SOURCE = """\
+  uint3 tid = threadgroup_position_in_grid;
+  uint lid = thread_index_in_threadgroup;
+  uint simd_gid = simdgroup_index_in_threadgroup;
+  uint simd_lid = thread_index_in_simdgroup;
+  threadgroup half Xs[64 * 40];
+  threadgroup half Ws[64 * 40];
+  qmm_t_impl<bfloat16_t, GROUP_SIZE, BITS, true, 64, 32, 64, half>(
+      w, scales, biases, x, y, Xs, Ws, K, N, M, K, tid, lid, simd_gid, simd_lid);
+"""
+
+
+@functools.cache
+def _affine_qmm_nax_kernel():
+    return mx.fast.metal_kernel(
+        name="omlx_affine_qmm_t_nax",
+        input_names=["w", "scales", "biases", "x", "K", "N", "M"],
+        output_names=["y"],
+        source=_AFFINE_QMM_NAX_SOURCE,
+        header=_affine_qmm_nax_header(),
+    )
+
+
+@functools.cache
+def _affine_qmm_classic_kernel():
+    return mx.fast.metal_kernel(
+        name="omlx_affine_qmm_t",
+        input_names=["w", "scales", "biases", "x", "K", "N", "M"],
+        output_names=["y"],
+        source=_AFFINE_QMM_CLASSIC_SOURCE,
+        header=_affine_qmm_classic_header(),
+    )
+
+
+@functools.cache
+def _affine_qmm_half_tile_kernel():
+    return mx.fast.metal_kernel(
+        name="omlx_affine_qmm_t_half_tile",
+        input_names=["w", "scales", "biases", "x", "K", "N", "M"],
+        output_names=["y"],
+        source=_AFFINE_QMM_HALF_TILE_SOURCE,
+        header=_affine_qmm_classic_header(),
+    )
+
+
+def _port_affine_qmm_t(
+    bits: int,
+    x: mx.array,
+    weight: mx.array,
+    scales: mx.array,
+    biases: mx.array,
+    variant: int = 8,
+    *,
+    use_nax: bool | None = None,
+    nax_variant: int | None = None,
+    group_size: int = 64,
+    stream=None,
+) -> mx.array:
+    if bits not in (2, 4, 5, 6, 8):
+        raise ValueError(f"[quant_matmul.affine_q{bits}_qmm_t] unsupported bits.")
+    if group_size not in (64, 128):
+        raise ValueError(
+            f"[quant_matmul.affine_q{bits}_qmm_t] unsupported group_size {group_size}."
+        )
+    if not (0 <= variant < len(_AFFINE_QMM_CLASSIC_VARIANTS)):
+        raise ValueError(f"Unsupported affine qmm variant {variant}.")
+    if (
+        x.ndim < 2
+        or weight.ndim != 2
+        or scales.ndim != 2
+        or biases.ndim != 2
+    ):
+        raise ValueError(
+            f"[quant_matmul.affine_q{bits}_qmm_t] expected x [...,K], packed weight, "
+            f"scales/biases [N,K/{group_size}], got {x.shape}, {weight.shape}, "
+            f"{scales.shape}, {biases.shape}."
+        )
+    k = int(x.shape[-1])
+    n = int(weight.shape[0])
+    m = int(x.size) // k if k > 0 else 0
+    half = (
+        variant == _HALF_TILE_VARIANT
+        and bits != 2
+        and x.dtype == mx.float16
+        and scales.dtype == mx.bfloat16
+    )
+    if x.dtype not in (mx.float16, mx.bfloat16):
+        raise ValueError(
+            f"[quant_matmul.affine_q{bits}_qmm_t] expected float16 or bfloat16 input, "
+            f"got {x.dtype}."
+        )
+    if (
+        weight.dtype != mx.uint32
+        or biases.dtype != scales.dtype
+        or (scales.dtype != x.dtype and not half)
+    ):
+        raise ValueError(
+            f"[quant_matmul.affine_q{bits}_qmm_t] expected uint32 weight and "
+            f"scale/bias dtype {x.dtype}, got {weight.dtype}, {scales.dtype}, {biases.dtype}."
+        )
+    bm_c, bk_c, bn_c = _AFFINE_QMM_CLASSIC_VARIANTS[variant]
+    if (
+        k <= 0
+        or n <= 0
+        or m <= 0
+        or k % group_size != 0
+        or k % bk_c != 0
+        or n % bn_c != 0
+        or int(weight.shape[1]) * 32 != k * bits
+        or int(scales.shape[0]) != n
+        or int(scales.shape[1]) != k // group_size
+        or biases.shape != scales.shape
+    ):
+        raise ValueError("[quant_matmul.affine_qmm_t] unsupported shape.")
+
+    stream_obj = _native_stream_kwargs(stream)["stream"]
+    if stream_obj.device.type != mx.DeviceType.gpu:
+        raise ValueError("[quant_matmul.affine_qmm_t] unsupported shape.")
+
+    out_shape = x.shape[:-1] + (n,)
+    out_dtype = scales.dtype
+    k_arr = mx.array(k, dtype=mx.int32)
+    n_arr = mx.array(n, dtype=mx.int32)
+    m_arr = mx.array(m, dtype=mx.int32)
+
+    want_nax = (
+        (bits != 2 and not half and _qmm_use_nax())
+        if use_nax is None
+        else bool(use_nax and bits != 2 and not half)
+    )
+    nv = QMM_NAX_VARIANT if nax_variant is None else int(nax_variant)
+    if want_nax:
+        if not (0 <= nv < len(_AFFINE_QMM_NAX_VARIANTS)):
+            raise ValueError(f"Unsupported affine qmm NAX variant {nv}.")
+        bm_n, bk_n, bn_n, wm_n, wn_n = _AFFINE_QMM_NAX_VARIANTS[nv]
+        nax_key = ("affine_qmm_t_nax", bits, group_size, str(x.dtype), nv)
+        if (
+            is_nax_available()
+            and _nax_qmm_port_available()
+            and k % bk_n == 0
+            and n % bn_n == 0
+            and not _metal_port.failed(nax_key)
+        ):
+            (y,) = _affine_qmm_nax_kernel()(
+                inputs=[weight, scales, biases, x, k_arr, n_arr, m_arr],
+                template=[
+                    ("T", x.dtype),
+                    ("GROUP_SIZE", group_size),
+                    ("BITS", bits),
+                    ("BM", bm_n),
+                    ("BK", bk_n),
+                    ("BN", bn_n),
+                    ("WM", wm_n),
+                    ("WN", wn_n),
+                ],
+                grid=(
+                    ((n + bn_n - 1) // bn_n) * 32,
+                    ((m + bm_n - 1) // bm_n) * wm_n,
+                    wn_n,
+                ),
+                threadgroup=(32, wm_n, wn_n),
+                output_shapes=[out_shape],
+                output_dtypes=[out_dtype],
+                stream=stream_obj,
+            )
+            if _metal_port.prove(nax_key, y):
+                return y
+
+    if half:
+        key = ("affine_qmm_t_half_tile", bits, group_size)
+        if _metal_port.failed(key):
+            raise RuntimeError("affine_qmm_t half_tile metal_kernel port failed")
+        (y,) = _affine_qmm_half_tile_kernel()(
+            inputs=[weight, scales, biases, x, k_arr, n_arr, m_arr],
+            template=[("GROUP_SIZE", group_size), ("BITS", bits)],
+            grid=(((n + 63) // 64) * 32, ((m + 63) // 64) * 2, 2),
+            threadgroup=(32, 2, 2),
+            output_shapes=[out_shape],
+            output_dtypes=[out_dtype],
+            stream=stream_obj,
+        )
+        if not _metal_port.prove(key, y):
+            raise RuntimeError("affine_qmm_t half_tile metal_kernel port failed")
+        return y
+
+    key = ("affine_qmm_t", bits, group_size, str(x.dtype), variant)
+    if _metal_port.failed(key):
+        raise RuntimeError("affine_qmm_t metal_kernel port failed")
+    (y,) = _affine_qmm_classic_kernel()(
+        inputs=[weight, scales, biases, x, k_arr, n_arr, m_arr],
+        template=[
+            ("T", x.dtype),
+            ("GROUP_SIZE", group_size),
+            ("BITS", bits),
+            ("BM", bm_c),
+            ("BK", bk_c),
+            ("BN", bn_c),
+        ],
+        grid=(((n + bn_c - 1) // bn_c) * 32, ((m + bm_c - 1) // bm_c) * 2, 2),
+        threadgroup=(32, 2, 2),
+        output_shapes=[out_shape],
+        output_dtypes=[out_dtype],
+        stream=stream_obj,
+    )
+    if not _metal_port.prove(key, y):
+        raise RuntimeError("affine_qmm_t metal_kernel port failed")
+    return y
+
+
 def _affine_qmm_t(
     bits: int,
     x: mx.array,
@@ -315,7 +667,7 @@ def _affine_qmm_t(
     stream,
 ) -> mx.array:
     name = f"affine_q{bits}_qmm_t"
-    if not has_symbol(name):
+    if not has_kernel(name):
         raise RuntimeError(f"{name} native kernel is unavailable")
     if _stock_nax_qmm_matches(x, weight):
         return mx.quantized_matmul(
@@ -327,15 +679,26 @@ def _affine_qmm_t(
             bits=bits,
             **_native_stream_kwargs(stream),
         )
-    return getattr(_ext, name)(
+    if has_symbol(name):
+        return getattr(_ext, name)(
+            _half_tile_rows(x, variant),
+            weight,
+            scales,
+            biases,
+            variant,
+            **_qmm_nax_kwargs(bits),
+            **_qmm_group_size_kwargs(group_size),
+            **_native_stream_kwargs(stream),
+        )
+    return _port_affine_qmm_t(
+        bits,
         _half_tile_rows(x, variant),
         weight,
         scales,
         biases,
-        variant,
-        **_qmm_nax_kwargs(bits),
-        **_qmm_group_size_kwargs(group_size),
-        **_native_stream_kwargs(stream),
+        variant=variant,
+        group_size=group_size,
+        stream=stream,
     )
 
 
@@ -498,12 +861,360 @@ def oq_a8_available() -> bool:
     Distinct from ``has_symbol``: the binding can exist in a build whose NAX
     metallib was skipped (SDK < 26.2) or on hardware without tensor units.
     """
-    if _ext is None or not hasattr(_ext, "oq_a8_kernels_available"):
-        return False
-    try:
-        return bool(_ext.oq_a8_kernels_available())
-    except Exception:
-        return False
+    if _ext is not None:
+        if not hasattr(_ext, "oq_a8_kernels_available"):
+            return False
+        try:
+            return bool(_ext.oq_a8_kernels_available())
+        except Exception:
+            return False
+    return _oq_a8_port_available()
+
+
+_OQ_A8_QUANTIZE_PROLOGUE = """\
+  uint tgid = threadgroup_position_in_grid.x;
+  uint simd_gid = simdgroup_index_in_threadgroup;
+  uint simd_lid = thread_index_in_simdgroup;
+"""
+
+_OQ_A8_DECODE_PROLOGUE = """\
+  uint2 gid = thread_position_in_grid.xy;
+"""
+
+_OQ_A8_NAX_PROLOGUE = """\
+  uint3 tid = threadgroup_position_in_grid;
+  uint simd_gid = simdgroup_index_in_threadgroup;
+"""
+
+
+@functools.cache
+def _oq_a8_quantize_kernel():
+    return mx.fast.metal_kernel(
+        name="omlx_oq_a8_quantize",
+        input_names=["x", "K"],
+        output_names=["qa", "sa", "ra"],
+        source=_OQ_A8_QUANTIZE_PROLOGUE
+        + _metal_port.kernel_body(_DIR, _OQ_A8_FILE, "oq_a8_quantize"),
+        header=_metal_port.kernel_header(_DIR, _OQ_A8_FILE),
+    )
+
+
+@functools.cache
+def _oq_a8_decode_weights_kernel():
+    return mx.fast.metal_kernel(
+        name="omlx_oq_a8_decode_weights",
+        input_names=["w", "K"],
+        output_names=["out"],
+        source=_OQ_A8_DECODE_PROLOGUE
+        + _metal_port.kernel_body(_DIR, _OQ_A8_FILE, "oq_a8_decode_weights"),
+        header=_metal_port.kernel_header(_DIR, _OQ_A8_FILE),
+    )
+
+
+@functools.cache
+def _oq_a8_qmm_nax_kernel():
+    return mx.fast.metal_kernel(
+        name="omlx_oq_a8_qmm_t_nax_v8",
+        input_names=["qa", "sa", "ra", "w", "scales", "biases", "K", "N", "M"],
+        output_names=["out"],
+        source=_OQ_A8_NAX_PROLOGUE
+        + _metal_port.kernel_body(_DIR, _OQ_A8_NAX_FILE, "oq_a8_qmm_t_nax_v8"),
+        header=_metal_port.kernel_header(_DIR, _OQ_A8_NAX_FILE),
+    )
+
+
+@functools.cache
+def _oq_q8_a8_qmm_nax_kernel():
+    return mx.fast.metal_kernel(
+        name="omlx_oq_q8_a8_qmm_t_nax",
+        input_names=["qa", "sa", "ra", "w", "scales", "biases", "K", "N", "M"],
+        output_names=["out"],
+        source=_OQ_A8_NAX_PROLOGUE
+        + _metal_port.kernel_body(_DIR, _OQ_Q8_A8_NAX_FILE, "oq_q8_a8_qmm_t_nax"),
+        header=_metal_port.kernel_header(_DIR, _OQ_Q8_A8_NAX_FILE),
+    )
+
+
+def _ensure_device_buffer(arr: mx.array) -> mx.array:
+    """Pad tiny (<8 elem) 1D+ inputs so metal_kernel binds them as ``device``."""
+    if arr.size >= _METAL_MIN_DEVICE_ELEMS:
+        return arr
+    flat = arr.reshape(-1)
+    pad = mx.zeros((_METAL_MIN_DEVICE_ELEMS - int(flat.size),), dtype=arr.dtype)
+    return mx.concatenate([flat, pad], axis=0)
+
+
+def _port_oq_a8_quantize(
+    x: mx.array,
+    act_mode: int = 0,
+    *,
+    stream=None,
+) -> tuple[mx.array, mx.array, mx.array]:
+    if x.ndim < 2:
+        raise ValueError("[quant_matmul.oq_a8_quantize] expected rank >= 2.")
+    if x.dtype not in (mx.float16, mx.bfloat16):
+        raise ValueError(
+            "[quant_matmul.oq_a8_quantize] expected float16 or bfloat16 input, "
+            f"got {x.dtype}."
+        )
+    if act_mode not in (0, 1):
+        raise ValueError(f"Unsupported oQ A8 activation mode {act_mode}.")
+    k = int(x.shape[-1])
+    if k <= 0 or k % _OQ_GROUP_SIZE != 0:
+        raise ValueError(
+            f"[quant_matmul.oq_a8_quantize] K={k} must be a positive multiple of "
+            f"{_OQ_GROUP_SIZE}."
+        )
+    m = int(x.size) // k
+    groups = k // _OQ_GROUP_SIZE
+    stream_obj = _native_stream_kwargs(stream)["stream"]
+    if stream_obj.device.type != mx.DeviceType.gpu:
+        raise ValueError("[quant_matmul.oq_a8_quantize] requires the GPU stream.")
+    qa_shape = x.shape
+    ra_shape = x.shape[:-1] + (groups,)
+    sa_shape = (m,) if act_mode == 0 else ra_shape
+    threads = 32 * _OQ_QUANT_SIMDGROUPS
+    key = ("oq_a8_quantize", str(x.dtype), act_mode)
+    if _metal_port.failed(key):
+        raise RuntimeError("oq_a8_quantize metal_kernel port failed")
+    qa, sa, ra = _oq_a8_quantize_kernel()(
+        inputs=[x, mx.array(k, dtype=mx.int32)],
+        template=[("T", x.dtype), ("ACT_MODE", act_mode)],
+        grid=(m * threads, 1, 1),
+        threadgroup=(threads, 1, 1),
+        output_shapes=[qa_shape, sa_shape, ra_shape],
+        output_dtypes=[mx.int8, mx.float32, mx.int16],
+        stream=stream_obj,
+    )
+    if not _metal_port.prove(key, (qa, sa, ra)):
+        raise RuntimeError("oq_a8_quantize metal_kernel port failed")
+    return qa, sa, ra
+
+
+def _port_oq_a8_qmm_t(
+    qa: mx.array,
+    sa: mx.array,
+    ra: mx.array,
+    weight: mx.array,
+    scales: mx.array,
+    biases: mx.array,
+    bits: int,
+    act_mode: int = 0,
+    variant: int = 800,
+    *,
+    packed: bool = False,
+    stream=None,
+) -> mx.array:
+    if bits not in (4, 5, 6, 8):
+        raise ValueError(
+            f"[quant_matmul.oq_a8_qmm_t] bits {bits} unsupported "
+            "(expected 4, 5, 6 or 8)."
+        )
+    if bits == 8 and packed:
+        raise ValueError("[quant_matmul.oq_a8_qmm_t] Q8 has no packed layout.")
+    if act_mode not in (0, 1):
+        raise ValueError(f"Unsupported oQ A8 activation mode {act_mode}.")
+    v_idx = variant - 800
+    if not (0 <= v_idx < len(_OQ_A8_NAX_VARIANTS)):
+        raise ValueError(f"Unsupported oQ A8 variant {variant}.")
+    if qa.dtype != mx.int8 or sa.dtype != mx.float32 or ra.dtype != mx.int16:
+        raise ValueError(
+            "[quant_matmul.oq_a8_qmm_t] expected int8 Qa, float32 Sa and int16 Ra, "
+            f"got {qa.dtype}, {sa.dtype}, {ra.dtype}."
+        )
+    if weight.dtype != mx.uint32:
+        raise ValueError(
+            "[quant_matmul.oq_a8_qmm_t] expected uint32 packed weight, "
+            f"got {weight.dtype}."
+        )
+    out_dtype = scales.dtype
+    if out_dtype not in (mx.float16, mx.bfloat16):
+        raise ValueError(
+            "[quant_matmul.oq_a8_qmm_t] expected float16 or bfloat16 scales, "
+            f"got {out_dtype}."
+        )
+    if biases.dtype != out_dtype:
+        raise ValueError(
+            "[quant_matmul.oq_a8_qmm_t] scales and biases must share a dtype."
+        )
+    if qa.ndim < 2 or weight.ndim != 2 or (
+        not packed and (scales.ndim != 2 or biases.ndim != 2)
+    ):
+        raise ValueError("[quant_matmul.oq_a8_qmm_t] unexpected input ranks.")
+    k = int(qa.shape[-1])
+    n = int(weight.shape[0])
+    m = int(qa.size) // k if k > 0 else 0
+    groups = k // _OQ_GROUP_SIZE
+    if k <= 0 or n <= 0 or m <= 0 or k % _OQ_GROUP_SIZE != 0:
+        raise ValueError(f"[quant_matmul.oq_a8_qmm_t] bad shape M={m} N={n} K={k}.")
+    if int(weight.shape[1]) * 32 != k * bits:
+        raise ValueError(
+            f"[quant_matmul.oq_a8_qmm_t] packed weight {weight.shape} does not "
+            f"match K={k} at {bits} bits."
+        )
+    if packed and (
+        bits != 4
+        or out_dtype != mx.bfloat16
+        or n % _OQ_PACKED_TILE_N != 0
+        or groups % 4 != 0
+    ):
+        raise ValueError(
+            f"[quant_matmul.oq_a8_qmm_t] the packed layout needs Q4, bfloat16 "
+            f"metadata, N % {_OQ_PACKED_TILE_N} == 0 and K % 256 == 0; got "
+            f"bits={bits} N={n} K={k}."
+        )
+    sc_size = n * groups
+    sc_ok = (
+        (int(scales.size) == sc_size and int(biases.size) == sc_size)
+        if packed
+        else (
+            (
+                (int(scales.shape[0]) == n and int(scales.shape[1]) == groups)
+                if bits == 8
+                else (int(scales.shape[0]) == groups and int(scales.shape[1]) == n)
+            )
+            and biases.shape == scales.shape
+        )
+    )
+    if not sc_ok:
+        raise ValueError(
+            f"[quant_matmul.oq_a8_qmm_t] scales {scales.shape} incompatible with "
+            f"N={n} groups={groups}."
+        )
+    if int(ra.size) != m * groups:
+        raise ValueError("[quant_matmul.oq_a8_qmm_t] Ra does not match [M, K/64].")
+    expected_sa = m if act_mode == 0 else m * groups
+    if int(sa.size) != expected_sa:
+        raise ValueError(
+            "[quant_matmul.oq_a8_qmm_t] Sa does not match the activation scale mode."
+        )
+
+    if bits == 8:
+        bm, bn, wm, wn = (
+            (64, _OQ_Q8_TILE_N, 2, 2)
+            if m <= _OQ_Q8_WIDE_TILE_MAX_ROWS
+            else (32, _OQ_Q8_TILE_N, 1, 2)
+        )
+    else:
+        bm, bn, wm, wn = _OQ_A8_NAX_VARIANTS[v_idx]
+    if n % bn != 0:
+        raise ValueError(
+            f"[quant_matmul.oq_a8_qmm_t] N={n} is not a multiple of the tile BN={bn}."
+        )
+    stream_obj = _native_stream_kwargs(stream)["stream"]
+    if stream_obj.device.type != mx.DeviceType.gpu:
+        raise ValueError("[quant_matmul.oq_a8_qmm_t] requires the GPU stream.")
+    if not _oq_a8_port_available():
+        raise RuntimeError(
+            "[quant_matmul.oq_a8_qmm_t] the NAX metal_kernel port is unavailable."
+        )
+
+    out_shape = qa.shape[:-1] + (n,)
+    inputs = [
+        qa,
+        _ensure_device_buffer(sa),
+        _ensure_device_buffer(ra),
+        weight,
+        scales,
+        biases,
+        mx.array(k, dtype=mx.int32),
+        mx.array(n, dtype=mx.int32),
+        mx.array(m, dtype=mx.int32),
+    ]
+    grid = ((n // bn) * 32, ((m + bm - 1) // bm) * wm, wn)
+    threadgroup = (32, wm, wn)
+    if bits == 8:
+        key = ("oq_q8_a8_qmm_t_nax", act_mode, str(out_dtype), wm, wn)
+        if _metal_port.failed(key):
+            raise RuntimeError("oq_q8_a8_qmm_t_nax metal_kernel port failed")
+        (out,) = _oq_q8_a8_qmm_nax_kernel()(
+            inputs=inputs,
+            template=[
+                ("T", out_dtype),
+                ("ACT_MODE", act_mode),
+                ("WM", wm),
+                ("WN", wn),
+            ],
+            grid=grid,
+            threadgroup=threadgroup,
+            output_shapes=[out_shape],
+            output_dtypes=[out_dtype],
+            stream=stream_obj,
+        )
+    else:
+        key = ("oq_a8_qmm_t_nax_v8", bits, act_mode, str(out_dtype), wm, wn, packed)
+        if _metal_port.failed(key):
+            raise RuntimeError("oq_a8_qmm_t_nax_v8 metal_kernel port failed")
+        (out,) = _oq_a8_qmm_nax_kernel()(
+            inputs=inputs,
+            template=[
+                ("T", out_dtype),
+                ("BITS", bits),
+                ("ACT_MODE", act_mode),
+                ("WM", wm),
+                ("WN", wn),
+                ("PACKED", bool(packed)),
+            ],
+            grid=grid,
+            threadgroup=threadgroup,
+            output_shapes=[out_shape],
+            output_dtypes=[out_dtype],
+            stream=stream_obj,
+        )
+    if not _metal_port.prove(key, out):
+        raise RuntimeError("oq_a8_qmm_t metal_kernel port failed")
+    return out
+
+
+def _port_oq_a8_decode_weights(
+    weight: mx.array,
+    bits: int,
+    group_count: int,
+    *,
+    stream=None,
+) -> mx.array:
+    if bits not in (4, 5, 6, 8):
+        raise ValueError(
+            f"[quant_matmul.oq_a8_decode_weights] bits {bits} unsupported "
+            "(expected 4, 5, 6 or 8)."
+        )
+    if group_count <= 0:
+        raise ValueError(
+            f"[quant_matmul.oq_a8_decode_weights] group_count must be positive, "
+            f"got {group_count}."
+        )
+    if weight.ndim != 2 or weight.dtype != mx.uint32:
+        raise ValueError(
+            "[quant_matmul.oq_a8_decode_weights] expected 2D uint32 packed weight."
+        )
+    k = group_count * _OQ_GROUP_SIZE
+    n = int(weight.shape[0])
+    if n <= 0 or int(weight.shape[1]) * 32 != k * bits:
+        raise ValueError(
+            f"[quant_matmul.oq_a8_decode_weights] weight shape {weight.shape} "
+            f"does not match K={k} at {bits} bits."
+        )
+    stream_obj = _native_stream_kwargs(stream)["stream"]
+    if stream_obj.device.type != mx.DeviceType.gpu:
+        raise ValueError(
+            "[quant_matmul.oq_a8_decode_weights] requires the GPU stream."
+        )
+    key = ("oq_a8_decode_weights", bits)
+    if _metal_port.failed(key):
+        raise RuntimeError("oq_a8_decode_weights metal_kernel port failed")
+    tg = min(group_count, 32)
+    (out,) = _oq_a8_decode_weights_kernel()(
+        inputs=[weight, mx.array(k, dtype=mx.int32)],
+        template=[("BITS", bits)],
+        grid=(group_count, n, 1),
+        threadgroup=(tg, 1, 1),
+        output_shapes=[(n, k)],
+        output_dtypes=[mx.int8],
+        stream=stream_obj,
+    )
+    if not _metal_port.prove(key, out):
+        raise RuntimeError("oq_a8_decode_weights metal_kernel port failed")
+    return out
 
 
 def oq_a8_quantize(
@@ -517,14 +1228,16 @@ def oq_a8_quantize(
     Run this once per shared activation and feed the result to every
     projection that consumes it, whatever their bit widths.
     """
-    if _ext is None or not hasattr(_ext, "oq_a8_quantize"):
-        raise RuntimeError("oq_a8_quantize native kernel is unavailable")
-    qa, sa, ra = _ext.oq_a8_quantize(
-        x,
-        act_mode,
-        **_native_stream_kwargs(stream),
-    )
-    return qa, sa, ra
+    if _ext is not None and hasattr(_ext, "oq_a8_quantize"):
+        qa, sa, ra = _ext.oq_a8_quantize(
+            x,
+            act_mode,
+            **_native_stream_kwargs(stream),
+        )
+        return qa, sa, ra
+    if has_kernel("oq_a8_quantize"):
+        return _port_oq_a8_quantize(x, act_mode, stream=stream)
+    raise RuntimeError("oq_a8_quantize native kernel is unavailable")
 
 
 def oq_a8_qmm_t(
@@ -541,21 +1254,35 @@ def oq_a8_qmm_t(
     packed: bool = False,
     stream=None,
 ) -> mx.array:
-    if _ext is None or not hasattr(_ext, "oq_a8_qmm_t"):
-        raise RuntimeError("oq_a8_qmm_t native kernel is unavailable")
-    return _ext.oq_a8_qmm_t(
-        qa,
-        sa,
-        ra,
-        weight,
-        scales,
-        biases,
-        bits,
-        act_mode,
-        variant,
-        packed=packed,
-        **_native_stream_kwargs(stream),
-    )
+    if _ext is not None and hasattr(_ext, "oq_a8_qmm_t"):
+        return _ext.oq_a8_qmm_t(
+            qa,
+            sa,
+            ra,
+            weight,
+            scales,
+            biases,
+            bits,
+            act_mode,
+            variant,
+            packed=packed,
+            **_native_stream_kwargs(stream),
+        )
+    if has_kernel("oq_a8_qmm_t"):
+        return _port_oq_a8_qmm_t(
+            qa,
+            sa,
+            ra,
+            weight,
+            scales,
+            biases,
+            bits,
+            act_mode,
+            variant,
+            packed=packed,
+            stream=stream,
+        )
+    raise RuntimeError("oq_a8_qmm_t native kernel is unavailable")
 
 
 def oq_a8_linear(
@@ -652,15 +1379,22 @@ def oq_a8_decode_weights(
     Test helper only: the production path never materializes unpacked weights
     in device memory.
     """
-    if _ext is None or not hasattr(_ext, "oq_a8_decode_weights"):
-        raise RuntimeError(
-            "oq_a8_decode_weights native kernel is unavailable"
+    if _ext is not None and hasattr(_ext, "oq_a8_decode_weights"):
+        return _ext.oq_a8_decode_weights(
+            weight,
+            bits,
+            group_count,
+            **_native_stream_kwargs(stream),
         )
-    return _ext.oq_a8_decode_weights(
-        weight,
-        bits,
-        group_count,
-        **_native_stream_kwargs(stream),
+    if has_kernel("oq_a8_decode_weights"):
+        return _port_oq_a8_decode_weights(
+            weight,
+            bits,
+            group_count,
+            stream=stream,
+        )
+    raise RuntimeError(
+        "oq_a8_decode_weights native kernel is unavailable"
     )
 
 

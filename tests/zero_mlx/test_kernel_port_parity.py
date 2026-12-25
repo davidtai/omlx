@@ -229,6 +229,195 @@ def _moe_cases():
     yield _moe_case(42, 4096)
 
 
+# -- affine_q{2,4,5,6,8}_qmm_t ----------------------------------------------
+
+
+def _affine_qmm_case(
+    seed,
+    bits,
+    m,
+    k,
+    n,
+    *,
+    group_size=64,
+    dtype=mx.bfloat16,
+    variant=8,
+    use_nax=True,
+    nax_variant=0,
+    half_tile=False,
+):
+    rng = np.random.default_rng(seed)
+    x = _normal(rng, (1, m, k), dtype=mx.float16 if half_tile else dtype)
+    w_f = _normal(rng, (n, k), dtype=dtype) * 0.05
+    w, scales, biases = mx.quantize(w_f, group_size=group_size, bits=bits, mode="affine")
+    scales = scales.astype(dtype)
+    biases = biases.astype(dtype)
+    fn_name = f"affine_q{bits}_qmm_t"
+
+    def native():
+        kwargs = {}
+        if bits != 2 and quant_fast._EXT_HAS_NAX:
+            kwargs["use_nax"] = use_nax
+            kwargs["nax_variant"] = nax_variant
+        if quant_fast._EXT_HAS_QMM_GROUP_SIZE:
+            kwargs["group_size"] = group_size
+        return getattr(quant_fast._ext, fn_name)(x, w, scales, biases, variant, **kwargs)
+
+    def port():
+        return quant_fast._port_affine_qmm_t(
+            bits,
+            x,
+            w,
+            scales,
+            biases,
+            variant=variant,
+            use_nax=use_nax,
+            nax_variant=nax_variant,
+            group_size=group_size,
+        )
+
+    mode = "half" if half_tile else (f"nax{nax_variant}" if use_nax else f"cls{variant}")
+    return (
+        fn_name,
+        f"m{m}xk{k}xn{n} gs{group_size} {mode}",
+        dtype,
+        native,
+        port,
+    )
+
+
+def _affine_qmm_cases():
+    has_nax = quant_fast.is_nax_available() and quant_fast.nax_qmm_kernels_built()
+    if has_nax:
+        # Exact Muse Glimmer k_proj/v_proj prefill shape (N=256, M=2048 -> tiles=128 <= _NAX_UNSPLIT_TILES).
+        yield _affine_qmm_case(50, 4, 2048, 6656, 256, group_size=64, dtype=mx.bfloat16, use_nax=True, nax_variant=0)
+        yield _affine_qmm_case(51, 5, 192, 512, 256, group_size=64, dtype=mx.bfloat16, use_nax=True, nax_variant=0)
+        yield _affine_qmm_case(52, 6, 192, 512, 256, group_size=64, dtype=mx.float16, use_nax=True, nax_variant=0)
+        yield _affine_qmm_case(53, 8, 192, 512, 256, group_size=64, dtype=mx.bfloat16, use_nax=True, nax_variant=0)
+        for nv in range(1, 6):
+            yield _affine_qmm_case(54 + nv, 4, 192, 512, 256, group_size=64, dtype=mx.bfloat16, use_nax=True, nax_variant=nv)
+        if quant_fast._EXT_HAS_QMM_GROUP_SIZE:
+            yield _affine_qmm_case(60, 4, 192, 512, 256, group_size=128, dtype=mx.bfloat16, use_nax=True, nax_variant=0)
+            yield _affine_qmm_case(61, 8, 192, 512, 256, group_size=128, dtype=mx.float16, use_nax=True, nax_variant=0)
+    # Classic variants (Q4/5/6/8 + half_tile + Q2).
+    yield _affine_qmm_case(70, 4, 70, 256, 128, group_size=64, dtype=mx.bfloat16, variant=8, use_nax=False)
+    yield _affine_qmm_case(71, 5, 70, 256, 128, group_size=64, dtype=mx.float16, variant=3, use_nax=False)
+    yield _affine_qmm_case(72, 6, 70, 256, 128, group_size=64, dtype=mx.bfloat16, variant=8, use_nax=False)
+    yield _affine_qmm_case(73, 8, 70, 256, 128, group_size=64, dtype=mx.bfloat16, variant=8, use_nax=False)
+    yield _affine_qmm_case(74, 4, 70, 256, 128, group_size=64, dtype=mx.bfloat16, variant=8, use_nax=False, half_tile=True)
+    if quant_fast._EXT_HAS_QMM_GROUP_SIZE:
+        yield _affine_qmm_case(75, 2, 70, 256, 128, group_size=64, dtype=mx.bfloat16, variant=8, use_nax=False)
+        yield _affine_qmm_case(76, 4, 70, 256, 128, group_size=128, dtype=mx.bfloat16, variant=8, use_nax=False)
+
+
+# -- oq_a8_quantize / oq_a8_decode_weights / oq_a8_qmm_t ---------------------
+
+
+def _oq_quantize_case(seed, m, k, *, act_mode=0, dtype=mx.bfloat16, zero_row=False):
+    rng = np.random.default_rng(seed)
+    arr = rng.standard_normal((1, m, k), dtype=np.float32)
+    if zero_row:
+        arr[0, 0, :] = 0.0
+    x = mx.array(arr).astype(dtype)
+    label = f"x{_dims(x)} am{act_mode}" + (" zero-row" if zero_row else "")
+    return (
+        "oq_a8_quantize",
+        label,
+        dtype,
+        lambda: tuple(quant_fast._ext.oq_a8_quantize(x, act_mode)),
+        lambda: quant_fast._port_oq_a8_quantize(x, act_mode),
+    )
+
+
+def _oq_quantize_cases():
+    yield _oq_quantize_case(80, 128, 512, act_mode=0, dtype=mx.bfloat16, zero_row=True)
+    yield _oq_quantize_case(81, 128, 512, act_mode=1, dtype=mx.bfloat16)
+    yield _oq_quantize_case(82, 67, 256, act_mode=0, dtype=mx.float16)
+    yield _oq_quantize_case(83, 67, 256, act_mode=1, dtype=mx.float16)
+
+
+def _oq_decode_cases():
+    for idx, bits in enumerate((4, 5, 6, 8)):
+        rng = np.random.default_rng(90 + idx)
+        w_f = _normal(rng, (64, 256), dtype=mx.bfloat16)
+        w, _, _ = mx.quantize(w_f, group_size=64, bits=bits, mode="affine")
+        yield (
+            "oq_a8_decode_weights",
+            f"q{bits} w{_dims(w)}",
+            mx.int8,
+            lambda w=w, bits=bits: quant_fast._ext.oq_a8_decode_weights(w, bits, 4),
+            lambda w=w, bits=bits: quant_fast._port_oq_a8_decode_weights(w, bits, 4),
+        )
+
+
+def _oq_qmm_case(
+    seed,
+    bits,
+    m,
+    k,
+    n,
+    *,
+    act_mode=0,
+    dtype=mx.bfloat16,
+    variant=800,
+    packed=False,
+):
+    rng = np.random.default_rng(seed)
+    x = _normal(rng, (1, m, k), dtype=dtype)
+    w_f = _normal(rng, (n, k), dtype=dtype) * 0.05
+    w, scales, biases = mx.quantize(w_f, group_size=64, bits=bits, mode="affine")
+    scales = scales.astype(dtype)
+    biases = biases.astype(dtype)
+    if bits == 8:
+        qa, sa, ra = quant_fast.oq_a8_stage_a_natural(x, act_mode)
+    else:
+        qa, sa, ra = quant_fast.oq_a8_stage_a_v8(x, act_mode)
+        if packed:
+            groups = k // 64
+            w = mx.contiguous(
+                w.reshape(n // 128, 128, groups, 8)
+                .transpose(0, 2, 1, 3)
+                .reshape(n, -1)
+            )
+            scales = mx.contiguous(
+                scales.reshape(n // 128, 128, groups // 4, 4).transpose(0, 2, 1, 3)
+            )
+            biases = mx.contiguous(
+                biases.reshape(n // 128, 128, groups // 4, 4).transpose(0, 2, 1, 3)
+            )
+        else:
+            scales = mx.contiguous(scales.T)
+            biases = mx.contiguous(biases.T)
+    label = f"q{bits} m{m}xk{k}xn{n} am{act_mode} v{variant}" + (" packed" if packed else "")
+    return (
+        "oq_a8_qmm_t",
+        label,
+        dtype,
+        lambda: quant_fast._ext.oq_a8_qmm_t(
+            qa, sa, ra, w, scales, biases, bits, act_mode, variant, packed=packed
+        ),
+        lambda: quant_fast._port_oq_a8_qmm_t(
+            qa, sa, ra, w, scales, biases, bits, act_mode, variant, packed=packed
+        ),
+    )
+
+
+def _oq_qmm_cases():
+    if not quant_fast.oq_a8_available():
+        return
+    # Q4, Q5, Q6 normal + Q4 packed + tiny M=3 (<8 sa/ra device-buffer guard)
+    yield _oq_qmm_case(100, 4, 131, 512, 256, act_mode=0, dtype=mx.bfloat16, variant=806)
+    yield _oq_qmm_case(101, 4, 131, 512, 256, act_mode=1, dtype=mx.float16, variant=800)
+    yield _oq_qmm_case(102, 5, 131, 512, 256, act_mode=0, dtype=mx.bfloat16, variant=800)
+    yield _oq_qmm_case(103, 6, 131, 512, 256, act_mode=1, dtype=mx.bfloat16, variant=802)
+    yield _oq_qmm_case(104, 4, 131, 512, 256, act_mode=0, dtype=mx.bfloat16, variant=806, packed=True)
+    yield _oq_qmm_case(105, 4, 3, 64, 128, act_mode=1, dtype=mx.bfloat16, variant=800)
+    # Q8 wide (M <= 1024) and narrow (M > 1024), both act modes.
+    yield _oq_qmm_case(106, 8, 131, 512, 256, act_mode=0, dtype=mx.bfloat16)
+    yield _oq_qmm_case(107, 8, 131, 512, 256, act_mode=1, dtype=mx.bfloat16)
+    yield _oq_qmm_case(108, 8, 1025, 256, 128, act_mode=1, dtype=mx.float16)
+
+
 # -- driver ------------------------------------------------------------------
 
 _SUITES = (
@@ -237,7 +426,15 @@ _SUITES = (
     (index_fast, "qsa_indexer_scores", _indexer_cases),
     (index_fast, "qsa_topk_indices", _topk_cases),
     (quant_fast, "moe_weighted_sum", _moe_cases),
+    (quant_fast, "affine_q4_qmm_t", _affine_qmm_cases),
+    (quant_fast, "oq_a8_quantize", _oq_quantize_cases),
+    (quant_fast, "oq_a8_decode_weights", _oq_decode_cases),
+    (quant_fast, "oq_a8_qmm_t", _oq_qmm_cases),
 )
+
+
+def _as_tuple(val):
+    return val if isinstance(val, tuple) else (val,)
 
 
 def run_cases() -> list[tuple[str, str, str, str, str]]:
@@ -253,19 +450,26 @@ def run_cases() -> list[tuple[str, str, str, str, str]]:
             if actual is None:
                 results.append((name, shape, str(dtype), "FAIL", "port failed"))
                 continue
-            mx.eval(expected, actual)
-            a, b = _bits(expected), _bits(actual)
-            if a.shape != b.shape or a.dtype != b.dtype:
-                detail = f"native {a.shape}/{a.dtype} port {b.shape}/{b.dtype}"
-                results.append((name, shape, str(dtype), "FAIL", detail))
+            exp_t, act_t = _as_tuple(expected), _as_tuple(actual)
+            if len(exp_t) != len(act_t):
+                results.append((name, shape, str(dtype), "FAIL", f"len {len(exp_t)} vs {len(act_t)}"))
                 continue
-            if np.array_equal(a, b):
+            mx.eval(*exp_t, *act_t)
+            mismatch = None
+            for idx, (ea, aa) in enumerate(zip(exp_t, act_t)):
+                a, b = _bits(ea), _bits(aa)
+                if a.shape != b.shape or a.dtype != b.dtype:
+                    mismatch = f"out[{idx}] native {a.shape}/{a.dtype} port {b.shape}/{b.dtype}"
+                    break
+                if not np.array_equal(a, b):
+                    diff = np.argwhere(a != b)
+                    first = tuple(int(i) for i in diff[0])
+                    mismatch = f"out[{idx}] first diff {first} ({len(diff)} of {a.size} differ)"
+                    break
+            if mismatch is None:
                 results.append((name, shape, str(dtype), "PASS", "-"))
-                continue
-            diff = np.argwhere(a != b)
-            first = tuple(int(i) for i in diff[0])
-            detail = f"first diff {first} ({len(diff)} of {a.size} differ)"
-            results.append((name, shape, str(dtype), "FAIL", detail))
+            else:
+                results.append((name, shape, str(dtype), "FAIL", mismatch))
     return results
 
 

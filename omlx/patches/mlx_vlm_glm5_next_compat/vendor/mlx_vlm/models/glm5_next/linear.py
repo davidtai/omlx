@@ -99,7 +99,7 @@ def fused_quantized_matmul(
             from omlx.custom_kernels.quant_matmul import fast
 
             name = f"affine_q{bits}_qmm_t"
-            if fast.has_symbol(name) and fast.qmm_supports_group_size(group_size):
+            if fast.has_kernel(name) and fast.qmm_supports_group_size(group_size):
                 # The tile ignores the input's strides. See _native_qmm.
                 x = mx.contiguous(x)
                 return getattr(fast, name)(
