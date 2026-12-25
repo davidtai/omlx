@@ -139,7 +139,13 @@ def test_zero_ext_port_validation_errors(zero_ext):
         fast.oq_a8_decode_weights(w, 3, 1)
     # Default stream (None), DeviceType, Device, and explicit GPU Stream resolve;
     # CPU stream / DeviceType must be refused with ValueError.
-    assert fast._resolve_gpu_stream(None) is not None
+    assert getattr(fast._resolve_gpu_stream, "cache_info", None) is None
+    assert getattr(fast._affine_qmm_nax_header, "cache_info", None) is not None
+    s1 = fast._resolve_gpu_stream(None)
+    assert s1 is not None
+    s2 = mx.new_stream(mx.gpu)
+    with mx.stream(s2):
+        assert fast._resolve_gpu_stream(None) == s2
     assert fast._resolve_gpu_stream(mx.gpu) is not None
     assert fast._resolve_gpu_stream(mx.Device(mx.gpu)) is not None
     assert fast._resolve_gpu_stream(mx.default_stream(mx.gpu)) is not None

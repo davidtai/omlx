@@ -86,7 +86,6 @@ _OQ_Q8_TILE_N = 64
 _METAL_MIN_DEVICE_ELEMS = 8
 
 
-@functools.cache
 def _resolve_gpu_stream(stream):
     """Resolve ``stream`` (None, DeviceType, Device, or Stream) to a GPU
     ``mx.Stream``, or return ``None`` if it does not target the GPU."""
@@ -103,6 +102,7 @@ def _resolve_gpu_stream(stream):
     return stream_obj if stream_obj.device.type == mx.DeviceType.gpu else None
 
 
+@functools.cache
 def _affine_qmm_nax_header() -> str | None:
     return _metal_port.read_mlx_headers(
         _AFFINE_QMM_NAX_MLX_HEADERS, strip_kernels=True
