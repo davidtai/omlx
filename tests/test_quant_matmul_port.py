@@ -137,6 +137,21 @@ def test_zero_ext_port_validation_errors(zero_ext):
         fast._port_oq_a8_qmm_t(qa, sa, ra, mx.zeros((64, 16), dtype=mx.uint32), s, s, 8, 0, 800, packed=True)
     with pytest.raises(ValueError, match="unsupported"):
         fast.oq_a8_decode_weights(w, 3, 1)
+    # Default stream (None), DeviceType, Device, and explicit GPU Stream resolve;
+    # CPU stream / DeviceType must be refused with ValueError.
+    assert fast._resolve_gpu_stream(None) is not None
+    assert fast._resolve_gpu_stream(mx.gpu) is not None
+    assert fast._resolve_gpu_stream(mx.Device(mx.gpu)) is not None
+    assert fast._resolve_gpu_stream(mx.default_stream(mx.gpu)) is not None
+    assert fast._resolve_gpu_stream(mx.cpu) is None
+    assert fast._resolve_gpu_stream(mx.Device(mx.cpu)) is None
+    assert fast._resolve_gpu_stream(mx.default_stream(mx.cpu)) is None
+    with pytest.raises(ValueError):
+        fast._port_affine_qmm_t(4, x, w, s, s, stream=mx.cpu)
+    with pytest.raises(ValueError, match="GPU stream"):
+        fast._port_oq_a8_quantize(x, stream=mx.cpu)
+    with pytest.raises(ValueError, match="GPU stream"):
+        fast._port_oq_a8_decode_weights(w, 4, 1, stream=mx.default_stream(mx.cpu))
 
 
 def test_zero_ext_q4_linear_patch_routes_without_extension(zero_ext):

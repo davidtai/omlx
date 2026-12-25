@@ -25,7 +25,7 @@ def _native_qmm(linear: nn.QuantizedLinear, x: mx.array):
         from omlx.custom_kernels.quant_matmul import fast
 
         name = f"affine_q{bits}_qmm_t"
-        if not fast.has_symbol(name) or not _is_supported_affine_linear(linear, x):
+        if not fast.has_kernel(name) or not _is_supported_affine_linear(linear, x):
             return None
         # The tile indexes x as row-major packed and ignores its strides, so a
         # last-axis view reads the wrong lanes.

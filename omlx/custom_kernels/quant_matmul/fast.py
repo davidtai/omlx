@@ -87,6 +87,22 @@ _METAL_MIN_DEVICE_ELEMS = 8
 
 
 @functools.cache
+def _resolve_gpu_stream(stream):
+    """Resolve ``stream`` (None, DeviceType, Device, or Stream) to a GPU
+    ``mx.Stream``, or return ``None`` if it does not target the GPU."""
+    if stream is None:
+        stream_obj = mx.default_stream(mx.default_device())
+    elif isinstance(stream, mx.Stream):
+        stream_obj = stream
+    elif isinstance(stream, mx.Device):
+        stream_obj = mx.default_stream(stream)
+    elif isinstance(stream, mx.DeviceType):
+        stream_obj = mx.default_stream(mx.Device(stream))
+    else:
+        return None
+    return stream_obj if stream_obj.device.type == mx.DeviceType.gpu else None
+
+
 def _affine_qmm_nax_header() -> str | None:
     return _metal_port.read_mlx_headers(
         _AFFINE_QMM_NAX_MLX_HEADERS, strip_kernels=True
@@ -562,8 +578,8 @@ def _port_affine_qmm_t(
     ):
         raise ValueError("[quant_matmul.affine_qmm_t] unsupported shape.")
 
-    stream_obj = _native_stream_kwargs(stream)["stream"]
-    if stream_obj.device.type != mx.DeviceType.gpu:
+    stream_obj = _resolve_gpu_stream(stream)
+    if stream_obj is None:
         raise ValueError("[quant_matmul.affine_qmm_t] unsupported shape.")
 
     out_shape = x.shape[:-1] + (n,)
@@ -967,8 +983,8 @@ def _port_oq_a8_quantize(
         )
     m = int(x.size) // k
     groups = k // _OQ_GROUP_SIZE
-    stream_obj = _native_stream_kwargs(stream)["stream"]
-    if stream_obj.device.type != mx.DeviceType.gpu:
+    stream_obj = _resolve_gpu_stream(stream)
+    if stream_obj is None:
         raise ValueError("[quant_matmul.oq_a8_quantize] requires the GPU stream.")
     qa_shape = x.shape
     ra_shape = x.shape[:-1] + (groups,)
@@ -1101,8 +1117,8 @@ def _port_oq_a8_qmm_t(
         raise ValueError(
             f"[quant_matmul.oq_a8_qmm_t] N={n} is not a multiple of the tile BN={bn}."
         )
-    stream_obj = _native_stream_kwargs(stream)["stream"]
-    if stream_obj.device.type != mx.DeviceType.gpu:
+    stream_obj = _resolve_gpu_stream(stream)
+    if stream_obj is None:
         raise ValueError("[quant_matmul.oq_a8_qmm_t] requires the GPU stream.")
     if not _oq_a8_port_available():
         raise RuntimeError(
@@ -1194,8 +1210,8 @@ def _port_oq_a8_decode_weights(
             f"[quant_matmul.oq_a8_decode_weights] weight shape {weight.shape} "
             f"does not match K={k} at {bits} bits."
         )
-    stream_obj = _native_stream_kwargs(stream)["stream"]
-    if stream_obj.device.type != mx.DeviceType.gpu:
+    stream_obj = _resolve_gpu_stream(stream)
+    if stream_obj is None:
         raise ValueError(
             "[quant_matmul.oq_a8_decode_weights] requires the GPU stream."
         )
