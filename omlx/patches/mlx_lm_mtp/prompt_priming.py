@@ -1101,6 +1101,30 @@ def _head_rope_kwargs(ctx):
     return {"rope_deltas": ctx.pending_rope_deltas}
 
 
+def _fold_into_cache(
+    host: Any,
+    pairs_hidden: Any,
+    pairs_tokens: Any,
+    mtp_cache: Any,
+    head_kwargs: dict[str, Any],
+) -> None:
+    """Fold (hidden, next_token) pairs into *mtp_cache* without computing logits.
+
+    Hosts that implement ``mtp_update_cache_only`` update only the head's
+    caches and skip query projections, attention, MLP/MoE, and lm_head on the
+    final MTP layer. Returning ``False`` (or omitting the method) falls back
+    cleanly to ``mtp_forward(..., logits_keep=1)``.
+    """
+    updater = getattr(host, "mtp_update_cache_only", None)
+    if callable(updater) and updater(
+        pairs_hidden, pairs_tokens, mtp_cache, **head_kwargs
+    ):
+        return
+    host.mtp_forward(
+        pairs_hidden, pairs_tokens, mtp_cache, logits_keep=1, **head_kwargs
+    )
+
+
 def _flush_deferred_history(model, ctx, chunk_size=512):
     import mlx.core as mx
 
@@ -1112,14 +1136,15 @@ def _flush_deferred_history(model, ctx, chunk_size=512):
     count = int(tokens.shape[1])
     if hidden.shape[:2] != tokens.shape:
         raise RuntimeError("Deferred hidden/token history has different lengths")
+    head_kwargs = _head_rope_kwargs(ctx)
     for start in range(0, count, chunk_size):
         end = min(start + chunk_size, count)
-        model.mtp_forward(
+        _fold_into_cache(
+            model,
             hidden[:, start:end],
             tokens[:, start:end],
             ctx.mtp_cache,
-            logits_keep=1,
-            **_head_rope_kwargs(ctx),
+            head_kwargs,
         )
         # Match prompt priming's asynchronous materialization: no CPU/GPU
         # barrier, and the catch-up work belongs to MTP reactivation cost.
@@ -1227,14 +1252,10 @@ def _capture_single(
         pairs_tokens = inputs[:, 1:]
         pairs_deltas = None if rope_deltas is None else rope_deltas[..., :-1]
 
-    # Fold through the public mtp_forward so every family's head layout
-    # (module, block list, CacheList head caches) is handled by its own
-    # model patch. The returned logits are never evaluated — nothing pulls
-    # on them, so the lm_head tail costs nothing.
+    # Fold into the head cache only: returned logits are discarded during
+    # priming, so eager backends must not execute attention, MoE, or lm_head.
     head_kwargs = {} if pairs_deltas is None else {"rope_deltas": pairs_deltas}
-    host.mtp_forward(
-        pairs_hidden, pairs_tokens, ctx.mtp_cache, logits_keep=1, **head_kwargs
-    )
+    _fold_into_cache(host, pairs_hidden, pairs_tokens, ctx.mtp_cache, head_kwargs)
     ctx.folded += int(pairs_tokens.shape[1])
     ctx.pending_hidden = normed[:, -1:]
     ctx.pending_rope_deltas = None if rope_deltas is None else rope_deltas[..., -1:]

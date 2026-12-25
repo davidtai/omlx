@@ -1721,6 +1721,22 @@ class LocalAttention(nn.Module):
 
         self.sharding_group = None
 
+    def update_cache_only(self, x: mx.array, cache: Optional[Any] = None) -> bool:
+        """Update rotating local KV cache without Q/attention/O-proj."""
+        if (
+            cache is None
+            or x.ndim != 3
+            or x.shape[0] != 1
+            or not isinstance(getattr(cache, "offset", None), int)
+        ):
+            return False
+        B, L, _ = x.shape
+        offset = cache.offset
+        kv = self.kv_norm(self.wkv(x)).reshape(B, 1, L, self.head_dim)
+        kv = self.rope(kv, offset)
+        cache.update_and_fetch(kv, mx.zeros((B, 1, L, 0)))
+        return True
+
     def __call__(
         self,
         x: mx.array,
@@ -1832,6 +1848,28 @@ class CompressedAttention(nn.Module):
         self.compressor = Compressor(config, self.compress_ratio, self.head_dim)
 
         self.sharding_group = None
+
+    def update_cache_only(self, x: mx.array, cache: Optional[Any] = None) -> bool:
+        """Update local KV and compressed pooling caches without Q/attention/O-proj."""
+        subs = getattr(cache, "caches", cache)
+        if (
+            subs is None
+            or len(subs) != 2
+            or subs[0] is None
+            or subs[1] is None
+            or x.ndim != 3
+            or x.shape[0] != 1
+            or not isinstance(getattr(subs[0], "offset", None), int)
+        ):
+            return False
+        B, L, _ = x.shape
+        local_cache, pool_cache = subs[0], subs[1]
+        offset = local_cache.offset
+        kv = self.kv_norm(self.wkv(x)).reshape(B, 1, L, self.head_dim)
+        kv = self.rope(kv, offset)
+        local_cache.update_and_fetch(kv, mx.zeros((B, 1, L, 0)))
+        self.compressor(x, pool_cache, offset)
+        return True
 
     def __call__(
         self,
@@ -2003,6 +2041,30 @@ class SparseCompressedAttention(nn.Module):
         self.indexer = Indexer(config, self.compress_ratio)
 
         self.sharding_group = None
+
+    def update_cache_only(self, x: mx.array, cache: Optional[Any] = None) -> bool:
+        """Update local, compressed, and indexer pooling caches without Q/scoring/attention."""
+        subs = getattr(cache, "caches", cache)
+        if (
+            subs is None
+            or len(subs) != 3
+            or subs[0] is None
+            or subs[1] is None
+            or subs[2] is None
+            or x.ndim != 3
+            or x.shape[0] != 1
+            or not isinstance(getattr(subs[0], "offset", None), int)
+        ):
+            return False
+        B, L, _ = x.shape
+        local_cache, comp_cache, idx_cache = subs[0], subs[1], subs[2]
+        offset = local_cache.offset
+        kv = self.kv_norm(self.wkv(x)).reshape(B, 1, L, self.head_dim)
+        kv = self.rope(kv, offset)
+        local_cache.update_and_fetch(kv, mx.zeros((B, 1, L, 0)))
+        self.compressor(x, comp_cache, offset)
+        self.indexer.compressor(x, idx_cache, offset)
+        return True
 
     def __call__(
         self,
@@ -2273,6 +2335,16 @@ class DeepseekV4Block(nn.Module):
         self.ffn_norm = nn.RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.attn_hc = HyperConnection(config)
         self.ffn_hc = HyperConnection(config)
+
+    def update_cache_only(self, h: mx.array, cache: Optional[Any] = None) -> bool:
+        """Update this block's attention cache(s) and skip attention/MoE."""
+        if cache is None or h.ndim != 4 or h.shape[0] != 1:
+            return False
+        updater = getattr(self.attn, "update_cache_only", None)
+        if not callable(updater):
+            return False
+        x, _, _ = self.attn_hc(h)
+        return bool(updater(self.attn_norm(x), cache))
 
     def __call__(
         self,

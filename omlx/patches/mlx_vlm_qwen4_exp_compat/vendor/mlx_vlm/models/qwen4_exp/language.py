@@ -6849,6 +6849,62 @@ class Qwen4ExpMTPModule(nn.Module):
             return self.hyper_connection_mixer(hidden_states, write=write)
         return self.hyper_connection_mixer(hidden_states), hidden_states
 
+    def update_cache_only(
+        self,
+        hidden_states: mx.array,
+        next_token_ids: mx.array,
+        embed_tokens,
+        cache=None,
+    ) -> bool:
+        """Update MTP head caches during prompt priming without running attention/MoE/mixer."""
+        if (
+            cache is None
+            or len(cache) != len(self.layers)
+            or not self.layers
+            or hidden_states.ndim not in (3, 4)
+            or hidden_states.shape[0] != 1
+        ):
+            return False
+        last_cache = cache[-1]
+        if not (
+            isinstance(last_cache, (QSAKVCache, QSAQuantizedKVCache))
+            and isinstance(last_cache.offset, int)
+        ):
+            return False
+        hidden_states = self.fuse_inputs(
+            embed_tokens(next_token_ids),
+            hidden_states,
+        )
+        mask = _create_qwen3_5_attention_mask(hidden_states, cache[0])
+        offset = cache[0].offset if cache[0] is not None else 0
+        positions = mx.maximum(mx.array(offset), 0).reshape(-1, 1)
+        positions = positions + mx.arange(hidden_states.shape[1])[None]
+        position_ids = mx.broadcast_to(positions, hidden_states.shape[:2])
+        defer_write = hc_fused.write_enabled()
+        write = None
+        for layer, layer_cache in zip(self.layers[:-1], cache[:-1]):
+            hidden_states = layer(
+                hidden_states,
+                next_token_ids,
+                mask=mask,
+                cache=layer_cache,
+                position_ids=position_ids,
+                write=write,
+                defer_write=defer_write,
+            )
+            if defer_write:
+                hidden_states, write = hidden_states[0], hidden_states[1:]
+        return bool(
+            self.layers[-1].update_cache_only(
+                hidden_states,
+                next_token_ids,
+                mask=mask,
+                cache=last_cache,
+                position_ids=position_ids,
+                write=write,
+            )
+        )
+
 
 _SAMPLED_MULTI_ROW_FROM = (
     6 if is_nax_available() or 0 < get_apple_gpu_generation() < 15 else math.inf
@@ -7034,6 +7090,22 @@ class LanguageModel(Qwen3_5LanguageModel):
         if return_hidden:
             return logits, hc_hidden
         return logits
+
+    def mtp_update_cache_only(
+        self,
+        hidden_states,
+        next_token_ids,
+        mtp_cache,
+    ) -> bool:
+        mtp = self.get_mtp_module()
+        if mtp is None:
+            return False
+        return mtp.update_cache_only(
+            hidden_states,
+            next_token_ids,
+            self.model.embed_tokens,
+            mtp_cache,
+        )
 
     # Logits are lm_head(mixer output); draft chains may score candidates themselves.
     mtp_forward._omlx_lm_head_logits = True

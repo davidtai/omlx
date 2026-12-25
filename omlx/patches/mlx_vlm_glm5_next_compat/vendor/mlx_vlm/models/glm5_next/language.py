@@ -1185,6 +1185,26 @@ class Glm5NextIndexer(nn.Module):
         )
         return selected.astype(mx.int32), rows
 
+    def update_cache_only(
+        self,
+        x: mx.array,
+        cache: Optional[Any],
+    ) -> bool:
+        """Advance the indexer pooling cache without scoring or top-k selection."""
+        if cache is None or x.ndim != 3 or x.shape[0] != 1:
+            return False
+        before = self._processed(cache)
+        if isinstance(before, list):
+            return False
+        B, S, _ = x.shape
+        k_raw = linear_forward(self.wk, x)
+        k = self.k_norm(k_raw).reshape(B, S, self.head_dim)
+        gate_scores = self._gate_scores(x)
+        ready_k, ready_gate, _ = cache.accumulate_windows(k, gate_scores, before)
+        compressed = self._compress_windows(ready_k, ready_gate)
+        cache.update_and_fetch(compressed)
+        return True
+
     def __call__(
         self, x, qr, mask, cache=None, kv_cache=None, score_from=0, projected=None
     ):
@@ -1628,6 +1648,30 @@ class Glm5NextSparseAttention(nn.Module):
         if out_dense is not None:
             flat = mx.concatenate([out_dense, flat], axis=1)
         return linear_forward(self.o_proj, flat)
+
+    def update_cache_only(
+        self,
+        x: mx.array,
+        cache: Optional[Any] = None,
+    ) -> bool:
+        """Update latent KV and indexer pooling caches without Q/attention/O-proj."""
+        if (
+            cache is None
+            or len(cache) != 2
+            or cache[0] is None
+            or cache[1] is None
+            or x.ndim != 3
+            or x.shape[0] != 1
+            or not isinstance(getattr(cache[0], "offset", None), int)
+            or isinstance(self.indexer._processed(cache[1]), list)
+        ):
+            return False
+        B, L, _ = x.shape
+        compressed_kv = linear_forward(self.kv_a_proj_with_mqa, x)
+        kv_latent = mx.expand_dims(self.kv_a_layernorm(compressed_kv), axis=1)
+        empty_values = mx.zeros((B, 1, L, 0), dtype=kv_latent.dtype)
+        cache[0].update_and_fetch(kv_latent, empty_values)
+        return self.indexer.update_cache_only(x, cache[1])
 
     def __call__(
         self,

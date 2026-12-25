@@ -262,6 +262,26 @@ def _register_mtp_block(glm: Any) -> None:
             x, _ = self.block(x, mask, cache, None)
             return x
 
+        def update_cache_only(self, h, embed_tokens, input_ids, cache) -> bool:
+            if (
+                cache is None
+                or len(cache) != 2
+                or cache[0] is None
+                or h.ndim != 3
+                or h.shape[0] != 1
+                or not isinstance(getattr(cache[0], "offset", None), int)
+            ):
+                return False
+            attn = self.block.self_attn
+            if getattr(attn, "indexer", None) is not None and (
+                cache[1] is None
+                or not isinstance(getattr(cache[1], "offset", None), int)
+            ):
+                return False
+            e = self.enorm(embed_tokens(input_ids))
+            x = self.eh_proj(mx.concatenate([e, self.hnorm(h)], axis=-1))
+            return bool(attn.update_cache_only(self.block.input_layernorm(x), cache))
+
     glm.GlmMTPBlock = GlmMTPBlock
 
 
@@ -442,6 +462,40 @@ def _patch_model(glm: Any) -> None:
             return logits, h
         return logits
 
+    def mtp_update_cache_only(self, h, input_ids, cache=None) -> bool:
+        if (
+            not hasattr(self, "mtp")
+            or not self.mtp
+            or cache is None
+            or len(cache) != 2 * len(self.mtp)
+            or h.ndim != 3
+            or h.shape[0] != 1
+        ):
+            return False
+        last_pair = cache[-2:]
+        if (
+            last_pair[0] is None
+            or not isinstance(getattr(last_pair[0], "offset", None), int)
+        ):
+            return False
+        if getattr(self.mtp[-1].block.self_attn, "indexer", None) is not None and (
+            last_pair[1] is None
+            or not isinstance(getattr(last_pair[1], "offset", None), int)
+        ):
+            return False
+        if len(self.mtp) > 1:
+            mask = create_attention_mask(h, cache[0], return_array=True)
+            for i, mtp_block in enumerate(self.mtp[:-1]):
+                layer_cache = cache[2 * i : 2 * i + 2]
+                if layer_cache[0] is None:
+                    layer_cache = None
+                h = mtp_block(
+                    h, self.model.embed_tokens, input_ids, mask, layer_cache
+                )
+        return self.mtp[-1].update_cache_only(
+            h, self.model.embed_tokens, input_ids, last_pair
+        )
+
     def mtp_partial_rollback(self, cache, accepted: int, num_drafts: int) -> bool:
         """Trim the verify window back to ``accepted`` drafts on every layer.
 
@@ -576,6 +630,7 @@ def _patch_model(glm: Any) -> None:
     __call__._omlx_mtp_call_marker = True
     cls.__call__ = __call__
     cls.mtp_forward = mtp_forward
+    cls.mtp_update_cache_only = mtp_update_cache_only
     cls.make_mtp_cache = make_mtp_cache
     cls.mtp_partial_rollback = mtp_partial_rollback
     cls.sanitize = sanitize

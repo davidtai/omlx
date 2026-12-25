@@ -653,6 +653,7 @@ def apply_qwen35_q4_lm_prefill_linear_patch() -> bool:
         attn_cls._omlx_q4_lm_attention_patched = True
         attn_cls._omlx_q4_lm_attention_original_call = orig_attn
         attn_cls._omlx_q4_lm_attention_wrapper = patched_attention
+        attn_cls._omlx_q4_lm_linear_fn = staticmethod(qmm_or_linear)
         installed = True
         patched = True
     elif attn_cls is not None:

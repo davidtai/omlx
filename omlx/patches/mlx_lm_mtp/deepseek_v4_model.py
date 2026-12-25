@@ -171,6 +171,16 @@ def _register_mtp_block(dsv4: Any) -> None:
             x = self.block(x, mask, cache, input_ids, _standard_mask=True)
             return x
 
+        def update_cache_only(self, h, embed_tokens, input_ids, cache) -> bool:
+            if cache is None or h.ndim != 4 or h.shape[0] != 1:
+                return False
+            e = embed_tokens(input_ids)
+            e = self.enorm(e)
+            h_norm = self.hnorm(h)
+            x = self.e_proj(e)[:, :, None, :] + self.h_proj(h_norm)
+            x = mx.contiguous(x)
+            return bool(self.block.update_cache_only(x, cache))
+
     dsv4.MTPBlock = MTPBlock
 
 
@@ -628,6 +638,46 @@ def _patch_model(dsv4: Any) -> None:
             return logits, h
         return logits
 
+    def mtp_update_cache_only(self, h, input_ids, cache=None) -> bool:
+        if (
+            getattr(self, "_omlx_dspark_decode_enabled", False)
+            or not hasattr(self, "mtp")
+            or not self.mtp
+            or cache is None
+            or len(cache) != len(self.mtp)
+            or h.ndim != 4
+            or h.shape[0] != 1
+        ):
+            return False
+        last_cache = cache[-1]
+        last_anchor = (
+            last_cache[0] if isinstance(last_cache, CacheList) else last_cache
+        )
+        if last_anchor is None or not isinstance(
+            getattr(last_anchor, "offset", None), int
+        ):
+            return False
+        if len(self.mtp) > 1:
+            first_cache = cache[0]
+            mask_cache = (
+                first_cache[0] if isinstance(first_cache, CacheList) else first_cache
+            )
+            mask_input = h[:, :, 0, :]
+            mask = create_attention_mask(
+                mask_input,
+                mask_cache,
+                window_size=self.args.sliding_window,
+                return_array=True,
+            )
+            for mtp_block, layer_cache in zip(self.mtp[:-1], cache[:-1]):
+                h = mtp_block(h, self.model.embed_tokens, input_ids, mask, layer_cache)
+        if not self.mtp[-1].update_cache_only(
+            h, self.model.embed_tokens, input_ids, last_cache
+        ):
+            return False
+        materialize_cache_arrays(cache)
+        return True
+
     def _cache_can_trim(c, n: int) -> bool:
         """Non-mutating check that ``c.trim(n)`` will succeed.
 
@@ -924,6 +974,7 @@ def _patch_model(dsv4: Any) -> None:
     __call__._omlx_mtp_call_marker = True
     cls.__call__ = __call__
     cls.mtp_forward = mtp_forward
+    cls.mtp_update_cache_only = mtp_update_cache_only
     cls.make_mtp_cache = make_mtp_cache
     cls.dspark_append_context = dspark_append_context
     cls.dspark_forward = dspark_forward

@@ -209,6 +209,28 @@ def _register_mtp_classes(g5_lang: Any) -> None:
             x = self.eh_proj(mx.concatenate([e, self.hnorm(h)], axis=-1))
             return self.block(x, mask, cache)
 
+        def update_cache_only(self, h, embed_tokens, input_ids, cache) -> bool:
+            if (
+                cache is None
+                or len(cache) != 2
+                or cache[0] is None
+                or cache[1] is None
+                or h.ndim != 3
+                or h.shape[0] != 1
+                or not isinstance(getattr(cache[0], "offset", None), int)
+                or isinstance(
+                    self.block.self_attn.indexer._processed(cache[1]), list
+                )
+            ):
+                return False
+            e = self.enorm(embed_tokens(input_ids))
+            x = self.eh_proj(mx.concatenate([e, self.hnorm(h)], axis=-1))
+            return bool(
+                self.block.self_attn.update_cache_only(
+                    self.block.input_layernorm(x), cache
+                )
+            )
+
     g5_lang._MTPDecoderLayer = _MTPDecoderLayer
     g5_lang.Glm5NextMTPBlock = Glm5NextMTPBlock
 
@@ -839,6 +861,37 @@ def _patch_language_model(g5_lang: Any) -> None:
             return logits, h
         return logits
 
+    def mtp_update_cache_only(self, h, input_ids, cache=None) -> bool:
+        if (
+            not hasattr(self, "mtp")
+            or not self.mtp
+            or cache is None
+            or len(cache) != 2 * len(self.mtp)
+            or h.ndim != 3
+            or h.shape[0] != 1
+        ):
+            return False
+        last_pair = cache[-2:]
+        if (
+            last_pair[0] is None
+            or last_pair[1] is None
+            or not isinstance(getattr(last_pair[0], "offset", None), int)
+            or isinstance(
+                self.mtp[-1].block.self_attn.indexer._processed(last_pair[1]), list
+            )
+        ):
+            return False
+        if len(self.mtp) > 1:
+            mask = create_attention_mask(h, cache[0], return_array=True)
+            for i, blk in enumerate(self.mtp[:-1]):
+                pair = cache[2 * i : 2 * i + 2]
+                if pair and pair[0] is None:
+                    pair = None
+                h = blk(h, self.model.embed_tokens, input_ids, mask, pair)
+        return self.mtp[-1].update_cache_only(
+            h, self.model.embed_tokens, input_ids, last_pair
+        )
+
     def sanitize(self, weights):
         """Preserve the nextn MTP layer and rebind it under ``mtp.<i>.*``.
 
@@ -926,6 +979,7 @@ def _patch_language_model(g5_lang: Any) -> None:
     cls.__init__ = __init__
     cls.__call__ = __call__
     cls.mtp_forward = mtp_forward
+    cls.mtp_update_cache_only = mtp_update_cache_only
     cls.make_mtp_cache = make_mtp_cache
     cls.mtp_clamp_accept = mtp_clamp_accept
     cls.rollback_speculative_cache = rollback_speculative_cache
@@ -1023,6 +1077,18 @@ def _patch_vlm_model_adapter() -> None:
             )
 
         VLMModelAdapter.mtp_forward = mtp_forward
+
+    if not hasattr(VLMModelAdapter, "mtp_update_cache_only"):
+
+        def mtp_update_cache_only(
+            self, hidden_states, next_token_ids, mtp_cache, **kwargs
+        ) -> bool:
+            fn = getattr(self._language_model, "mtp_update_cache_only", None)
+            if not callable(fn):
+                return False
+            return bool(fn(hidden_states, next_token_ids, mtp_cache, **kwargs))
+
+        VLMModelAdapter.mtp_update_cache_only = mtp_update_cache_only
 
     if not hasattr(VLMModelAdapter, "make_mtp_cache"):
 
