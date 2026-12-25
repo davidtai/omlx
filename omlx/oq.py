@@ -9988,9 +9988,13 @@ class _ImatrixCaptureWrapper(nn.Module):
                 _is_oqe_switch_module(self._module)
                 and len(args) >= 2
             ):
-                self._collector.collect_switch(
-                    self._name, self._module, args[0], args[1]
-                )
+                # A call can give the token rows and their map in place of the
+                # gathered rows (Inkling 2's ``ExpertProj``).
+                x = args[0]
+                rows = args[3] if len(args) > 3 else kwargs.get("token_rows")
+                if x is None and rows is not None:
+                    x = rows[0][rows[1]]
+                self._collector.collect_switch(self._name, self._module, x, args[1])
             elif type(self._module).__name__ in _OQE_MULTI_LINEAR_CLASSES:
                 transpose = kwargs.get("transpose", args[1] if len(args) >= 2 else True)
                 self._collector.collect_multi(

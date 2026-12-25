@@ -227,13 +227,14 @@ class QuantizedProjection(QuantizedSwitchLinear):
     def output_dims(self):
         return self.weight.shape[-2]
 
-    def _can_use_affine_blocks(self, x, sorted_indices, dtype=None):
+    def _can_use_affine_blocks(self, x, sorted_indices, dtype=None, n_rows=None):
         dtype = dtype or x.dtype
+        rows = int(x.shape[0]) if n_rows is None else int(n_rows)
         return (
             sorted_indices
             and x.ndim == 3
             and x.shape[-2] == 1
-            and x.shape[0] >= _AFFINE_NATIVE_MIN_ROUTES
+            and rows >= _AFFINE_NATIVE_MIN_ROUTES
             and _affine_blocks_beat_stock()
             and dtype in (mx.float16, mx.bfloat16)
             and self.group_size == 64
@@ -242,10 +243,12 @@ class QuantizedProjection(QuantizedSwitchLinear):
             and quant_fast.has_symbol("affine_gather_qmm_blocks")
         )
 
-    def _native_block_kind(self, x, sorted_indices, dtype=None):
+    def _native_block_kind(self, x, sorted_indices, dtype=None, n_rows=None):
         if (dtype or x.dtype) not in (mx.float16, mx.bfloat16):
             return None
-        return super()._native_block_kind(x, sorted_indices, dtype=dtype)
+        return super()._native_block_kind(
+            x, sorted_indices, dtype=dtype, n_rows=n_rows
+        )
 
     def __call__(self, x, indices=None, sorted_indices=False, block_plan=None):
         if indices is None:
