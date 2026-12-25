@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import mlx.core as mx
 
@@ -38,21 +39,67 @@ def sample_positions(logits: mx.array, samplers: list) -> list[tuple]:
     return out
 
 
+class _GreedyMarkovBlock:
+    """The greedy choices of a block for all its rows, made up to the position
+    that a row asks for. The Markov head keeps the state between two steps, so
+    all choices of a block are made before the head's next block."""
+
+    def __init__(self, markov, logits, anchors):
+        self.markov = markov
+        self.logits = logits
+        self.prev = anchors.reshape(-1)
+        self.steps = logits.shape[1]
+        self.chosen: list[mx.array] = []
+
+    def upto(self, count: int) -> list[mx.array]:
+        while len(self.chosen) < min(count, self.steps):
+            step_logits = self.markov.apply_step_logits(
+                self.logits[:, len(self.chosen)], self.prev
+            )
+            self.prev = mx.argmax(step_logits, axis=-1)
+            self.chosen.append(self.prev)
+        return self.chosen[:count]
+
+
+class MarkovTokens(Sequence):
+    """One row's ``(1,)`` tokens of a greedy block, one per position."""
+
+    def __init__(self, block: _GreedyMarkovBlock, index: int):
+        self._block = block
+        self._index = index
+
+    def __len__(self) -> int:
+        return self._block.steps
+
+    def __getitem__(self, key):
+        positions = range(len(self))[key]
+        one = isinstance(positions, int)
+        wanted = [positions] if one else list(positions)
+        chosen = self._block.upto(max(wanted, default=-1) + 1)
+        tokens = [chosen[p][self._index : self._index + 1] for p in wanted]
+        return tokens[0] if one else tokens
+
+
 def select_markov(markov, logits, anchors, samplers) -> list[tuple]:
     """DSpark proposals: each position adds the Markov transition from the
     previously chosen token, left to right.
 
-    Every row gets one lazy ``(1,)`` token per position, so a row whose depth
-    controller verifies a shorter prefix never evaluates the steps behind it.
+    A greedy row gets its tokens as a ``MarkovTokens``, which chooses a position
+    when it is asked for. A sampled row gets one lazy ``(1,)`` token per
+    position: choosing fewer would change the random draws after the block.
+    Either way a row whose depth controller verifies a shorter prefix never
+    evaluates the steps behind it. A runtime that runs each operation at once
+    would run them for a sampled row.
     """
     batch = len(samplers)
+    if all(sampler is None for sampler in samplers):
+        block = _GreedyMarkovBlock(markov, logits, anchors)
+        return [(MarkovTokens(block, index), []) for index in range(batch)]
     prev = anchors.reshape(-1)
     tokens, accepts = [], [[] for _ in range(batch)]
     for step in range(logits.shape[1]):
         step_logits = markov.apply_step_logits(logits[:, step], prev)
-        if all(sampler is None for sampler in samplers):
-            prev = mx.argmax(step_logits, axis=-1)
-        elif all(sampler is not None for sampler in samplers):
+        if all(sampler is not None for sampler in samplers):
             lp = step_logits - mx.logsumexp(step_logits, axis=-1, keepdims=True)
             prev, density = batched_head._sample_rows(samplers, lp)
             for index in range(batch):

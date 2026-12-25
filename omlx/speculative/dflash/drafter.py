@@ -313,9 +313,9 @@ class DFlashDrafter:
 
     def _commit_proposals(self, state, tokens, accept_lps) -> None:
         """Hand the row its drafts and their draft distributions."""
-        if isinstance(tokens, list):
-            # DSpark keeps one lazy token per position; only the prefix the
-            # row's depth controller verifies next is evaluated.
+        if isinstance(tokens, (list, selection.MarkovTokens)):
+            # DSpark has one token per position; only the prefix the row's
+            # depth controller verifies next is chosen (greedy) or evaluated.
             count = self._proposal_count(state)
             tokens = (
                 mx.concatenate(tokens[:count])
@@ -649,10 +649,11 @@ class DFlashDrafter:
         set_verify_qmm_armed(True)
         try:
             proposals = self._draft_batched(rows, head_rows=head_rows)
+            for (state, *_), (tokens, accept_lps) in zip(rows, proposals):
+                self._commit_proposals(state, tokens, accept_lps)
         finally:
             set_verify_qmm_armed(False)
-        for (state, *_), (tokens, accept_lps) in zip(rows, proposals):
-            self._commit_proposals(state, tokens, accept_lps)
+        for state, *_ in rows:
             mx.async_eval(state.drafts)
         # Dispatch time shared across the rows; the GPU work overlaps the
         # next verify like the MTP head's async draft.
@@ -724,16 +725,16 @@ class DFlashDrafter:
                 head_rows=head_rows,
                 packed=packed,
             )
+            to_eval = []
+            for (state, *_), (tokens, accept_lps) in zip(draft_rows, proposals):
+                if isinstance(tokens, (list, selection.MarkovTokens)):
+                    n = self._proposal_count(state)
+                    tokens, accept_lps = tokens[:n], accept_lps[:n]
+                to_eval.append(tokens)
+                to_eval.extend(selection.q_arrays(accept_lps))
         finally:
             set_verify_qmm_armed(False)
         self._predraft.unfed = unfed_list
-        to_eval = []
-        for (state, *_), (tokens, accept_lps) in zip(draft_rows, proposals):
-            if isinstance(tokens, list):
-                n = self._proposal_count(state)
-                tokens, accept_lps = tokens[:n], accept_lps[:n]
-            to_eval.append(tokens)
-            to_eval.extend(selection.q_arrays(accept_lps))
         mx.async_eval(*to_eval)
         return True
 
