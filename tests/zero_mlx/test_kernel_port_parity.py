@@ -463,16 +463,21 @@ def run_cases() -> list[tuple[str, str, str, str, str]]:
             results.append((kernel, "-", "-", "SKIP", "0 cases yielded"))
             continue
         for name, shape, dtype, native, port in suite_cases:
-            expected = native()
-            actual = port()
-            if actual is None:
-                results.append((name, shape, str(dtype), "FAIL", "port failed"))
+            try:
+                expected = native()
+                actual = port()
+                if actual is None:
+                    results.append((name, shape, str(dtype), "FAIL", "port failed"))
+                    continue
+                exp_t, act_t = _as_tuple(expected), _as_tuple(actual)
+                if len(exp_t) != len(act_t):
+                    results.append((name, shape, str(dtype), "FAIL", f"len {len(exp_t)} vs {len(act_t)}"))
+                    continue
+                mx.eval(*exp_t, *act_t)
+            except Exception as exc:
+                msg = str(exc).splitlines()[0] if str(exc) else ""
+                results.append((name, shape, str(dtype), "FAIL", f"{type(exc).__name__}: {msg[:160]}"))
                 continue
-            exp_t, act_t = _as_tuple(expected), _as_tuple(actual)
-            if len(exp_t) != len(act_t):
-                results.append((name, shape, str(dtype), "FAIL", f"len {len(exp_t)} vs {len(act_t)}"))
-                continue
-            mx.eval(*exp_t, *act_t)
             mismatch = None
             for idx, (ea, aa) in enumerate(zip(exp_t, act_t)):
                 a, b = _bits(ea), _bits(aa)

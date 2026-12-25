@@ -29,7 +29,7 @@ _FUNCTION_CONSTANT_RE = re.compile(
     re.MULTILINE,
 )
 _INSTANTIATE_DEF_RE = re.compile(
-    r"^[ \t]*#define[ \t]+instantiate_\w+[^\n]*(?:\\\n[^\n]*)*\n?",
+    r"^[ \t]*#define[ \t]+instantiate_\w+(?:[^\n]*\\\n)*[^\n]*\n?",
     re.MULTILINE,
 )
 _INSTANTIATE_CALL_RE = re.compile(
