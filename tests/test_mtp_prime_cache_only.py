@@ -791,7 +791,7 @@ def test_glm_moe_dsa_mtp_prime_cache_only_bit_identical(monkeypatch):
     [
         (0, "LocalAttention", (6, 12)),
         (128, "CompressedAttention", (64, 70)),
-        (4, "SparseCompressedAttention", (6, 12)),
+        (4, "SparseCompressedAttention", (20, 20)),
     ],
 )
 def test_deepseek_v4_mtp_prime_cache_only_bit_identical(
@@ -839,9 +839,14 @@ def test_deepseek_v4_mtp_prime_cache_only_bit_identical(
         num_nextn_predict_layers=1,
     )
     mx.random.seed(410 + mtp_compress_ratio)
+    args = dsv4.ModelArgs.from_dict(cfg)
+    # Non-DSpark ModelArgs.from_dict truncates compress_ratios to num_hidden_layers
+    # and pads MTP layers with 0; override the MTP entry so all three attention
+    # classes (LocalAttention, CompressedAttention, SparseCompressedAttention) run.
+    args.compress_ratios = [0, 4, mtp_compress_ratio]
     set_mtp_active(True)
     try:
-        model = dsv4.Model(dsv4.ModelArgs.from_dict(cfg))
+        model = dsv4.Model(args)
     finally:
         set_mtp_active(False)
     model.set_dtype(mx.bfloat16)
@@ -872,6 +877,13 @@ def test_deepseek_v4_mtp_prime_cache_only_bit_identical(
     with monkeypatch.context() as mp:
         mp.setattr(attn, "wq_a", _forbidden("wq_a", skipped))
         mp.setattr(attn, "wq_b", _forbidden("wq_b", skipped))
+        if hasattr(attn, "indexer"):
+            mp.setattr(attn.indexer, "wq_b", _forbidden("indexer.wq_b", skipped))
+            mp.setattr(
+                attn.indexer,
+                "weights_proj",
+                _forbidden("indexer.weights_proj", skipped),
+            )
         mp.setattr(blk, "ffn", _forbidden("ffn", skipped))
         mp.setattr(model.mtp[0], "hc_head", _forbidden("hc_head", skipped))
         mp.setattr(model, "lm_head", _forbidden("lm_head", skipped))
