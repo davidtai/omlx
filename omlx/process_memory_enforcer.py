@@ -30,7 +30,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-import subprocess
 import time
 from collections import deque
 from contextlib import suppress
@@ -148,7 +147,7 @@ def _spend(ledger: deque[list[float]], amount: float) -> float:
     return amount
 
 
-# Re-reading the Metal cap shells out to sysctl, so do it at most this often.
+# Re-sample the Metal cap periodically so runtime sysctl raises take effect.
 _METAL_CAP_RESAMPLE_INTERVAL_S = 60.0
 
 
@@ -176,24 +175,16 @@ def get_macos_vm_stats() -> dict[str, int] | None:
 def get_iogpu_wired_limit_bytes() -> int:
     """Read the kernel's `iogpu.wired_limit_mb` sysctl in bytes.
 
+    Uses ``libc.sysctlbyname`` directly (never forks/spawns a subprocess).
     Returns 0 when the value is unset (`0` in sysctl means "use the system
     default", typically ~75% of RAM) or when the read fails. Callers
     should treat 0 as "limit unknown / not enforced" and fall back to a
     different source (e.g. mx.device_info()'s working set size).
     """
-    try:
-        out = subprocess.run(
-            ["/usr/sbin/sysctl", "-n", "iogpu.wired_limit_mb"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        value_mb = int(out.stdout.strip())
-        if value_mb <= 0:
-            return 0
-        return value_mb * 1024**2
-    except (subprocess.SubprocessError, ValueError, OSError):
+    value_mb = psutil_compat.read_sysctl_int("iogpu.wired_limit_mb")
+    if value_mb is None or value_mb <= 0:
         return 0
+    return value_mb * 1024**2
 
 
 def _get_max_metal_working_set_bytes() -> int:
@@ -848,9 +839,8 @@ class ProcessMemoryEnforcer:
         the guard is disabled). Used by ``_propagate_memory_limit`` to
         push the breakdown to schedulers so the prefill-rejection error
         message can identify which constraint is binding and suggest the
-        right remedy. Single computation so the subprocess to ``sysctl``
-        (inside ``get_effective_metal_cap_bytes``) only fires once per
-        call.
+        right remedy. Single computation so ``get_effective_metal_cap_bytes``
+        only runs once per call.
 
         ``metal_cap`` is in total-usage units: the kernel cap limits GPU
         (wired) memory, so oMLX's CPU footprint is added to it.

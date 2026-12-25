@@ -3565,3 +3565,23 @@ async def test_image_cache_reclaim_remeasures_retained_request_memory(mock_engin
         assert active_image.getpixel((0, 0)) == (0, 0, 255)
     finally:
         images.clear_image_decode_cache()
+
+
+def test_get_iogpu_wired_limit_bytes_uses_sysctlbyname_without_subprocess():
+    import subprocess
+
+    def _forbid(*args, **kwargs):
+        raise AssertionError("get_iogpu_wired_limit_bytes must not spawn a subprocess")
+
+    with (
+        patch.object(subprocess, "run", side_effect=_forbid),
+        patch.object(subprocess, "Popen", side_effect=_forbid),
+    ):
+        with patch.object(pme.psutil_compat, "read_sysctl_int", return_value=114688):
+            assert pme.get_iogpu_wired_limit_bytes() == 114688 * 1024**2
+        for raw in (0, -1, None):
+            with patch.object(pme.psutil_compat, "read_sysctl_int", return_value=raw):
+                assert pme.get_iogpu_wired_limit_bytes() == 0
+        # Live call on macOS also succeeds without spawning a subprocess.
+        live = pme.get_iogpu_wired_limit_bytes()
+        assert isinstance(live, int) and live >= 0
