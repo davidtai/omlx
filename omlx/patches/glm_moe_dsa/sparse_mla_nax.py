@@ -34,7 +34,6 @@ software-pipelined variant nondeterministic on M5.
 
 from __future__ import annotations
 
-from functools import lru_cache
 from typing import Optional
 
 import mlx.core as mx
@@ -388,7 +387,6 @@ def _kernel(rope: bool = False, sinks: bool = False):
     return _KERNELS[rope, sinks]
 
 
-@lru_cache(maxsize=1)
 def nax_sparse_mla_available() -> bool:
     try:
         from omlx.custom_kernels.nax import is_nax_available

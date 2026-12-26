@@ -991,6 +991,18 @@ def test_glm53_prefill_floor_and_memory_profile_zero_ext(monkeypatch):
     monkeypatch.setattr(settings, "get_system_memory", lambda: 32 * 1024**3)
     assert sched._glm5_next_prefill_floor() == 0
 
+    # Patching omlx.custom_kernels.nax.is_nax_available to False must take
+    # effect even after nax_sparse_mla_available() has already been probed.
+    import omlx.custom_kernels.nax as nax_mod
+
+    monkeypatch.undo()
+    _ = mla_nax.nax_sparse_mla_available()
+    monkeypatch.setattr(attn_fast, "_ext", None)
+    monkeypatch.setattr(settings, "get_system_memory", lambda: 128 * 1024**3)
+    monkeypatch.setattr(nax_mod, "is_nax_available", lambda: False)
+    assert mla_nax.nax_sparse_mla_available() is False
+    assert sched._glm5_next_prefill_floor() == 0
+
 
 @pytest.mark.slow
 def test_glm53_prefill_local_pack_parity_and_dispatch(monkeypatch):

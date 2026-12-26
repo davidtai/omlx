@@ -250,11 +250,11 @@ def test_all_ported_kernels_dispatch_through_port_under_zero_ext(
 
     assert custom_kernels.has_kernel("sparse_index", "dsa_indexer_scores")
     dq = mx.random.normal((1, 32, 4, 128)).astype(mx.bfloat16)
-    dk = mx.random.normal((1, 1, 32, 128)).astype(mx.bfloat16)
+    dk = mx.random.normal((1, 1, 64, 128)).astype(mx.bfloat16)
     dw = mx.ones((1, 4, 32), dtype=mx.bfloat16)
     out = index_fast.dsa_indexer_scores(dq, dk, dw, causal=True)
     mx.eval(out)
-    assert out.shape == (1, 1, 4, 32)
+    assert out.shape == (1, 1, 4, 64)
     assert counts.get("sparse_index.dsa_indexer_scores", 0) >= 1
     exercised.add(("sparse_index", "dsa_indexer_scores"))
 
@@ -263,7 +263,7 @@ def test_all_ported_kernels_dispatch_through_port_under_zero_ext(
     dw1 = mx.ones((1, 32), dtype=mx.bfloat16)
     out = index_fast.dsa_decode_scores(dq1, dk, dw1)
     mx.eval(out)
-    assert out.shape == (1, 1, 1, 32)
+    assert out.shape == (1, 1, 1, 64)
     assert counts.get("sparse_index.dsa_decode_scores", 0) >= 1
     exercised.add(("sparse_index", "dsa_decode_scores"))
 
