@@ -2215,9 +2215,10 @@ _HY_V4_PREFILL_FLOOR = 4096
 def _glm5_next_prefill_floor() -> int:
     """Return the wide-prefill floor for GLM-5.3 (0 when the host cannot use it).
 
-    Wider chunks require the native sparse MLA path. NAX hosts also need the
-    tensor-unit sparse MLA: its attention cost per query does not depend on
-    the chunk, so a wider chunk feeds the MoE more rows.
+    Wider chunks require the fused sparse MLA path: on NAX hosts that is the
+    tensor-unit sparse MLA kernel (whose attention cost per query does not
+    depend on the chunk, so a wider chunk feeds the MoE more rows); on non-NAX
+    hosts it is ``sparse_mla_attention``.
     """
     try:
         from .custom_kernels.attention import fast
@@ -2225,13 +2226,11 @@ def _glm5_next_prefill_floor() -> int:
         from .patches.glm_moe_dsa.sparse_mla_nax import nax_sparse_mla_available
         from .settings import get_system_memory
 
-        if not fast.is_native_available() or not fast.has_symbol(
-            "sparse_mla_attention"
-        ):
-            return 0
         if get_system_memory() < 64 * 1024**3:
             return 0
-        if not is_nax_available() or nax_sparse_mla_available():
+        if nax_sparse_mla_available():
+            return 4096
+        if not is_nax_available() and fast.has_kernel("sparse_mla_attention"):
             return 4096
     except Exception:
         logger.debug("glm5_next prefill floor probe failed", exc_info=True)

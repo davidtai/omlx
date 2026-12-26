@@ -925,6 +925,73 @@ def test_glm53_prefill_synthetic_block_parity_and_dispatch(monkeypatch):
     )
 
 
+_LOCAL_PACK_CACHE: dict[str, tuple] = {}
+
+
+def _load_local_glm53_pack(pack: str):
+    if pack not in _LOCAL_PACK_CACHE:
+        from omlx.utils.model_loading import maybe_apply_pre_load_patches
+
+        cfg = json.loads((Path(pack) / "config.json").read_text())
+        is_vlm = "vision_config" in cfg
+        maybe_apply_pre_load_patches(pack, for_vlm=is_vlm)
+        if is_vlm:
+            import mlx_vlm
+
+            model, _ = mlx_vlm.load(pack)
+        else:
+            import mlx_lm
+
+            model, _ = mlx_lm.load(pack)
+        _LOCAL_PACK_CACHE[pack] = (model, cfg)
+    return _LOCAL_PACK_CACHE[pack]
+
+
+def test_glm53_prefill_floor_and_memory_profile_zero_ext(monkeypatch):
+    """GLM-5.3 4096-token prefill floor and fused sparse memory profile must
+    stay active on NAX hosts without compiled native extensions."""
+    import omlx.custom_kernels.attention.fast as attn_fast
+    import omlx.custom_kernels.sparse_index.fast as idx_fast
+    import omlx.memory_monitor as mm
+    import omlx.patches.deepseek_v4.indexer_dispatch as idx_disp
+    import omlx.patches.glm_moe_dsa.sparse_mla_nax as mla_nax
+    import omlx.scheduler as sched
+    import omlx.settings as settings
+
+    monkeypatch.setattr(attn_fast, "_ext", None)
+    monkeypatch.setattr(idx_fast, "_ext", None)
+    monkeypatch.setattr(idx_disp, "_NATIVE_INDEXER_DISABLED", False)
+    monkeypatch.setattr(settings, "get_system_memory", lambda: 128 * 1024**3)
+    monkeypatch.setattr(mla_nax, "nax_sparse_mla_available", lambda: True)
+    monkeypatch.setattr(mm, "nax_sparse_mla_available", lambda: True)
+
+    assert sched._glm5_next_prefill_floor() == 4096
+
+    cfg = {
+        "model_type": "glm5_next_text",
+        "num_hidden_layers": 40,
+        "num_attention_heads": 64,
+        "qk_nope_head_dim": 192,
+        "v_head_dim": 256,
+        "kv_lora_rank": 512,
+        "index_n_heads": 32,
+        "index_head_dim": 128,
+        "index_topk": 2048,
+        "index_kpool": 4,
+        "hidden_size": 4096,
+        "num_experts_per_tok": 8,
+        "layer_types": ["linear_attention", "deepseek_sparse_attention"] * 20,
+        "linear_attn_config": {"num_heads": 32, "head_dim": 128},
+    }
+    profile = mm._make_glm5_next_prefill_memory_profile(cfg, compute_dtype_size=2)
+    assert profile is not None
+    assert profile.fused_sparse_kernels is True
+
+    # Under 64 GiB, wide floor stays disabled.
+    monkeypatch.setattr(settings, "get_system_memory", lambda: 32 * 1024**3)
+    assert sched._glm5_next_prefill_floor() == 0
+
+
 @pytest.mark.slow
 def test_glm53_prefill_local_pack_parity_and_dispatch(monkeypatch):
     """Optional local-pack sub-op parity & dispatch check (synthetic token IDs)."""
@@ -932,19 +999,7 @@ def test_glm53_prefill_local_pack_parity_and_dispatch(monkeypatch):
     if not pack or not (Path(pack) / "config.json").is_file():
         pytest.skip("OMLX_GLM53_PACK not set to a local GLM-5.3 pack")
 
-    from omlx.utils.model_loading import maybe_apply_pre_load_patches
-
-    cfg = json.loads((Path(pack) / "config.json").read_text())
-    is_vlm = "vision_config" in cfg
-    maybe_apply_pre_load_patches(pack, for_vlm=is_vlm)
-    if is_vlm:
-        import mlx_vlm
-
-        model, _ = mlx_vlm.load(pack)
-    else:
-        import mlx_lm
-
-        model, _ = mlx_lm.load(pack)
+    model, _ = _load_local_glm53_pack(pack)
 
     lm = getattr(model, "language_model", model)
     inner = getattr(lm, "model", lm)
@@ -976,4 +1031,82 @@ def test_glm53_prefill_local_pack_parity_and_dispatch(monkeypatch):
     assert counts["kda.prefill"] > 0
     _handle_dump_or_compare(
         "local_pack", snaps, snap_arrays, counts, flags, greedy
+    )
+
+
+@pytest.mark.slow
+def test_glm53_chunked_17k_prefill_and_32_decode_parity(monkeypatch):
+    """Real server-chunked 17.7K prefill + 32 greedy decode tokens parity check."""
+    pack = os.environ.get("OMLX_GLM53_PACK")
+    if not pack or not (Path(pack) / "config.json").is_file():
+        pytest.skip("OMLX_GLM53_PACK not set to a local GLM-5.3 pack")
+
+    import omlx.memory_monitor as mm
+    import omlx.scheduler as sched
+
+    model, cfg = _load_local_glm53_pack(pack)
+    lm = getattr(model, "language_model", model)
+    inner = getattr(lm, "model", lm)
+    layers = inner.layers
+
+    chunk_size = sched._glm5_next_prefill_floor() or 2048
+    text_cfg = cfg.get("text_config", cfg)
+    profile = mm._make_glm5_next_prefill_memory_profile(text_cfg, compute_dtype_size=2)
+    if sparse_mla_nax.nax_sparse_mla_available():
+        assert chunk_size == 4096
+        assert profile is not None and profile.fused_sparse_kernels is True
+
+    prompt_len = 17700
+    vocab = int(getattr(inner, "vocab_size", 32000))
+    rng = np.random.default_rng(17700)
+    ids = mx.array(
+        rng.integers(100, min(vocab, 32000), size=(1, prompt_len), dtype=np.int32)
+    )
+
+    counts = _install_dispatch_counters(monkeypatch)
+    snaps: dict[str, dict] = {}
+    snap_arrays: dict[str, np.ndarray] = {}
+
+    cache = lm.make_cache()
+    for c in cache:
+        if hasattr(c, "cache") and not hasattr(c, "is_speculating"):
+            c.is_speculating = False
+
+    last_logits = None
+    chunk_lens: list[int] = []
+    for pos in range(0, prompt_len, chunk_size):
+        end = min(pos + chunk_size, prompt_len)
+        chunk = ids[:, pos:end]
+        chunk_lens.append(end - pos)
+        out = lm(chunk, cache=cache, num_logits_to_keep=1)
+        logits = out.logits if hasattr(out, "logits") else out
+        mx.eval(logits)
+        if end == prompt_len:
+            last_logits = logits[:, -1:, :].astype(mx.float32)
+        mx.clear_cache()
+
+    assert last_logits is not None
+    _record_snap(snaps, snap_arrays, "chunked_prefill_logits", last_logits, full=True)
+
+    greedy = [int(mx.argmax(last_logits[0, -1]).item())]
+    cur = mx.array([[greedy[0]]], dtype=mx.int32)
+    for step in range(32):
+        out = lm(cur, cache=cache, num_logits_to_keep=1)
+        dl = (out.logits if hasattr(out, "logits") else out)[0, -1].astype(mx.float32)
+        _record_snap(snaps, snap_arrays, f"chunked_decode_logits_{step:02d}", dl, full=True)
+        nxt = int(mx.argmax(dl).item())
+        greedy.append(nxt)
+        cur = mx.array([[nxt]], dtype=mx.int32)
+
+    flags = _collect_flags(layers)
+    flags["glm53_prefill_chunk_size"] = chunk_size
+    flags["glm53_prefill_chunks"] = chunk_lens
+    flags["glm53_fused_sparse_kernels"] = bool(
+        profile is not None and profile.fused_sparse_kernels
+    )
+
+    assert counts["sparse.dsa_topk_indices"] > 0
+    assert counts["kda.prefill"] > 0
+    _handle_dump_or_compare(
+        "chunked_17k", snaps, snap_arrays, counts, flags, greedy
     )

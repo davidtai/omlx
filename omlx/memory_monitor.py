@@ -35,6 +35,7 @@ from omlx.patches.ernie5_5 import (
     sparse_prefill_available as ernie55_sparse_prefill_available,
 )
 from omlx.patches.glm_moe_dsa.indexer_nax import max_rows_per_call
+from omlx.patches.glm_moe_dsa.sparse_mla_nax import nax_sparse_mla_available
 from omlx.patches.mistral_large5.config import TextConfig as MistralLarge5TextConfig
 from omlx.utils.hardware import format_bytes, get_max_working_set_bytes
 
@@ -1667,7 +1668,13 @@ def _make_glm5_next_prefill_memory_profile(
         and int(index_topk) // int(index_kpool) == 512
         and int(kv_lora_rank) == 512
         and native_indexer_available()
-        and attention_fast.has_symbol("sparse_mla_attention"),
+        and (
+            nax_sparse_mla_available()
+            or (
+                attention_fast is not None
+                and attention_fast.has_kernel("sparse_mla_attention")
+            )
+        ),
     )
 
 
