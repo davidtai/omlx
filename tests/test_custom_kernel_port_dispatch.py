@@ -33,7 +33,12 @@ def all_zero_ext(monkeypatch):
     """Force every custom_kernels package into zero-ext mode."""
     for mod in (attention_fast, lowbit_fast, oqh_fast, quant_fast, index_fast):
         monkeypatch.setattr(mod, "_ext", None)
+    monkeypatch.setattr(quant_fast, "_EXT_HAS_NAX", False)
+    monkeypatch.setattr(quant_fast, "_EXT_HAS_QMM_GROUP_SIZE", False)
+    monkeypatch.setattr(quant_fast, "_qmm_nax_cache", None)
+    quant_fast._ext_has_half_tiles.cache_clear()
     yield
+    quant_fast._ext_has_half_tiles.cache_clear()
 
 
 def test_all_five_packages_expose_has_kernel_and_ported_kernels(all_zero_ext):
@@ -260,10 +265,11 @@ def test_all_ported_kernels_dispatch_through_port_under_zero_ext(
 
     assert custom_kernels.has_kernel("sparse_index", "dsa_decode_scores")
     dq1 = mx.random.normal((1, 32, 1, 128)).astype(mx.bfloat16)
+    dk_dec = mx.random.normal((1, 1, 1024, 128)).astype(mx.bfloat16)
     dw1 = mx.ones((1, 32), dtype=mx.bfloat16)
-    out = index_fast.dsa_decode_scores(dq1, dk, dw1)
+    out = index_fast.dsa_decode_scores(dq1, dk_dec, dw1)
     mx.eval(out)
-    assert out.shape == (1, 1, 1, 64)
+    assert out.shape == (1, 1, 1, 1024)
     assert counts.get("sparse_index.dsa_decode_scores", 0) >= 1
     exercised.add(("sparse_index", "dsa_decode_scores"))
 
@@ -327,8 +333,8 @@ def test_all_ported_kernels_dispatch_through_port_under_zero_ext(
 
     if is_nax_available():
         assert custom_kernels.has_kernel("quant_matmul", "oq_a8_qmm_t")
-        out = quant_fast.oq_a8_qmm_t(
-            qa, sa, ra, lin4.weight, lin4.scales, lin4.biases, bits=4, variant=800
+        out = quant_fast.oq_a8_linear(
+            ax, lin4.weight, lin4.scales, lin4.biases, bits=4, act_mode=0, variant=800
         )
         mx.eval(out)
         assert mx.all(mx.isfinite(out)).item()
