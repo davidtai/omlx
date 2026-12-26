@@ -60,9 +60,8 @@ def _supports_heads(heads: int, dtype) -> bool:
 
 def available() -> bool:
     return (
-        index_fast.is_native_available()
-        and index_fast.has_symbol("dsa_indexer_scores")
-        and index_fast.has_symbol("dsa_topk_indices")
+        index_fast.has_kernel("dsa_indexer_scores")
+        and index_fast.has_kernel("dsa_topk_indices")
     )
 
 
@@ -88,7 +87,7 @@ def scores(
         length == 1
         and heads == _DECODE_HEADS
         and keys.shape[2] >= _DECODE_MIN_KEYS
-        and index_fast.has_symbol("dsa_decode_scores")
+        and index_fast.has_kernel("dsa_decode_scores")
     )
     if length < _MIN_ROWS and not decode:
         return None
@@ -148,7 +147,7 @@ def decode_rows_ready(heads: int, keys: int, dtype) -> bool:
         and keys >= _DECODE_MIN_KEYS
         and dtype in (mx.bfloat16, mx.float16)
         and available()
-        and index_fast.has_symbol("dsa_decode_scores")
+        and index_fast.has_kernel("dsa_decode_scores")
     )
 
 

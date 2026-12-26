@@ -139,7 +139,7 @@ def _probe_native_indexer_kernels() -> None:
     try:
         from omlx.custom_kernels.sparse_index import fast as index_fast
 
-        have = index_fast.has_symbol("dsa_indexer_scores") and index_fast.has_symbol(
+        have = index_fast.has_kernel("dsa_indexer_scores") and index_fast.has_kernel(
             "dsa_topk_indices"
         )
     except Exception:

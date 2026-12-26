@@ -150,6 +150,11 @@ def has_symbol(name: str) -> bool:
     return hasattr(_ext, name)
 
 
+def ported_kernels() -> frozenset[str]:
+    """Kernel names backed by ``mx.fast.metal_kernel`` ports in this package."""
+    return frozenset(_PORTED_KERNELS) | _AFFINE_QMM_NAMES | frozenset({"oq_a8_qmm_t"})
+
+
 def has_kernel(name: str) -> bool:
     """True when ``name`` runs natively or through its ``metal_kernel`` port."""
     if has_symbol(name):

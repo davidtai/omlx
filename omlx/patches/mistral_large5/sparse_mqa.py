@@ -22,7 +22,7 @@ _SPARSE_MQA_BATCHED_ROWS = 64
 def _select_topk(scores: mx.array, topk: int) -> mx.array:
     if (
         mx.default_device() == mx.gpu
-        and index_fast.is_native_available()
+        and index_fast.has_kernel("dsa_topk_indices")
         and topk in _NATIVE_TOPK_SIZES
         and scores.dtype in (mx.bfloat16, mx.float16)
     ):
@@ -96,7 +96,7 @@ class MistralLarge5Indexer(nn.Module):
             and sparse_mqa_metal3.supports_indexer(q_chunk, k, w_chunk)
         ):
             use_native_topk = (
-                index_fast.is_native_available()
+                index_fast.has_kernel("dsa_topk_indices")
                 and self.index_topk in _NATIVE_TOPK_SIZES
             )
             return sparse_mqa_metal3.indexer_scores_tiled(
@@ -118,7 +118,7 @@ class MistralLarge5Indexer(nn.Module):
             and q_chunk.dtype in (mx.bfloat16, mx.float16)
         ):
             use_native_topk = (
-                index_fast.is_native_available()
+                index_fast.has_kernel("dsa_topk_indices")
                 and self.index_topk in _NATIVE_TOPK_SIZES
             )
             return indexer_scores_d128(
@@ -151,7 +151,7 @@ class MistralLarge5Indexer(nn.Module):
 
         if (
             mx.default_device() == mx.gpu
-            and index_fast.is_native_available()
+            and index_fast.has_kernel("dsa_topk_indices")
             and self.index_topk in _NATIVE_TOPK_SIZES
             and q_chunk.dtype in (mx.bfloat16, mx.float16)
         ):

@@ -17,6 +17,9 @@ except Exception:  # pragma: no cover - optional native extension
 
 
 def _has_minimax_fast_symbol(name: str) -> bool:
+    has_kernel = getattr(_index_fast, "has_kernel", None)
+    if callable(has_kernel):
+        return bool(has_kernel(name))
     has_symbol = getattr(_index_fast, "has_symbol", None)
     if callable(has_symbol):
         return bool(has_symbol(name))
