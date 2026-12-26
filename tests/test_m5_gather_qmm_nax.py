@@ -1465,8 +1465,8 @@ def _regrouped(gate_up_mod, glu):
 def _qwen_weighted_sum_kernel():
     from omlx.custom_kernels.quant_matmul import fast
 
-    if not fast.has_symbol("moe_weighted_sum"):
-        pytest.skip("moe_weighted_sum native kernel unavailable")
+    if not fast.has_kernel("moe_weighted_sum"):
+        pytest.skip("moe_weighted_sum kernel unavailable")
     return fast.moe_weighted_sum
 
 

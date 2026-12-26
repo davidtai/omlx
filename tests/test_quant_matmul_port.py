@@ -179,3 +179,36 @@ def test_zero_ext_q4_linear_patch_routes_without_extension(zero_ext):
     ref = linear(x)
     mx.eval(got, ref)
     assert mx.allclose(got, ref, rtol=2e-2, atol=2e-2).item()
+
+
+def test_zero_ext_moe_weighted_sum_top_ks_and_switch_glu(zero_ext, monkeypatch):
+    if not mx.metal.is_available():
+        pytest.skip("Metal unavailable")
+    from omlx.patches.deepseek_v4.switch_layers import SwitchGLU
+
+    assert fast.has_symbol("moe_weighted_sum") is False
+    assert fast.has_kernel("moe_weighted_sum") is True
+    assert fast.moe_weighted_sum_top_ks() == (4, 6, 8, 10, 16)
+
+    called = {"port": 0}
+    orig_port = fast._port_moe_weighted_sum
+
+    def spy(*a, **kw):
+        called["port"] += 1
+        return orig_port(*a, **kw)
+
+    monkeypatch.setattr(fast, "_port_moe_weighted_sum", spy)
+    mx.random.seed(31)
+    glu = SwitchGLU(128, 64, 8)
+    glu.set_dtype(mx.bfloat16)
+    x = mx.random.normal((1, 16, 128)).astype(mx.bfloat16)
+    inds = mx.broadcast_to(mx.arange(8, dtype=mx.uint32), (1, 16, 8))
+    scores = mx.softmax(mx.random.normal((1, 16, 8), dtype=mx.float32), axis=-1)
+    out = glu(x, inds, scores=scores, weighted_sum=True)
+    mx.eval(out)
+    assert called["port"] == 1
+    assert out.shape == (1, 16, 128)
+    assert out.dtype == mx.bfloat16
+
+    monkeypatch.setattr(fast, "has_kernel", lambda name: False)
+    assert fast.moe_weighted_sum_top_ks() == ()

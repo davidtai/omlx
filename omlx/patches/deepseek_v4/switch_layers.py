@@ -728,7 +728,7 @@ class SwitchGLU(nn.Module):
             and scores.shape[-1] in quant_fast.moe_weighted_sum_top_ks()
             and scores.dtype == mx.float32
             and x.dtype in (mx.float16, mx.bfloat16)
-            and quant_fast.has_symbol("moe_weighted_sum")
+            and quant_fast.has_kernel("moe_weighted_sum")
         ):
             y = quant_fast.moe_weighted_sum(x, inv_order, scores)
             return y.astype(original_dtype) if use_f16_moe else y

@@ -83,8 +83,8 @@ def test_external_prefill_evaluates_native_weighted_sum_on_engine_stream():
     """The issue #2170 native op must stay on the per-engine worker stream."""
     from omlx.custom_kernels.quant_matmul import fast
 
-    if not fast.has_symbol("moe_weighted_sum"):
-        pytest.skip("moe_weighted_sum native kernel unavailable")
+    if not fast.has_kernel("moe_weighted_sum"):
+        pytest.skip("moe_weighted_sum kernel unavailable")
 
     observed_streams = []
 
@@ -160,8 +160,8 @@ def test_qwen3_moe_patch_matches_stock_and_skips_decode(monkeypatch, top_k):
         apply_qwen35_moe_weighted_sum_patch,
     )
 
-    if not fast.has_symbol("moe_weighted_sum"):
-        pytest.skip("moe_weighted_sum native kernel unavailable")
+    if not fast.has_kernel("moe_weighted_sum"):
+        pytest.skip("moe_weighted_sum kernel unavailable")
 
     monkeypatch.setattr("omlx.patches.qwen35_moe_weighted_sum._MIN_TOKENS", 16)
 

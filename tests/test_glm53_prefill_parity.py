@@ -142,8 +142,8 @@ def _build_synthetic_glm53_block(seed: int = 2026):
         intermediate_size=1024,
         moe_intermediate_size=512,
         num_hidden_layers=3,
-        num_attention_heads=16,
-        num_key_value_heads=16,
+        num_attention_heads=32,
+        num_key_value_heads=32,
         n_shared_experts=1,
         n_routed_experts=8,
         routed_scaling_factor=2.5,
@@ -185,7 +185,7 @@ def _build_synthetic_glm53_block(seed: int = 2026):
         if layer.is_linear:
             layer.self_attn.o_proj = _make_trellis_linear(rng, "t2p5", 1024, 1024)
         else:
-            layer.self_attn.o_proj = _make_trellis_linear(rng, "t2p5", 1024, 1024)
+            layer.self_attn.o_proj = _make_trellis_linear(rng, "t2p5", 1024, 2048)
         if hasattr(layer.mlp, "gate"):
             post = _sign_bits(rng, 1024)
             weights = {}
@@ -815,6 +815,14 @@ def _handle_dump_or_compare(
                 f"  {name:<26} EXACT (0 ULP) shape={rrec['shape']} dtype={rrec['dtype']}"
             )
             continue
+        if rrec["shape"] != crec["shape"] or rrec["dtype"] != crec["dtype"]:
+            msg = (
+                f"meta_diff ref=({rrec['shape']}, {rrec['dtype']}) "
+                f"cur=({crec['shape']}, {crec['dtype']})"
+            )
+            diffs.append((name, msg))
+            print(f"  {name:<26} DIFF (meta): {msg}")
+            continue
         a = np.load(ref_dir / f"{name}.npy")
         b = snap_arrays[name]
         n_diff = int(np.count_nonzero(a != b))
@@ -868,6 +876,26 @@ def test_glm53_prefill_synthetic_block_parity_and_dispatch(monkeypatch):
     y4096 = model.model.layers[0].self_attn.o_proj(x4096)
     _record_snap(snaps, snap_arrays, "trellis_expand_4096", y4096)
 
+    # Also exercise deepseek_v4 SwitchGLU weighted_sum=True (top_k=8, bf16,
+    # scores=f32) used by GLM-5.3 Flash MoE layers.
+    from omlx.patches.deepseek_v4.switch_layers import SwitchGLU
+
+    sw_glu = SwitchGLU(128, 64, 8)
+    _init_weights_from_numpy(sw_glu, seed=2099)
+    sw_glu.set_dtype(mx.bfloat16)
+    sw_glu.eval()
+    sw_x = mx.array(
+        (rng.standard_normal((1, 16, 128)) * 0.25).astype(np.float32)
+    ).astype(mx.bfloat16)
+    sw_inds = mx.array(
+        rng.integers(0, 8, size=(1, 16, 8), dtype=np.int32)
+    ).astype(mx.uint32)
+    sw_scores = mx.softmax(
+        mx.array(rng.standard_normal((1, 16, 8)).astype(np.float32)), axis=-1
+    )
+    sw_out = sw_glu(sw_x, sw_inds, scores=sw_scores, weighted_sum=True)
+    _record_snap(snaps, snap_arrays, "switch_glu_weighted_sum", sw_out)
+
     flags = _collect_flags(model.model.layers)
 
     # Assert every GLM-5.3 prefill fast path engaged (zero silent fallbacks).
@@ -876,10 +904,15 @@ def test_glm53_prefill_synthetic_block_parity_and_dispatch(monkeypatch):
     assert counts["hc_prefill.hc_expand.ok"] > 0
     assert counts["kda.prefill"] > 0
     assert counts["sparse.dsa_topk_indices"] > 0
+    assert counts["quant.moe_weighted_sum"] > 0
     if sparse_fast.is_native_available():
         assert counts["sparse._port_dsa_topk_indices"] == 0
     else:
         assert counts["sparse._port_dsa_topk_indices"] > 0
+    if quant_fast.is_native_available():
+        assert counts["quant._port_moe_weighted_sum"] == 0
+    else:
+        assert counts["quant._port_moe_weighted_sum"] > 0
     if is_nax_available():
         assert counts["lang.indexer_scores_nax.ok"] > 0
         assert counts["lang.sparse_mla_attention_nax.ok"] > 0

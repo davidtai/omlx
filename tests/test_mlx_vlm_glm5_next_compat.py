@@ -737,8 +737,8 @@ def test_glm5_next_switch_moe_uses_opt_in_native_weighted_sum():
     from omlx.custom_kernels.quant_matmul import fast as quant_fast
     from omlx.patches.deepseek_v4.switch_layers import SwitchGLU
 
-    if not quant_fast.has_symbol("moe_weighted_sum"):
-        pytest.skip("GLM native MoE weighted-sum extension is not built")
+    if not quant_fast.has_kernel("moe_weighted_sum"):
+        pytest.skip("GLM MoE weighted-sum kernel is not available")
 
     mx.random.seed(29)
     layer = SwitchGLU(16, 8, 8)

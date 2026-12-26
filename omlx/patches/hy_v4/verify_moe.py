@@ -276,7 +276,7 @@ def routed_experts(switch, routed, indices, scores, limit):
         scores.dtype == mx.float32
         and do_sort
         and scores.shape[-1] in quant_fast.moe_weighted_sum_top_ks()
-        and quant_fast.has_symbol("moe_weighted_sum")
+        and quant_fast.has_kernel("moe_weighted_sum")
     ):
         identity = mx.arange(rhs.size, dtype=mx.uint32)
         return quant_fast.moe_weighted_sum(

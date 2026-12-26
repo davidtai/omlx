@@ -864,11 +864,13 @@ def _port_moe_weighted_sum(
 
 def moe_weighted_sum_top_ks() -> tuple[int, ...]:
     """Top-k values ``moe_weighted_sum`` is built for; empty without the kernel."""
-    if not has_symbol("moe_weighted_sum"):
-        return ()
-    top_ks = getattr(_ext, "moe_weighted_sum_top_ks", None)
-    # Builds that predate the query have these three.
-    return tuple(top_ks()) if top_ks is not None else (6, 8, 10)
+    if has_symbol("moe_weighted_sum"):
+        top_ks = getattr(_ext, "moe_weighted_sum_top_ks", None)
+        # Builds that predate the query have these three.
+        return tuple(top_ks()) if top_ks is not None else (6, 8, 10)
+    if has_kernel("moe_weighted_sum"):
+        return _MOE_WEIGHTED_SUM_TOP_KS
+    return ()
 
 
 def oq_a8_available() -> bool:

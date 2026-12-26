@@ -128,8 +128,9 @@ def kernels(request, monkeypatch):
     if request.param == "fallback":
         monkeypatch.setattr(k, "_ext", None)
         monkeypatch.setattr(k, "has_symbol", lambda name: False)
-    elif not k.has_symbol("moe_weighted_sum"):
-        pytest.skip("native GLM kernels are not built here")
+        monkeypatch.setattr(k, "has_kernel", lambda name: False)
+    elif not k.has_kernel("moe_weighted_sum"):
+        pytest.skip("GLM MoE weighted-sum kernel is not available")
     return request.param
 
 
