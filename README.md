@@ -85,7 +85,7 @@ qpk --version
 quickdevice probe
 ```
 
-> See [Quicksilver's Quickpack support guide](https://github.com/quicksilver-ai/quicksilver/blob/main/docs/QUICKPACK-SUPPORT.md#publisher-key-verification) to verify the publisher key manually. To get Quicksilver's native model server (`qsrv`) today, build it from source as described in the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#build-it).
+> See [Quicksilver's Quickpack support guide](https://github.com/quicksilver-ai/quicksilver/blob/main/docs/QUICKPACK-SUPPORT.md#publisher-key-verification) to verify the publisher key manually. To get Quicksilver's native model server (`qsrv`) today, build it from source as described in the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#build-from-source).
 
 ### 3. Run 0MLX on Quicksilver (`libquicksilver`)
 
