@@ -20,8 +20,6 @@ from __future__ import annotations
 
 from collections import Counter
 import functools
-import hashlib
-import json
 import os
 from pathlib import Path
 
@@ -41,6 +39,7 @@ from omlx.oqh import trellis as oqh_trellis
 from omlx.patches import glm53_kda_prework, glm53_kda_recurrence
 from omlx.patches import mlx_vlm_glm5_next_compat as compat
 from omlx.patches.glm_moe_dsa import indexer_nax, sparse_mla_nax
+from tests.parity_helpers import compare_or_dump, record_snap
 
 pytestmark = pytest.mark.skipif(
     not mx.metal.is_available(), reason="Metal GPU required"
@@ -233,21 +232,6 @@ def _build_synthetic_glm53_block(seed: int = 2026):
     return model
 
 
-def _raw_bits(arr: mx.array) -> np.ndarray:
-    mx.eval(arr)
-    if arr.dtype in (mx.bfloat16, mx.float16):
-        return np.asarray(arr.view(mx.uint16))
-    return np.asarray(arr)
-
-
-def _to_f32(raw: np.ndarray, dtype_str: str) -> np.ndarray:
-    if "bfloat16" in dtype_str:
-        return (raw.astype(np.uint32) << 16).view(np.float32)
-    if "float16" in dtype_str:
-        return raw.view(np.float16).astype(np.float32)
-    return raw.astype(np.float32)
-
-
 def _record_snap(
     snaps: dict[str, dict],
     snap_arrays: dict[str, np.ndarray],
@@ -256,15 +240,14 @@ def _record_snap(
     *,
     full: bool = True,
 ) -> None:
-    raw = _raw_bits(arr)
-    h = hashlib.sha256(raw.tobytes()).hexdigest()
-    snaps[name] = {
-        "shape": list(arr.shape),
-        "dtype": str(arr.dtype),
-        "sha256": h,
-        "saved": "full" if full else "slice",
-    }
-    snap_arrays[name] = raw.copy() if full else raw.reshape(-1)[:65536].copy()
+    record_snap(
+        snaps,
+        snap_arrays,
+        name,
+        arr,
+        slice_limit=None if full else 65536,
+        check_finite=False,
+    )
 
 
 def _install_dispatch_counters(monkeypatch):
@@ -765,88 +748,18 @@ def _handle_dump_or_compare(
     flags: dict,
     greedy: list[int],
 ) -> None:
-    dump_root = os.environ.get("OMLX_PARITY_DUMP")
-    ref_root = os.environ.get("OMLX_PARITY_REF")
-    meta = {
-        "flags": flags,
-        "counts": dict(sorted(counts.items())),
-        "greedy": greedy,
-        "snaps": snaps,
-    }
-    if dump_root:
-        out_dir = Path(dump_root) / suite_name
-        out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
-        for name, arr in snap_arrays.items():
-            np.save(out_dir / f"{name}.npy", arr)
-        print(f"\n[{suite_name}] DUMPED {len(snaps)} checkpoints to {out_dir}")
-        print(f"[{suite_name}] flags={json.dumps(flags, sort_keys=True)}")
-        print(f"[{suite_name}] counts={json.dumps(meta['counts'], sort_keys=True)}")
-        print(f"[{suite_name}] greedy={greedy}")
-
-    if not ref_root:
-        return
-
-    ref_dir = Path(ref_root) / suite_name
-    ref = json.loads((ref_dir / "meta.json").read_text())
-
-    print(f"\n=== [{suite_name}] FLAGS (ref vs cur) ===")
-    for k in sorted(set(ref["flags"]) | set(flags)):
-        rv, cv = ref["flags"].get(k), flags.get(k)
-        mark = "SAME" if rv == cv else "DIFF"
-        print(f"  [{mark}] {k}: ref={rv} | cur={cv}")
-
-    print(f"\n=== [{suite_name}] DISPATCH COUNTS (ref vs cur) ===")
-    for k in sorted(set(ref["counts"]) | set(counts)):
-        print(
-            f"  {k:<36} ref={ref['counts'].get(k, 0):>6}  cur={counts.get(k, 0):>6}"
-        )
-
-    print(f"\n=== [{suite_name}] CHECKPOINT BIT-EXACT PARITY ===")
-    diffs = []
-    for name, rrec in ref["snaps"].items():
-        crec = snaps.get(name)
-        if crec is None:
-            diffs.append((name, "missing in current run"))
-            print(f"  {name:<26} MISSING")
-            continue
-        if rrec["sha256"] == crec["sha256"]:
-            print(
-                f"  {name:<26} EXACT (0 ULP) shape={rrec['shape']} dtype={rrec['dtype']}"
-            )
-            continue
-        if rrec["shape"] != crec["shape"] or rrec["dtype"] != crec["dtype"]:
-            msg = (
-                f"meta_diff ref=({rrec['shape']}, {rrec['dtype']}) "
-                f"cur=({crec['shape']}, {crec['dtype']})"
-            )
-            diffs.append((name, msg))
-            print(f"  {name:<26} DIFF (meta): {msg}")
-            continue
-        a = np.load(ref_dir / f"{name}.npy")
-        b = snap_arrays[name]
-        n_diff = int(np.count_nonzero(a != b))
-        af, bf = _to_f32(a, rrec["dtype"]), _to_f32(b, crec["dtype"])
-        max_abs = float(np.max(np.abs(af - bf))) if a.size else 0.0
-        extra = ""
-        if "bfloat16" in rrec["dtype"] or "float16" in rrec["dtype"]:
-            ulp = int(np.max(np.abs(a.astype(np.int32) - b.astype(np.int32)))) if n_diff else 0
-            extra = f" max_ulp={ulp}"
-        msg = (
-            f"sha256_diff ({rrec['saved']} slice_diff={n_diff}/{a.size} "
-            f"{100.0 * n_diff / max(a.size, 1):.3f}% "
-            f"max_abs={max_abs:.6g}{extra})"
-        )
-        diffs.append((name, msg))
-        print(f"  {name:<26} DIFF ({rrec['saved']}): {msg}")
-
-    print(f"\n[{suite_name}] GREEDY ref={ref['greedy']} cur={greedy}")
-    if diffs:
-        first_name, first_msg = diffs[0]
-        pytest.fail(
-            f"[{suite_name}] first differing checkpoint: {first_name} ({first_msg}); "
-            f"{len(diffs)} checkpoints differed; greedy ref={ref['greedy']} cur={greedy}"
-        )
+    compare_or_dump(
+        f"glm53_{suite_name}",
+        snaps,
+        snap_arrays,
+        meta_extra={
+            "flags": flags,
+            "greedy": greedy,
+        },
+        dispatch=dict(counts),
+        strict_dispatch=False,
+        require_stock_ref=False,
+    )
 
 
 def test_glm53_prefill_synthetic_block_parity_and_dispatch(monkeypatch):

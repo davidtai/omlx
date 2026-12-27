@@ -27,10 +27,6 @@ from __future__ import annotations
 
 from collections import Counter
 import functools
-import hashlib
-import json
-import os
-from pathlib import Path
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -42,6 +38,7 @@ from omlx.custom_kernels.quant_matmul import fast as quant_fast
 from omlx.patches import mlx_vlm_muse_glimmer_compat as glimmer_compat
 from omlx.patches import qwen35_q4_mlp
 from omlx.patches.mlx_vlm_muse_glimmer_compat import norm_kernels, span_attention
+from tests.parity_helpers import compare_or_dump, raw_bits as _raw_bits, record_snap
 
 pytestmark = pytest.mark.skipif(
     not mx.metal.is_available(), reason="Metal GPU required"
@@ -120,38 +117,13 @@ def _build_synthetic_glimmer_block(
     return model
 
 
-def _raw_bits(arr: mx.array) -> np.ndarray:
-    mx.eval(arr)
-    if arr.dtype in (mx.bfloat16, mx.float16):
-        return np.asarray(arr.view(mx.uint16))
-    return np.asarray(arr)
-
-
-def _to_f32(raw: np.ndarray, dtype_str: str) -> np.ndarray:
-    if "bfloat16" in dtype_str:
-        return (raw.astype(np.uint32) << 16).view(np.float32)
-    if "float16" in dtype_str:
-        return raw.view(np.float16).astype(np.float32)
-    return raw.astype(np.float32)
-
-
 def _record_snap(
     snaps: dict[str, dict],
     snap_arrays: dict[str, np.ndarray],
     name: str,
     arr: mx.array,
 ) -> None:
-    raw = _raw_bits(arr)
-    h = hashlib.sha256(raw.tobytes()).hexdigest()
-    f32 = _to_f32(raw, str(arr.dtype))
-    assert np.all(np.isfinite(f32)), f"{name} has non-finite values"
-    snaps[name] = {
-        "shape": list(arr.shape),
-        "dtype": str(arr.dtype),
-        "sha256": h,
-        "max_abs": float(np.max(np.abs(f32))) if f32.size else 0.0,
-    }
-    snap_arrays[name] = raw
+    record_snap(snaps, snap_arrays, name, arr, include_max_abs=True)
 
 
 def _compare_or_dump(
@@ -162,87 +134,17 @@ def _compare_or_dump(
     *,
     strict_dispatch: bool = True,
 ) -> None:
-    dump_dir = os.environ.get("OMLX_PARITY_DUMP")
-    ref_dir = os.environ.get("OMLX_PARITY_REF")
-    if dump_dir:
-        out = Path(dump_dir)
-        out.mkdir(parents=True, exist_ok=True)
-        (out / f"{tag}.json").write_text(
-            json.dumps(
-                {
-                    "mlx_version": mx.__version__,
-                    "quant_native": quant_fast.is_native_available(),
-                    "quant_has_q4": quant_fast.has_kernel("affine_q4_qmm_t"),
-                    "dispatch": dispatch,
-                    "snaps": snaps,
-                },
-                indent=2,
-            )
-        )
-        np.savez(out / f"{tag}.npz", **snap_arrays)
-    if not ref_dir:
-        return
-
-    ref_meta = json.loads((Path(ref_dir) / f"{tag}.json").read_text())
-    ref_npz = np.load(Path(ref_dir) / f"{tag}.npz")
-    ref_ver = ref_meta.get("mlx_version")
-    assert isinstance(ref_ver, str) and ref_ver, f"[{tag}] ref_meta missing mlx_version"
-    assert isinstance(ref_meta.get("quant_native"), bool), f"[{tag}] ref_meta missing quant_native"
-    if "+quicksilver" in mx.__version__:
-        assert "+quicksilver" not in ref_ver, (
-            f"[{tag}] expected stock MLX reference, got mlx_version={ref_ver!r}"
-        )
-        assert ref_meta["quant_native"] is True, (
-            f"[{tag}] expected native _ext in stock reference, got quant_native={ref_meta['quant_native']!r}"
-        )
-    ref_snaps = ref_meta["snaps"]
-    assert list(snaps.keys()) == list(ref_snaps.keys()), (
-        f"[{tag}] checkpoint keys differ: "
-        f"ours={list(snaps.keys())} ref={list(ref_snaps.keys())}"
-    )
-
-    diffs = []
-    for name, info in snaps.items():
-        rinfo = ref_snaps[name]
-        if info["shape"] != rinfo["shape"] or info["dtype"] != rinfo["dtype"]:
-            diffs.append(
-                f"{name}: metadata mismatch ours=({info['shape']}, {info['dtype']}) "
-                f"ref=({rinfo['shape']}, {rinfo['dtype']})"
-            )
-            continue
-        if info["sha256"] != rinfo["sha256"]:
-            a_raw = snap_arrays[name]
-            b_raw = ref_npz[name]
-            if a_raw.shape != b_raw.shape:
-                diffs.append(
-                    f"{name}: shape mismatch ours={a_raw.shape} ref={b_raw.shape}"
-                )
-                continue
-            diff_mask = a_raw != b_raw
-            n_diff = int(np.sum(diff_mask))
-            a_f = _to_f32(a_raw, info["dtype"])
-            b_f = _to_f32(b_raw, rinfo["dtype"])
-            max_abs = float(np.max(np.abs(a_f - b_f)))
-            if "bfloat16" in info["dtype"] or "float16" in info["dtype"]:
-                ulp = np.abs(a_raw.astype(np.int32) - b_raw.astype(np.int32))
-                max_ulp = int(np.max(ulp[diff_mask]))
-            else:
-                max_ulp = -1
-            first_idx = tuple(int(i) for i in np.argwhere(diff_mask)[0])
-            diffs.append(
-                f"{name}: {n_diff}/{a_raw.size} elems differ "
-                f"(max_abs={max_abs:.6g}, max_ulp={max_ulp}, "
-                f"first_idx={first_idx}, ours={a_f[first_idx]:.6g} ref={b_f[first_idx]:.6g})"
-            )
-
-    if strict_dispatch and dispatch != ref_meta["dispatch"]:
-        diffs.insert(
-            0,
-            f"dispatch counts differ: ours={dispatch} ref={ref_meta['dispatch']}",
-        )
-    assert not diffs, (
-        f"[{tag}] cross-runtime parity failed ({len(diffs)} mismatches):\n  "
-        + "\n  ".join(diffs)
+    compare_or_dump(
+        tag,
+        snaps,
+        snap_arrays,
+        meta_extra={
+            "quant_native": quant_fast.is_native_available(),
+            "quant_has_q4": quant_fast.has_kernel("affine_q4_qmm_t"),
+        },
+        dispatch=dispatch,
+        strict_dispatch=strict_dispatch,
+        require_stock_native_ref=True,
     )
 
 

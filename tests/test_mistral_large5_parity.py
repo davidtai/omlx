@@ -14,15 +14,13 @@ Runs in two modes:
   differing operation with exact element index, ULP distance, and max abs diff.
 
 An optional ``@pytest.mark.slow`` test runs the same layer-by-layer, sub-op,
-M=1 vs M=4 verify, and isolated op micro-checks on a local Mistral Large 5
+and eager + compiled M=1 decode / M=4 verify checks on a local Mistral Large 5
 checkpoint when ``OMLX_MISTRAL_LARGE5_PACK`` is set, using purely deterministic
 seeded token IDs.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 from pathlib import Path
 
@@ -38,7 +36,7 @@ import pytest
 from omlx.custom_kernels.nax import is_nax_available
 from omlx.custom_kernels.quant_matmul import fast as quant_fast
 from omlx.custom_kernels.sparse_index import fast as index_fast
-from omlx.patches import batched_decode_qmm, m5_gather_qmm
+from omlx.patches import batched_decode_qmm, m5_gather_qmm, qwen35_verify_qmm
 from omlx.patches.mistral_large5 import loading as ml5_loading
 from omlx.patches.mistral_large5 import sparse_mqa_nax
 from omlx.patches.mistral_large5.compact import CompactSwitch
@@ -59,8 +57,9 @@ from omlx.patches.mistral_large5.moe import (
     _combine_experts,
     _sort_experts,
 )
-from omlx.patches.mistral_large5.sparse_mqa import _select_topk
+from omlx.patches.mistral_large5.sparse_mqa import _select_topk, max_rows_per_call
 from omlx.patches.moe_routes import sort_routes
+from tests.parity_helpers import compare_or_dump, raw_bits, record_snap
 
 pytestmark = pytest.mark.skipif(
     not mx.metal.is_available() or mx.default_device() != mx.gpu,
@@ -72,71 +71,6 @@ pytestmark = pytest.mark.skipif(
 def _apply_mistral5_runtime_patches():
     m5_gather_qmm.apply_m5_gather_qmm_workaround()
     batched_decode_qmm.apply_batched_decode_qmm_patch()
-
-
-def _raw_uview(arr: mx.array) -> np.ndarray:
-    mx.eval(arr)
-    a = mx.contiguous(arr)
-    mx.eval(a)
-    if a.dtype in (mx.bfloat16, mx.float16):
-        return np.array(a.view(mx.uint16), copy=True)
-    if a.dtype == mx.float32:
-        return np.array(a.view(mx.uint32), copy=True)
-    if a.dtype in (mx.int32, mx.uint32, mx.int64, mx.uint8, mx.bool_):
-        return np.array(a, copy=True)
-    return np.array(a.astype(mx.float32).view(mx.uint32), copy=True)
-
-
-def _to_f32(raw: np.ndarray, dtype_str: str) -> np.ndarray:
-    if "bfloat16" in dtype_str:
-        return (raw.astype(np.uint32) << 16).view(np.float32)
-    if "float16" in dtype_str:
-        return raw.view(np.float16).astype(np.float32)
-    if "float32" in dtype_str:
-        return raw.view(np.float32)
-    return raw.astype(np.float32)
-
-
-def _ulp_distance(a_raw: np.ndarray, b_raw: np.ndarray, dtype_str: str) -> int:
-    if "float32" in dtype_str:
-        ai = a_raw.astype(np.int64)
-        bi = b_raw.astype(np.int64)
-        ao = np.where(ai < 0x80000000, ai + 0x80000000, 0xFFFFFFFF - ai)
-        bo = np.where(bi < 0x80000000, bi + 0x80000000, 0xFFFFFFFF - bi)
-        return int(np.max(np.abs(ao - bo)))
-    if "bfloat16" in dtype_str or "float16" in dtype_str:
-        ai = a_raw.astype(np.int32)
-        bi = b_raw.astype(np.int32)
-        ao = np.where(ai < 0x8000, ai + 0x8000, 0xFFFF - ai)
-        bo = np.where(bi < 0x8000, bi + 0x8000, 0xFFFF - bi)
-        return int(np.max(np.abs(ao - bo)))
-    return -1
-
-
-def _record_snap(
-    snaps: dict[str, dict],
-    snap_arrays: dict[str, np.ndarray],
-    name: str,
-    arr: mx.array,
-    *,
-    store_array: bool = True,
-    extra: dict | None = None,
-) -> mx.array:
-    u = _raw_uview(arr)
-    if arr.dtype in (mx.bfloat16, mx.float16, mx.float32):
-        f32 = _to_f32(u, str(arr.dtype))
-        assert np.all(np.isfinite(f32)), f"{name} produced non-finite values"
-    info = {
-        "sha256": hashlib.sha256(u.tobytes()).hexdigest(),
-        "dtype": str(arr.dtype),
-        "shape": list(arr.shape),
-    }
-    if extra:
-        info["extra"] = extra
-    snaps[name] = info
-    if store_array:
-        snap_arrays[name] = u
-    return arr
 
 
 def _clone_caches(caches):
@@ -254,7 +188,7 @@ def _trace_layer(
     store_arrays: bool = True,
 ):
     def rec(suffix: str, arr: mx.array, extra: dict | None = None) -> mx.array:
-        return _record_snap(
+        return record_snap(
             snaps, snap_arrays, f"{prefix}.{suffix}", arr, store_array=store_arrays, extra=extra
         )
 
@@ -341,8 +275,28 @@ def _trace_layer(
             kv_len = ik.shape[2]
             if ix.index_topk < kv_len:
                 offset = kv_len - q_len
-                sc = rec("06_idx_scores", ix._score_chunk(iq, ik, iw, offset, None))
-                topk_idx = rec("07_idx_topk", _select_topk(sc, ix.index_topk), {
+                step = max_rows_per_call(kv_len)
+                picks: list[mx.array] = []
+                first_scores = None
+                for lo in range(0, q_len, step):
+                    hi = min(q_len, lo + step)
+                    mask_chunk = (
+                        mask[:, :, lo:hi, :]
+                        if isinstance(mask, mx.array) and mask.ndim == 4
+                        else None
+                    )
+                    sc = ix._score_chunk(
+                        iq[:, lo:hi], ik, iw[:, lo:hi], offset + lo, mask_chunk
+                    )
+                    if first_scores is None:
+                        first_scores = sc
+                    picks.append(_select_topk(sc, ix.index_topk))
+                    if hi < q_len:
+                        mx.eval(picks[-1])
+                assert first_scores is not None
+                rec("06_idx_scores", first_scores)
+                topk_idx = picks[0] if len(picks) == 1 else mx.concatenate(picks, axis=1)
+                topk_idx = rec("07_idx_topk", topk_idx, {
                     "native_topk": bool(index_fast.has_kernel("dsa_topk_indices")),
                 })
             else:
@@ -433,73 +387,76 @@ def _handle_dump_or_compare(
     snap_arrays: dict[str, np.ndarray],
     extra_meta: dict | None = None,
 ) -> None:
-    dump_dir = os.environ.get("OMLX_PARITY_DUMP")
-    ref_dir = os.environ.get("OMLX_PARITY_REF")
-    if dump_dir:
-        out = Path(dump_dir)
-        out.mkdir(parents=True, exist_ok=True)
-        meta = {
-            "mlx_version": mx.__version__,
-            "quant_native": quant_fast._ext is not None,
-            "index_native": index_fast._ext is not None,
-            "dsa_topk_native": bool(index_fast.has_kernel("dsa_topk_indices")),
-            "moe_ws_topks": list(quant_fast.moe_weighted_sum_top_ks()),
-            "snaps": snaps,
-        }
-        if extra_meta:
-            meta["extra"] = extra_meta
-        (out / f"{tag}.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-        np.savez(out / f"{tag}.npz", **snap_arrays)
-    if not ref_dir:
-        return
+    meta_extra: dict = {
+        "quant_native": quant_fast._ext is not None,
+        "index_native": index_fast._ext is not None,
+        "dsa_topk_native": bool(index_fast.has_kernel("dsa_topk_indices")),
+        "moe_ws_topks": list(quant_fast.moe_weighted_sum_top_ks()),
+    }
+    if extra_meta:
+        meta_extra["extra"] = extra_meta
+    compare_or_dump(
+        tag,
+        snaps,
+        snap_arrays,
+        meta_extra=meta_extra,
+        require_stock_ref=True,
+    )
 
-    ref_meta = json.loads((Path(ref_dir) / f"{tag}.json").read_text(encoding="utf-8"))
-    ref_npz = np.load(Path(ref_dir) / f"{tag}.npz")
-    ref_ver = ref_meta.get("mlx_version", "")
-    if "+quicksilver" in mx.__version__ and not os.environ.get("OMLX_PARITY_ALLOW_SAME_BACKEND"):
-        assert "+quicksilver" not in ref_ver, (
-            f"[{tag}] expected stock MLX reference, got mlx_version={ref_ver!r}"
+
+def _record_eager_and_compiled_decode_verify(
+    lm: LanguageModel,
+    caches: list,
+    next_tok: int,
+    vocab_mod: int,
+    prefix: str,
+    snaps: dict[str, dict],
+    snap_arrays: dict[str, np.ndarray],
+) -> tuple[mx.array, mx.array]:
+    """Record both eager first-call and compiled steady-state `_verify_gdp` steps."""
+    armed = int(qwen35_verify_qmm._is_armed())
+    gdp_layers = [lyr for lyr in lm.model.layers if lyr.is_linear_attention]
+
+    m1_ids = mx.array([[next_tok]], dtype=mx.int32)
+    c_m1_eager = _clone_caches(caches)
+    out_m1_eager = lm(m1_ids, cache=c_m1_eager)
+    record_snap(
+        snaps, snap_arrays, f"{prefix}decode_m1_eager.logits",
+        out_m1_eager.logits[:, 0:1, :].astype(mx.float32),
+    )
+    if gdp_layers and not qwen35_verify_qmm.is_row_exact_armed():
+        assert all(hasattr(lyr, f"_gdp_block_{armed}_0_1_1") for lyr in gdp_layers), (
+            "expected first M=1 call to populate compiled _verify_gdp block"
         )
-
-    ref_snaps = ref_meta["snaps"]
-    assert list(snaps.keys()) == list(ref_snaps.keys()), (
-        f"[{tag}] checkpoint keys differ: ours={list(snaps.keys())} ref={list(ref_snaps.keys())}"
+    c_m1 = _clone_caches(caches)
+    out_m1 = lm(m1_ids, cache=c_m1)
+    m1_logits = record_snap(
+        snaps, snap_arrays, f"{prefix}decode_m1.logits",
+        out_m1.logits[:, 0:1, :].astype(mx.float32),
     )
 
-    diffs = []
-    for name, info in snaps.items():
-        rinfo = ref_snaps[name]
-        if info["shape"] != rinfo["shape"] or info["dtype"] != rinfo["dtype"]:
-            diffs.append(
-                f"{name}: metadata mismatch ours=({info['shape']}, {info['dtype']}) "
-                f"ref=({rinfo['shape']}, {rinfo['dtype']})"
-            )
-            continue
-        if info["sha256"] != rinfo["sha256"]:
-            if name in snap_arrays and name in ref_npz:
-                a_raw = snap_arrays[name]
-                b_raw = ref_npz[name]
-                diff_mask = a_raw != b_raw
-                n_diff = int(np.sum(diff_mask))
-                a_f = _to_f32(a_raw, info["dtype"])
-                b_f = _to_f32(b_raw, rinfo["dtype"])
-                max_abs = float(np.max(np.abs(a_f - b_f)))
-                max_ulp = _ulp_distance(a_raw, b_raw, info["dtype"])
-                first_idx = tuple(int(i) for i in np.argwhere(diff_mask)[0])
-                diffs.append(
-                    f"{name}: {n_diff}/{a_raw.size} elems differ "
-                    f"(max_abs={max_abs:.6g}, max_ulp={max_ulp}, "
-                    f"first_idx={first_idx}, ours={a_f[first_idx]:.6g}, ref={b_f[first_idx]:.6g})"
-                )
-            else:
-                diffs.append(
-                    f"{name}: sha256 mismatch ours={info['sha256'][:16]} ref={rinfo['sha256'][:16]}"
-                )
-
-    assert not diffs, (
-        f"[{tag}] cross-runtime parity failed ({len(diffs)} mismatches; first is root cause):\n  "
-        + "\n  ".join(diffs[:20])
+    m4_ids = mx.array(
+        [[next_tok, (next_tok + 1) % vocab_mod, (next_tok + 2) % vocab_mod, (next_tok + 3) % vocab_mod]],
+        dtype=mx.int32,
     )
+    c_m4_eager = _clone_caches(caches)
+    out_m4_eager = lm(m4_ids, cache=c_m4_eager, return_hidden=True)
+    record_snap(
+        snaps, snap_arrays, f"{prefix}verify_m4_eager.row0_logits",
+        out_m4_eager.logits[:, 0:1, :].astype(mx.float32),
+    )
+    if gdp_layers and not qwen35_verify_qmm.is_row_exact_armed():
+        assert all(hasattr(lyr, f"_gdp_block_{armed}_1_1_4") for lyr in gdp_layers), (
+            "expected first M=4 call to populate compiled _verify_gdp block"
+        )
+    c_m4 = _clone_caches(caches)
+    out_m4 = lm(m4_ids, cache=c_m4, return_hidden=True)
+    m4_row0_logits = record_snap(
+        snaps, snap_arrays, f"{prefix}verify_m4.row0_logits",
+        out_m4.logits[:, 0:1, :].astype(mx.float32),
+    )
+    del c_m1_eager, c_m1, c_m4_eager, c_m4
+    return m1_logits, m4_row0_logits
 
 
 def test_mistral_large5_block_subop_parity():
@@ -513,7 +470,7 @@ def test_mistral_large5_block_subop_parity():
 
     caches = lm.make_cache()
     m = lm.model
-    h = _record_snap(snaps, snap_arrays, "prefill.embed", m.embed_tokens(ids))
+    h = record_snap(snaps, snap_arrays, "prefill.embed", m.embed_tokens(ids))
     fa_mask = create_attention_mask(h, caches[m.fa_idx][0] if isinstance(caches[m.fa_idx], CacheList) else caches[m.fa_idx])
     ssm_mask = create_ssm_mask(h, caches[m.ssm_idx])
     streams = mx.broadcast_to(
@@ -533,36 +490,24 @@ def test_mistral_large5_block_subop_parity():
             snaps=snaps,
             snap_arrays=snap_arrays,
         )
-    out_norm = _record_snap(
+    out_norm = record_snap(
         snaps, snap_arrays, "prefill.final_norm", m.wide_residual_readout.read_normed(streams, m.norm)
     )
-    prefill_logits = _record_snap(
+    prefill_logits = record_snap(
         snaps, snap_arrays, "prefill.logits", lm._project_logits(out_norm[:, -1:, :]).astype(mx.float32)
     )
 
     next_tok = int(mx.argmax(prefill_logits[0, 0]).item())
-
-    # M=1 decode step from exact post-prefill cache
-    c_m1 = _clone_caches(caches)
-    out_m1 = lm(mx.array([[next_tok]], dtype=mx.int32), cache=c_m1)
-    m1_logits = _record_snap(
-        snaps, snap_arrays, "decode_m1.logits", out_m1.logits[:, 0:1, :].astype(mx.float32)
+    m1_logits, m4_row0_logits = _record_eager_and_compiled_decode_verify(
+        lm, caches, next_tok, 250, "", snaps, snap_arrays
     )
 
-    # M=4 verify step (return_hidden=True exercises _verify_gdp / gdn_sink path)
-    c_m4 = _clone_caches(caches)
-    m4_ids = mx.array([[next_tok, (next_tok + 1) % 250, (next_tok + 2) % 250, (next_tok + 3) % 250]], dtype=mx.int32)
-    out_m4 = lm(m4_ids, cache=c_m4, return_hidden=True)
-    m4_row0_logits = _record_snap(
-        snaps, snap_arrays, "verify_m4.row0_logits", out_m4.logits[:, 0:1, :].astype(mx.float32)
-    )
-
-    # Deterministic repeat check on prefill (same M=1 final-row projection)
+    # Verify traced prefill matches served lm.model(ids) bit-for-bit.
     c_rep = lm.make_cache()
     rep_norm = lm.model(ids, cache=c_rep)
     rep_logits = lm._project_logits(rep_norm[:, -1:, :]).astype(mx.float32)
-    assert np.array_equal(_raw_uview(prefill_logits), _raw_uview(rep_logits)), (
-        "Mistral Large 5 prefill is non-deterministic within the same runtime"
+    assert np.array_equal(raw_bits(prefill_logits), raw_bits(rep_logits)), (
+        "Mistral Large 5 traced prefill diverged from served lm.model(ids)"
     )
 
     _handle_dump_or_compare(
@@ -570,7 +515,7 @@ def test_mistral_large5_block_subop_parity():
         snaps,
         snap_arrays,
         extra_meta={
-            "m1_vs_m4_row0_exact": bool(np.array_equal(_raw_uview(m1_logits), _raw_uview(m4_row0_logits))),
+            "m1_vs_m4_row0_exact": bool(np.array_equal(raw_bits(m1_logits), raw_bits(m4_row0_logits))),
             "m1_top1": int(mx.argmax(m1_logits[0, 0]).item()),
             "m4_row0_top1": int(mx.argmax(m4_row0_logits[0, 0]).item()),
         },
@@ -579,7 +524,7 @@ def test_mistral_large5_block_subop_parity():
 
 @pytest.mark.slow
 def test_mistral_large5_local_pack_parity():
-    """Layer-by-layer, sub-op, and M=1 vs M=4 parity check on a local Mistral Large 5 pack."""
+    """Layer-by-layer, sub-op, and eager+compiled M=1/M=4 parity check on a local Mistral Large 5 pack."""
     pack = os.environ.get("OMLX_MISTRAL_LARGE5_PACK")
     if not pack or not (Path(pack) / "config.json").is_file():
         pytest.skip("OMLX_MISTRAL_LARGE5_PACK not set to a local Mistral Large 5 pack")
@@ -598,7 +543,7 @@ def test_mistral_large5_local_pack_parity():
     # 1. T=128 full layer-by-layer scan + sub-op trace on L0 and first SparseMQA layer
     first_mqa_idx = next((i for i, lyr in enumerate(m.layers) if not lyr.is_linear_attention), None)
     caches_128 = lm.make_cache()
-    h = _record_snap(snaps, snap_arrays, "t128.embed", m.embed_tokens(ids_128), store_array=False)
+    h = record_snap(snaps, snap_arrays, "t128.embed", m.embed_tokens(ids_128), store_array=False)
     fa_mask = create_attention_mask(h, caches_128[m.fa_idx][0] if isinstance(caches_128[m.fa_idx], CacheList) else caches_128[m.fa_idx])
     ssm_mask = create_ssm_mask(h, caches_128[m.ssm_idx])
     streams = mx.broadcast_to(
@@ -624,14 +569,25 @@ def test_mistral_large5_local_pack_parity():
             streams, shared_topk = layer(
                 streams, mask=mask, cache=layer_cache, shared_topk_idx=shared_topk, gdn_sink=None
             )
-        _record_snap(snaps, snap_arrays, f"t128.L{idx}.out", streams, store_array=False)
+        record_snap(snaps, snap_arrays, f"t128.L{idx}.out", streams, store_array=False)
     out_norm = m.wide_residual_readout.read_normed(streams, m.norm)
-    _record_snap(snaps, snap_arrays, "t128.logits", lm._project_logits(out_norm[:, -1:, :]).astype(mx.float32))
+    t128_logits = record_snap(
+        snaps, snap_arrays, "t128.logits", lm._project_logits(out_norm[:, -1:, :]).astype(mx.float32)
+    )
     del caches_128
 
-    # 2. T=2560 (triggers DSA index_topk=2048) layer-by-layer scan + M=1 vs M=4 verify
+    # Verify traced T=128 (L0 and first SparseMQA layer) matches served lm.model(ids_128) bit-for-bit.
+    served_128_caches = lm.make_cache()
+    served_128_norm = lm.model(ids_128, cache=served_128_caches)
+    served_128_logits = lm._project_logits(served_128_norm[:, -1:, :]).astype(mx.float32)
+    assert np.array_equal(raw_bits(t128_logits), raw_bits(served_128_logits)), (
+        "Mistral Large 5 T=128 hand trace diverged from served lm.model(ids_128)"
+    )
+    del served_128_caches
+
+    # 2. T=2560 (triggers DSA index_topk=2048) layer-by-layer scan + eager/compiled M=1 and M=4
     caches_2560 = lm.make_cache()
-    h = _record_snap(snaps, snap_arrays, "t2560.embed", m.embed_tokens(ids_2560), store_array=False)
+    h = record_snap(snaps, snap_arrays, "t2560.embed", m.embed_tokens(ids_2560), store_array=False)
     fa_mask = create_attention_mask(h, caches_2560[m.fa_idx][0] if isinstance(caches_2560[m.fa_idx], CacheList) else caches_2560[m.fa_idx])
     ssm_mask = create_ssm_mask(h, caches_2560[m.ssm_idx])
     streams = mx.broadcast_to(
@@ -644,25 +600,17 @@ def test_mistral_large5_local_pack_parity():
         streams, shared_topk = layer(
             streams, mask=mask, cache=layer_cache, shared_topk_idx=shared_topk, gdn_sink=None
         )
-        _record_snap(snaps, snap_arrays, f"t2560.L{idx}.out", streams, store_array=False)
+        record_snap(snaps, snap_arrays, f"t2560.L{idx}.out", streams, store_array=False)
     out_norm = m.wide_residual_readout.read_normed(streams, m.norm)
-    l2560 = _record_snap(
+    l2560 = record_snap(
         snaps, snap_arrays, "t2560.logits", lm._project_logits(out_norm[:, -1:, :]).astype(mx.float32)
     )
 
     next_tok = int(mx.argmax(l2560[0, 0]).item())
-    c_m1 = _clone_caches(caches_2560)
-    m1_logits = _record_snap(
-        snaps, snap_arrays, "t2560.decode_m1.logits",
-        lm(mx.array([[next_tok]], dtype=mx.int32), cache=c_m1).logits[:, 0:1, :].astype(mx.float32),
+    m1_logits, m4_logits = _record_eager_and_compiled_decode_verify(
+        lm, caches_2560, next_tok, min(vocab, 32000), "t2560.", snaps, snap_arrays
     )
-    c_m4 = _clone_caches(caches_2560)
-    m4_ids = mx.array([[next_tok, (next_tok + 1) % 32000, (next_tok + 2) % 32000, (next_tok + 3) % 32000]], dtype=mx.int32)
-    m4_logits = _record_snap(
-        snaps, snap_arrays, "t2560.verify_m4.row0_logits",
-        lm(m4_ids, cache=c_m4, return_hidden=True).logits[:, 0:1, :].astype(mx.float32),
-    )
-    del caches_2560, c_m1, c_m4
+    del caches_2560
 
     n_compact = sum(
         1 for lyr in m.layers
@@ -675,6 +623,6 @@ def test_mistral_large5_local_pack_parity():
         extra_meta={
             "n_layers": len(m.layers),
             "n_compact_switch": n_compact,
-            "m1_vs_m4_row0_exact": bool(np.array_equal(_raw_uview(m1_logits), _raw_uview(m4_logits))),
+            "m1_vs_m4_row0_exact": bool(np.array_equal(raw_bits(m1_logits), raw_bits(m4_logits))),
         },
     )
