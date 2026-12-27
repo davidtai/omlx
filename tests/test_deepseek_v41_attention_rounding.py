@@ -82,7 +82,7 @@ def test_packed_attention_preserves_online_bf16_probability_rounding(
 
     assert rms(actual) < rms(unrounded) * 0.2
     assert mx.array_equal(actual, packed_sparse_attention(*args)).item()
-    if length > 1 and fast.has_symbol("packed_sparse_attention"):
+    if length > 1 and fast.has_kernel("packed_sparse_attention"):
         native = fast.packed_sparse_attention(
             q.transpose(0, 2, 1, 3),
             window[:, None],

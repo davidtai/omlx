@@ -17,7 +17,13 @@ _ext, _IMPORT_ERROR = load_extension(__package__, _DIR)
 
 _SDPA_DECODE_FILE = "sdpa_decode_kernels.h"
 _SPARSE_GQA_FILE = "steel_sparse_gqa_attention.h"
+_PACKED_SPARSE_FILE = "steel_packed_sparse_attention.h"
+_PACKED_SPARSE_METAL_FILE = "packed_sparse_attention.metal"
 _PORTED_KERNELS = {
+    "packed_sparse_attention": (
+        _PACKED_SPARSE_FILE,
+        ("deepseek_v41_packed_attention",),
+    ),
     "sdpa_decode": (
         _SDPA_DECODE_FILE,
         ("omlx_sdpa_decode", "omlx_sdpa_decode_2pass_1", "omlx_sdpa_decode_2pass_2"),
@@ -47,9 +53,18 @@ def has_kernel(name: str) -> bool:
     """True when ``name`` runs natively or through its ``metal_kernel`` port."""
     if has_symbol(name):
         return True
-    return name in _PORTED_KERNELS and _metal_port.sources_present(
-        _DIR, *_PORTED_KERNELS[name]
-    )
+    if name not in _PORTED_KERNELS:
+        return False
+    if not _metal_port.sources_present(_DIR, *_PORTED_KERNELS[name]):
+        return False
+    if name == "packed_sparse_attention":
+        return _metal_port.sources_present(
+            _DIR,
+            _PACKED_SPARSE_METAL_FILE,
+            ("deepseek_v41_prefill_unpack_kv",),
+            header=False,
+        )
+    return True
 
 
 NATIVE_AVAILABLE = _ext is not None
@@ -174,7 +189,306 @@ def packed_sparse_attention(
             local_window,
             **_native_stream_kwargs(stream),
         )
-    raise RuntimeError("packed_sparse_attention native kernel is unavailable")
+    return _port_packed_sparse_attention(
+        q,
+        local_kv,
+        pooled,
+        topk_indices,
+        sinks,
+        scale,
+        q_offset,
+        compress_ratio,
+        local_window,
+        stream=stream,
+    )
+
+
+def _resolve_gpu_stream(stream):
+    """Resolve ``stream`` (None, DeviceType, Device, or Stream) to a GPU
+    ``mx.Stream``, or return ``None`` if it does not target the GPU."""
+    if stream is None:
+        stream_obj = mx.default_stream(mx.default_device())
+    elif isinstance(stream, mx.Stream):
+        stream_obj = stream
+    elif isinstance(stream, mx.Device):
+        stream_obj = mx.default_stream(stream)
+    elif isinstance(stream, mx.DeviceType):
+        stream_obj = mx.default_stream(mx.Device(stream))
+    else:
+        return None
+    return stream_obj if stream_obj.device.type == mx.DeviceType.gpu else None
+
+
+# Overload of deepseek_v41_bf16_row_slice for thread-address-space params
+# constructed in the metal_kernel prologue (identical body to the constant*
+# overload in steel_packed_sparse_attention.h).
+_PACKED_SPARSE_THREAD_OVERLOAD = """\
+template <typename T>
+METAL_FUNC uint4 deepseek_v41_bf16_row_slice(
+    int k_pos,
+    const thread DeepseekV4SparseAttentionParams* params,
+    const device uchar* local_base,
+    const device uchar* pooled_base,
+    int d) {
+  if (k_pos < 0) return uint4(0);
+  const bool is_pooled = k_pos >= params->localL;
+  const device uchar* row = is_pooled
+      ? pooled_base + size_t(k_pos - params->localL) * params->Pooled_strides[1]
+      : local_base + size_t(k_pos) * params->Local_strides[2];
+  return *reinterpret_cast<const device uint4*>(
+      reinterpret_cast<const device T*>(row) + d);
+}
+"""
+
+_PACKED_SPARSE_UNPACK_PROLOGUE = """\
+  const int omlx_pooledL = omlx_meta[4];
+  const DeepseekV4SparseAttentionParams omlx_params = {
+      omlx_meta[0], omlx_meta[1], omlx_meta[2], omlx_meta[3], omlx_pooledL,
+      omlx_meta[5], omlx_meta[6], omlx_meta[7], omlx_meta[8], 0.0f,
+      {0, 0, 0},
+      {local_strides[0],
+       local_shape[1] == 1 ? 0 : local_strides[1],
+       local_strides[2]},
+      {omlx_pooledL > 0 ? pooled_strides[0] : 0,
+       omlx_pooledL > 0 ? pooled_strides[1] : 0},
+      {0, 0, 0},
+      {0, 0, 0}};
+  const thread DeepseekV4SparseAttentionParams* params = &omlx_params;
+  uint index = thread_position_in_grid.x;
+"""
+
+_PACKED_SPARSE_PROLOGUE = """\
+  const int omlx_B = omlx_meta[0];
+  const int omlx_H = omlx_meta[1];
+  const int omlx_qL = omlx_meta[2];
+  const int omlx_localL = omlx_meta[3];
+  const int omlx_pooledL = omlx_meta[4];
+  const int omlx_topk = omlx_meta[5];
+  const DeepseekV4SparseAttentionParams omlx_params = {
+      omlx_B, omlx_H, omlx_qL, omlx_localL, omlx_pooledL, omlx_topk,
+      omlx_meta[6], omlx_meta[7], omlx_meta[8],
+      omlx_scale,
+      {Q_strides[0], Q_strides[1], Q_strides[2]},
+      {LocalKV_strides[0],
+       LocalKV_shape[1] == 1 ? 0 : LocalKV_strides[1],
+       LocalKV_strides[2]},
+      {omlx_pooledL > 0 ? PooledKV_strides[0] : 0,
+       omlx_pooledL > 0 ? PooledKV_strides[1] : 0},
+      {omlx_topk > 0 ? Topk_strides[0] : 0,
+       (omlx_topk > 0 && Topk_shape[1] != 1) ? Topk_strides[1] : 0,
+       omlx_topk > 0 ? Topk_strides[2] : 0},
+      {int64_t(omlx_H) * omlx_qL * 512,
+       int64_t(omlx_qL) * 512,
+       int64_t(512)}};
+  const thread DeepseekV4SparseAttentionParams* params = &omlx_params;
+  uint simd_lane_id = thread_index_in_simdgroup;
+  uint simd_group_id = simdgroup_index_in_threadgroup;
+  uint3 tid = threadgroup_position_in_grid;
+"""
+
+
+@functools.cache
+def _packed_sparse_header() -> str:
+    hdr = _metal_port.kernel_header(_DIR, _PACKED_SPARSE_FILE)
+    if hdr is None:
+        raise RuntimeError("packed_sparse_attention kernel headers are unavailable")
+    return hdr + "\n" + _PACKED_SPARSE_THREAD_OVERLOAD
+
+
+@functools.cache
+def _packed_sparse_unpack_kernel():
+    body = _metal_port.kernel_body(
+        _DIR, _PACKED_SPARSE_METAL_FILE, "deepseek_v41_prefill_unpack_kv"
+    )
+    if body is None:
+        raise RuntimeError("deepseek_v41_prefill_unpack_kv source is unavailable")
+    return mx.fast.metal_kernel(
+        name="omlx_deepseek_v41_prefill_unpack_kv",
+        input_names=["local", "pooled", "omlx_meta"],
+        output_names=["local_dense", "pooled_dense"],
+        source=_PACKED_SPARSE_UNPACK_PROLOGUE + body,
+        header=_packed_sparse_header(),
+        ensure_row_contiguous=False,
+    )
+
+
+@functools.cache
+def _packed_sparse_kernel():
+    kernel = "deepseek_v41_packed_attention"
+    body = _metal_port.kernel_body(_DIR, _PACKED_SPARSE_FILE, kernel)
+    if body is None:
+        raise RuntimeError("deepseek_v41_packed_attention source is unavailable")
+    return mx.fast.metal_kernel(
+        name="omlx_" + kernel,
+        input_names=[
+            "Q",
+            "LocalKV",
+            "PooledKV",
+            "Topk",
+            "Sinks",
+            "omlx_meta",
+            "omlx_scale",
+        ],
+        output_names=["O"],
+        source=_PACKED_SPARSE_PROLOGUE + body,
+        header=_packed_sparse_header(),
+        ensure_row_contiguous=False,
+    )
+
+
+def _port_packed_sparse_attention(
+    q: mx.array,
+    local_kv: mx.array,
+    pooled: mx.array,
+    topk_indices: mx.array,
+    sinks: mx.array,
+    scale: float,
+    q_offset: int,
+    compress_ratio: int,
+    local_window: int,
+    *,
+    stream=None,
+) -> mx.array:
+    if (
+        q.ndim != 4
+        or local_kv.ndim != 4
+        or pooled.ndim != 3
+        or topk_indices.ndim != 4
+        or sinks.ndim != 1
+    ):
+        raise ValueError(
+            "[attention.packed_sparse_attention] incompatible ranks: "
+            f"{q.shape}, {local_kv.shape}, {pooled.shape}, "
+            f"{topk_indices.shape}, {sinks.shape}."
+        )
+    if (
+        q.shape[0] != local_kv.shape[0]
+        or q.shape[0] != pooled.shape[0]
+        or q.shape[0] != topk_indices.shape[0]
+        or q.shape[1] != 64
+        or q.shape[3] != 512
+        or local_kv.shape[1] != 1
+        or local_kv.shape[3] != 528
+        or pooled.shape[2] != 288
+        or topk_indices.shape[1] != 1
+        or topk_indices.shape[2] != q.shape[2]
+        or sinks.shape[0] != q.shape[1]
+    ):
+        raise ValueError(
+            "[attention.packed_sparse_attention] incompatible shapes: "
+            f"{q.shape}, {local_kv.shape}, {pooled.shape}, "
+            f"{topk_indices.shape}, {sinks.shape}."
+        )
+    if topk_indices.dtype != mx.uint32:
+        raise ValueError(
+            "[attention.packed_sparse_attention] topk_indices must be uint32, "
+            f"got {topk_indices.dtype}."
+        )
+    if q.dtype != mx.bfloat16:
+        raise ValueError(
+            "[attention.packed_sparse_attention] expected bf16 queries, "
+            f"got {q.dtype}."
+        )
+    stream_obj = _resolve_gpu_stream(stream)
+    if (
+        stream_obj is None
+        or local_kv.dtype != mx.uint8
+        or pooled.dtype != mx.uint8
+        or q.shape[2] <= 1
+        or local_kv.shape[2] < q.shape[2]
+        or q_offset < 0
+        or compress_ratio <= 0
+        or local_window <= 0
+    ):
+        raise ValueError(
+            "[attention.packed_sparse_attention] unsupported DeepSeek V4.1 "
+            "packed attention shape."
+        )
+
+    B, H, qL, dim = q.shape
+    localL = local_kv.shape[2]
+    pooledL = pooled.shape[1]
+    topkN = topk_indices.shape[3]
+    wm = 8
+
+    # Match packed_sparse_attention.cpp:150-166 exactly.
+    direct_q = qL > 8
+    unpack_bytes = B * (localL + max(pooledL, 1)) * dim * 2
+    unpack_budget = min(512 * 1024 * 1024, max(80 * 1024 * 1024, qL * 80 * 1024))
+    unpack_kv = qL >= 256 and unpack_bytes <= unpack_budget
+
+    sinks_f32 = mx.contiguous(sinks.astype(mx.float32), stream=stream_obj)
+    meta = mx.array(
+        [
+            B,
+            H,
+            qL,
+            localL,
+            pooledL,
+            topkN,
+            int(local_window),
+            int(compress_ratio),
+            int(q_offset),
+        ],
+        dtype=mx.int32,
+    )
+    pooled_arg = (
+        pooled if pooled.size else mx.zeros((1, 1, 288), dtype=mx.uint8)
+    )
+    if topk_indices.size == 0:
+        topk_arg = mx.zeros((1, 1, 1, 8), dtype=mx.uint32)
+    elif topk_indices.size < 8:
+        # mx.fast.metal_kernel binds tiny arrays in constant address space,
+        # while the native body declares `const device IndexT* topk_base`.
+        pad = (8 + B * qL - 1) // (B * qL) - topkN
+        topk_arg = mx.pad(topk_indices, [(0, 0), (0, 0), (0, 0), (0, max(pad, 1))])
+    else:
+        topk_arg = topk_indices
+
+    if unpack_kv:
+        local_dense, pooled_dense = _packed_sparse_unpack_kernel()(
+            inputs=[local_kv, pooled_arg, meta],
+            grid=(B * (localL + pooledL) * dim, 1, 1),
+            threadgroup=(256, 1, 1),
+            output_shapes=[(B, 1, localL, dim), (B, max(pooledL, 1), dim)],
+            output_dtypes=[mx.bfloat16, mx.bfloat16],
+            stream=stream_obj,
+        )
+        local_in = local_dense.view(mx.uint8)
+        pooled_in = pooled_dense.view(mx.uint8)
+    else:
+        local_in = local_kv
+        pooled_in = pooled_arg
+
+    (out,) = _packed_sparse_kernel()(
+        inputs=[
+            q,
+            local_in,
+            pooled_in,
+            topk_arg,
+            sinks_f32,
+            meta,
+            mx.array(scale, dtype=mx.float32),
+        ],
+        template=[
+            ("T", mx.bfloat16),
+            ("BK", 64),
+            ("DC", 32),
+            ("H", 64),
+            ("D", 512),
+            ("WM", wm),
+            ("IndexT", mx.uint32),
+            ("AccumType", mx.float32),
+            ("DirectQ", direct_q),
+            ("UnpackedKV", unpack_kv),
+        ],
+        grid=(qL * 32, B * wm, 1),
+        threadgroup=(32, wm, 1),
+        output_shapes=[q.shape],
+        output_dtypes=[mx.bfloat16],
+        stream=stream_obj,
+    )
+    return out
 
 
 def sparse_gqa_attention(

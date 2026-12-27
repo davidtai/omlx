@@ -481,7 +481,7 @@ class Attention(nn.Module):
             and c.n_heads == 64
             and c.head_dim == 512
             and q.dtype == mx.bfloat16
-            and attention_fast.has_symbol("packed_sparse_attention")
+            and attention_fast.has_kernel("packed_sparse_attention")
         ):
             out = attention_fast.packed_sparse_attention(
                 q.transpose(0, 2, 1, 3),
