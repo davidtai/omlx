@@ -6,8 +6,8 @@
   </picture>
 </p>
 
-<h1 align="center">oMLX</h1>
-<p align="center"><b>LLM inference, optimized for your Mac</b><br>Continuous batching and tiered KV caching, managed directly from your menu bar.</p>
+<h1 align="center">0mlx (<code>quicksilver-ai/omlx</code>)</h1>
+<p align="center"><b>Quicksilver's fork of oMLX — LLM inference on Apple Silicon with continuous batching and tiered KV caching</b><br>Runs directly on <a href="https://github.com/quicksilver-ai/quicksilver">Quicksilver</a> (<code>libquicksilver</code>) with zero Apple MLX runtime dependency, or on stock MLX 0.33.0 without native C++ extension builds.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License">
@@ -16,18 +16,15 @@
 </p>
 
 <p align="center">
-  <a href="mailto:junkim.dot@gmail.com">junkim.dot@gmail.com</a> · <a href="https://omlx.ai/me">https://omlx.ai/me</a>
-</p>
-
-<p align="center">
   <a href="#install">Install</a> ·
+  <a href="#run-0mlx-on-quicksilver">Run on Quicksilver</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#features">Features</a> ·
   <a href="#models">Models</a> ·
-  <a href="#cli-configuration">CLI Configuration</a> ·
-  <a href="https://omlx.ai/benchmarks">Benchmarks</a> ·
-  <a href="https://omlx.ai">oMLX.ai</a>
+  <a href="#cli-configuration">CLI Configuration</a>
 </p>
+
+> **About this fork (`quicksilver-ai/omlx`):** This is Quicksilver's fork of upstream [oMLX](https://github.com/jundot/omlx). Custom Metal kernels are ported to `mx.fast.metal_kernel` so oMLX runs on Quicksilver's MLX-compatible Python binding (`libquicksilver.dylib`) without requiring Apple's MLX runtime or full Xcode C++ extension builds.
 
 <p align="center">
   <b>English</b> ·
@@ -43,34 +40,105 @@
   <img src="docs/images/omlx_dashboard.png" alt="oMLX Admin Dashboard" width="800">
 </p>
 
-> *Every LLM server I tried made me choose between convenience and control. I wanted to pin everyday models in memory, auto-swap heavier ones on demand, set context limits - and manage it all from a menu bar.*
->
-> *oMLX persists KV cache across a hot in-memory tier and cold SSD tier - even when context changes mid-conversation, all past context stays cached and reusable across requests, making local LLMs practical for real coding work with tools like Claude Code. That's why I built it.*
-
 ## Install
 
-### Quickpack (`qpk`)
+Choose how you want to run oMLX:
 
-Install `qpk` (which also installs `quickdevice`) with Homebrew or the signed installer script, then install `qsrv` with `qpk`:
+- **Quicksilver stack (`qpk` + `qsrv` + `0mlx`):** Install `qpk` below, then follow [Run 0mlx on Quicksilver](#run-0mlx-on-quicksilver).
+- **Upstream stock MLX:** Skip to [Upstream oMLX (Stock MLX)](#upstream-omlx-stock-mlx).
+
+### Install `qpk` and `qsrv` (Quicksilver)
+
+Install `qpk` (which also installs `quickdevice`) using Homebrew or the signed installer script:
 
 ```bash
-# Homebrew (macOS arm64 and Linux)
+# Option A: Homebrew (macOS arm64 and Linux)
 brew install quicksilver-ai/tap/qpk
 
-# Installer script (verifies SHA256SUMS.sig against the pinned publisher key)
+# Option B: Signed installer script (verifies SHA256SUMS.sig against the pinned publisher key)
 curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
+```
 
-# Install qsrv via qpk
+Verify the install and optionally install Quicksilver's native model server (`qsrv`):
+
+```bash
+qpk --version
+quickdevice probe
 qpk install qsrv
 ```
 
-See [Quicksilver's Quickpack support guide](https://github.com/quicksilver-ai/quicksilver/blob/main/docs/QUICKPACK-SUPPORT.md#install-qpk) for manual publisher key verification, and the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#install-with-qpk) if you need to build `qsrv` from source.
+> See [Quicksilver's Quickpack support guide](https://github.com/quicksilver-ai/quicksilver/blob/main/docs/QUICKPACK-SUPPORT.md#publisher-key-verification) to verify the publisher key manually, and the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#build-from-source) if you need to build `qsrv` from source while [#1784](https://github.com/quicksilver-ai/quicksilver/issues/1784) finishes.
 
-### macOS App
+### Run 0mlx on Quicksilver
 
-Download the `.dmg` from [Releases](https://github.com/jundot/omlx/releases), drag to Applications, done. The app includes in-app auto-update, so future upgrades are just one click. The macOS app also installs a lightweight `~/.omlx/bin/omlx` CLI shim so terminal commands and Apple Shortcuts can control the app-managed server.
+**Requirements:** Apple Silicon Mac (macOS 15.0+, or macOS 27.2+ for M5 Metal 4 NAX), Python 3.11–3.13, Zig 0.17.1, and Clang (`xcode-select --install`).
 
-### Homebrew
+#### 1. Clone and install `quicksilver-ai/omlx`
+
+```bash
+git clone https://github.com/quicksilver-ai/omlx.git
+cd omlx
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+```
+
+#### 2. Build `libquicksilver.dylib` and the Quicksilver MLX Python binding
+
+In a sibling workspace directory (with the `.venv` above still active):
+
+```bash
+# Build libquicksilver with the MLX-compatible C ABI
+git clone https://github.com/quicksilver-ai/quicksilver.git
+cd quicksilver
+zig build lib -Doptimize=ReleaseFast -Dexport-mlx-abi=true
+
+# Check out the exact mlx-c headers commit pinned by scripts/check-mlx-abi.sh
+git clone https://github.com/ml-explore/mlx-c.git ../mlx-c
+git -C ../mlx-c checkout 3a6834635226a4c3d72135ade8a5cbc8fd2cfd76
+
+# Build the Python binding against libquicksilver.dylib (requires nanobind 3.1.0)
+pip install nanobind==3.1.0
+bindings/mlx/build.sh \
+  --mlx-c "$PWD/../mlx-c" \
+  --python "$(which python3)" \
+  --qs "$PWD/zig-out/lib/libquicksilver.dylib" \
+  --out "$PWD/bindings/mlx/build"
+```
+
+#### 3. Verify and launch `0mlx` on Quicksilver
+
+Put `bindings/mlx/build/qs` on `PYTHONPATH` so `import mlx.core` loads Quicksilver instead of stock MLX:
+
+```bash
+export PYTHONPATH="$PWD/bindings/mlx/build/qs"
+
+# Verify Quicksilver is active (prints 0.33.0+quicksilver)
+python3 -c "import mlx.core as mx; print(mx.__version__)"
+
+# Start the server
+omlx serve --model-dir ~/models
+```
+
+Open another terminal and confirm the server responds:
+
+```bash
+curl http://localhost:8000/v1/models
+```
+
+The OpenAI-compatible API listens on `http://localhost:8000/v1`, and the built-in web UI is at `http://localhost:8000/admin`.
+
+---
+
+### Upstream oMLX (Stock MLX)
+
+If you want to run oMLX on Apple's stock MLX runtime instead of Quicksilver:
+
+#### macOS App
+
+Download the `.dmg` from [upstream Releases](https://github.com/jundot/omlx/releases), drag to Applications, done. The app includes in-app auto-update, so future upgrades are just one click. The macOS app also installs a lightweight `~/.omlx/bin/omlx` CLI shim so terminal commands and Apple Shortcuts can control the app-managed server.
+
+#### Homebrew
 
 ```bash
 brew tap jundot/omlx https://github.com/jundot/omlx
@@ -88,10 +156,10 @@ omlx start
 omlx restart
 ```
 
-### From Source
+#### From Source (Stock MLX)
 
 ```bash
-git clone https://github.com/jundot/omlx.git
+git clone https://github.com/quicksilver-ai/omlx.git
 cd omlx
 make install                # Editable install with the web UI and native custom kernels
 # No full Xcode? make install-no-kernels installs without the kernels
@@ -505,7 +573,7 @@ The native custom kernels need full Xcode with the Metal toolchain (`xcodebuild 
 ### CLI Server
 
 ```bash
-git clone https://github.com/jundot/omlx.git
+git clone https://github.com/quicksilver-ai/omlx.git
 cd omlx
 make dev
 pytest
