@@ -7,7 +7,7 @@
 </p>
 
 <h1 align="center">0MLX (<code>quicksilver-ai/omlx</code>)</h1>
-<p align="center"><b>Quicksilver's fork of oMLX — LLM inference on Apple Silicon with continuous batching and tiered KV caching</b><br>Runs on <a href="https://github.com/quicksilver-ai/quicksilver">Quicksilver</a> (<code>libquicksilver</code>) with zero Apple MLX runtime dependency, or on stock MLX 0.33.0 without native C++ extension builds.</p>
+<p align="center"><b>Quicksilver's fork of oMLX — LLM inference on Apple Silicon with continuous batching and tiered KV caching</b><br>Runs on <a href="https://github.com/quicksilver-ai/quicksilver">Quicksilver</a> (where <code>mlx.core</code> loads <code>libquicksilver</code> instead of <code>libmlx</code>), or on stock MLX 0.33.0 with ported <code>mx.fast.metal_kernel</code> kernels.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License">
@@ -24,7 +24,7 @@
   <a href="#cli-configuration">CLI Configuration</a>
 </p>
 
-> **About 0MLX (`quicksilver-ai/omlx`):** 0MLX is Quicksilver's fork of upstream [oMLX](https://github.com/jundot/omlx). Custom Metal kernels are ported to `mx.fast.metal_kernel` so 0MLX runs on Quicksilver's MLX-compatible Python binding (`libquicksilver.dylib`) without requiring Apple's MLX runtime or full Xcode C++ extension builds. The primary CLI command is **`0mlx`** (`omlx` remains installed as a compatibility alias in Python/pip installs).
+> **About 0MLX (`quicksilver-ai/omlx`):** 0MLX is Quicksilver's fork of upstream [oMLX](https://github.com/jundot/omlx). Custom Metal kernels are ported to `mx.fast.metal_kernel` so 0MLX runs without full Xcode C++ extension builds. On Quicksilver, `mlx.core` loads `libquicksilver.dylib` instead of Apple's `libmlx` (Apple's `mlx==0.33.0` wheel remains a `pip` dependency in `pyproject.toml`, shadowed via `PYTHONPATH`); the Homebrew install runs on stock MLX 0.33.0 with the ported kernels. The primary CLI command is **`0mlx`** (`omlx` remains installed as a compatibility alias in Python/pip installs).
 
 <p align="center">
   <b>English</b> ·
@@ -59,16 +59,16 @@ brew update && brew upgrade zeromlx
 0mlx serve --model-dir ~/models
 ```
 
-0MLX's ported `mx.fast.metal_kernel` kernels work out of the box without full Xcode. Optional flags:
+The Homebrew install runs on stock MLX 0.33.0 with 0MLX's ported `mx.fast.metal_kernel` kernels out of the box (no full Xcode needed). Optional flags:
 - `--with-grammar`: install `xgrammar` for grammar-constrained structured output (requires PyTorch, ~2 GB).
 - `--with-custom-kernel`: compile legacy native C++ extensions (requires full Xcode with the Metal toolchain).
 - Optional MCP support: `$(brew --prefix zeromlx)/libexec/bin/pip install mcp && 0mlx restart`.
 
 > Homebrew formula names cannot start with a digit in Ruby, so `quicksilver-ai/tap/0mlx` resolves via a tap alias to `Formula/zeromlx.rb` and installs the `0mlx` command.
 
-### 2. Install `qpk` and `qsrv` (Quicksilver)
+### 2. Install `qpk` (Quicksilver)
 
-Install `qpk` (which also installs `quickdevice`) using Homebrew or the signed installer script:
+Install `qpk` 0.6.0 (which also installs `quickdevice`) using Homebrew or the signed installer script:
 
 ```bash
 # Option A: Homebrew (macOS arm64 and Linux)
@@ -78,15 +78,14 @@ brew install quicksilver-ai/tap/qpk
 curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
 ```
 
-Verify the install and optionally install Quicksilver's native model server (`qsrv`):
+Verify the install:
 
 ```bash
 qpk --version
 quickdevice probe
-qpk install qsrv
 ```
 
-> See [Quicksilver's Quickpack support guide](https://github.com/quicksilver-ai/quicksilver/blob/main/docs/QUICKPACK-SUPPORT.md#publisher-key-verification) to verify the publisher key manually, and the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#build-from-source) if you need to build `qsrv` from source while [#1784](https://github.com/quicksilver-ai/quicksilver/issues/1784) finishes.
+> See [Quicksilver's Quickpack support guide](https://github.com/quicksilver-ai/quicksilver/blob/main/docs/QUICKPACK-SUPPORT.md#publisher-key-verification) to verify the publisher key manually. To get Quicksilver's native model server (`qsrv`) today, build it from source as described in the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#build-it).
 
 ### 3. Run 0MLX on Quicksilver (`libquicksilver`)
 
@@ -127,7 +126,7 @@ bindings/mlx/build.sh \
 
 #### Step 3 — Verify and launch `0mlx` on Quicksilver
 
-Put `bindings/mlx/build/qs` on `PYTHONPATH` so `import mlx.core` loads Quicksilver instead of stock MLX:
+Put `bindings/mlx/build/qs` on `PYTHONPATH` so `import mlx.core` loads Quicksilver's `libquicksilver.dylib` instead of Apple's `libmlx` (the `mlx==0.33.0` wheel installed by `pip install -e .` stays in the venv as a package dependency and is shadowed on `PYTHONPATH`):
 
 ```bash
 export PYTHONPATH="$PWD/bindings/mlx/build/qs"
