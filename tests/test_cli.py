@@ -241,6 +241,20 @@ class TestLifecycleCommand:
         assert cli.lifecycle_command(self._args("start")) == 0
         run_brew.assert_called_once_with("start")
 
+    def test_brew_service_name_picks_zeromlx_or_omlx(self, monkeypatch):
+        """_brew_service_name selects zeromlx for zeromlx cellar or 0mlx argv[0], else omlx."""
+        monkeypatch.setattr(sys, "prefix", "/opt/homebrew/Cellar/zeromlx/0.8.9/libexec")
+        monkeypatch.setattr(sys, "argv", ["/opt/homebrew/bin/omlx", "start"])
+        assert cli._brew_service_name() == "zeromlx"
+
+        monkeypatch.setattr(sys, "prefix", "/tmp/venv")
+        monkeypatch.setattr(sys, "argv", ["/opt/homebrew/bin/0mlx", "start"])
+        assert cli._brew_service_name() == "zeromlx"
+
+        monkeypatch.setattr(sys, "prefix", "/opt/homebrew/Cellar/omlx/0.8.9/libexec")
+        monkeypatch.setattr(sys, "argv", ["/opt/homebrew/bin/omlx", "start"])
+        assert cli._brew_service_name() == "omlx"
+
 
 class TestCLIEntryPoint:
     """Tests for CLI entry point functionality."""

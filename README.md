@@ -44,10 +44,10 @@
 
 ### 1. Install 0MLX via Homebrew (Recommended)
 
-Install `0mlx` from Quicksilver's Homebrew tap (`quicksilver-ai/homebrew-tap`):
+Install `zeromlx` from Quicksilver's Homebrew tap (`quicksilver-ai/homebrew-tap`):
 
 ```bash
-brew install quicksilver-ai/tap/0mlx
+brew install quicksilver-ai/tap/zeromlx
 
 # Upgrade to the latest version
 brew update && brew upgrade zeromlx
@@ -64,7 +64,7 @@ The Homebrew install runs on stock MLX 0.33.0 with 0MLX's ported `mx.fast.metal_
 - `--with-custom-kernel`: compile legacy native C++ extensions (requires full Xcode with the Metal toolchain).
 - Optional MCP support: `$(brew --prefix zeromlx)/libexec/bin/pip install mcp && 0mlx restart`.
 
-> Homebrew formula names cannot start with a digit in Ruby, so `quicksilver-ai/tap/0mlx` resolves via a tap alias to `Formula/zeromlx.rb` and installs the `0mlx` command.
+> Homebrew formula names cannot start with a digit in Ruby, so the formula is named `zeromlx` (`Formula/zeromlx.rb`) and installs the `0mlx` command.
 
 ### 2. Install `qpk` (Quicksilver)
 
@@ -206,7 +206,7 @@ The server discovers LLMs, VLMs, embedding models, and rerankers from subdirecto
 
 ### Homebrew Service
 
-If you installed via `brew install quicksilver-ai/tap/0mlx`, you can run 0MLX as a managed background service:
+If you installed via `brew install quicksilver-ai/tap/zeromlx`, you can run 0MLX as a managed background service:
 
 ```bash
 0mlx start                       # Start via brew services
