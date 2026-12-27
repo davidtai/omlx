@@ -963,6 +963,12 @@ def _stop_app_server(timeout: float) -> int:
     return 1
 
 
+def _brew_service_name() -> str:
+    if "/zeromlx/" in sys.prefix or Path(sys.argv[0]).name == "0mlx":
+        return "zeromlx"
+    return "omlx"
+
+
 def _run_brew_services(command: str) -> int:
     import shutil
     import subprocess
@@ -971,7 +977,7 @@ def _run_brew_services(command: str) -> int:
     if not brew:
         print("Homebrew is not available on PATH.")
         return 1
-    result = subprocess.run([brew, "services", command, "omlx"])
+    result = subprocess.run([brew, "services", command, _brew_service_name()])
     return result.returncode
 
 
@@ -1018,7 +1024,7 @@ def lifecycle_command(args) -> int:
 
     if command == "start":
         print("Background start is available for the macOS app and Homebrew installs.")
-        print("For this install, run foreground server mode with: omlx serve")
+        print("For this install, run foreground server mode with: 0mlx serve")
     else:
         print("Background stop/restart requires the macOS app or Homebrew service.")
     return 1
@@ -1297,26 +1303,26 @@ def cluster_command(args) -> int:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="omlx: Production-ready LLM server for Apple Silicon",
+        description="0MLX: Production-ready LLM server for Apple Silicon",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  omlx serve mlx-community/Llama-3.2-3B-Instruct-4bit --port 8000
-  omlx launch codex --model qwen3.5
+  0mlx serve --model-dir ~/models --port 8000
+  0mlx launch codex --model qwen3.5
         """,
     )
     parser.add_argument(
         "--version",
         action="version",
         version=__version__,
-        help="Print the oMLX version and exit",
+        help="Print the 0MLX version and exit",
     )
     subparsers = parser.add_subparsers(dest="command", help="Commands")
 
     for name, help_text in (
-        ("start", "Start oMLX as a managed background server"),
-        ("stop", "Stop the managed background oMLX server"),
-        ("restart", "Restart the managed background oMLX server"),
+        ("start", "Start 0MLX as a managed background server"),
+        ("stop", "Stop the managed background 0MLX server"),
+        ("restart", "Restart the managed background 0MLX server"),
     ):
         lifecycle_parser = subparsers.add_parser(
             name,
