@@ -185,6 +185,16 @@ def _compare_or_dump(
 
     ref_meta = json.loads((Path(ref_dir) / f"{tag}.json").read_text())
     ref_npz = np.load(Path(ref_dir) / f"{tag}.npz")
+    ref_ver = ref_meta.get("mlx_version")
+    assert isinstance(ref_ver, str) and ref_ver, f"[{tag}] ref_meta missing mlx_version"
+    assert isinstance(ref_meta.get("quant_native"), bool), f"[{tag}] ref_meta missing quant_native"
+    if "+quicksilver" in mx.__version__:
+        assert "+quicksilver" not in ref_ver, (
+            f"[{tag}] expected stock MLX reference, got mlx_version={ref_ver!r}"
+        )
+        assert ref_meta["quant_native"] is True, (
+            f"[{tag}] expected native _ext in stock reference, got quant_native={ref_meta['quant_native']!r}"
+        )
     ref_snaps = ref_meta["snaps"]
     assert list(snaps.keys()) == list(ref_snaps.keys()), (
         f"[{tag}] checkpoint keys differ: "
@@ -194,6 +204,12 @@ def _compare_or_dump(
     diffs = []
     for name, info in snaps.items():
         rinfo = ref_snaps[name]
+        if info["shape"] != rinfo["shape"] or info["dtype"] != rinfo["dtype"]:
+            diffs.append(
+                f"{name}: metadata mismatch ours=({info['shape']}, {info['dtype']}) "
+                f"ref=({rinfo['shape']}, {rinfo['dtype']})"
+            )
+            continue
         if info["sha256"] != rinfo["sha256"]:
             a_raw = snap_arrays[name]
             b_raw = ref_npz[name]
@@ -312,6 +328,7 @@ def test_muse_glimmer_block_dispatch_and_parity(monkeypatch):
 
     model = _build_synthetic_glimmer_block(seed=2026)
     caches = model.make_cache()
+    real_caches = model.make_cache()
 
     counts: Counter[str] = Counter()
 
@@ -347,6 +364,10 @@ def test_muse_glimmer_block_dispatch_and_parity(monkeypatch):
             snaps=snaps,
             snap_arrays=snap_arrays,
         )
+        real_logits = model(None, cache=real_caches, inputs_embeds=embeds).logits
+        assert np.array_equal(_raw_bits(logits), _raw_bits(real_logits)), (
+            f"prefill_c{chunk_idx}: instrumented logits drifted from real LanguageModel.__call__"
+        )
 
     # 4 greedy decode steps (triggers decode SDPA + RotatingKVCache + KVCache).
     next_tok = int(mx.argmax(logits[:, -1, :], axis=-1).item())
@@ -362,6 +383,10 @@ def test_muse_glimmer_block_dispatch_and_parity(monkeypatch):
             snaps=snaps,
             snap_arrays=snap_arrays,
         )
+        real_logits = model(None, cache=real_caches, inputs_embeds=embeds).logits
+        assert np.array_equal(_raw_bits(logits), _raw_bits(real_logits)), (
+            f"decode_s{step}: instrumented logits drifted from real LanguageModel.__call__"
+        )
         next_tok = int(mx.argmax(logits[:, -1, :], axis=-1).item())
         decode_tokens.append(next_tok)
 
@@ -372,8 +397,9 @@ def test_muse_glimmer_block_dispatch_and_parity(monkeypatch):
         mx.array(decode_tokens, dtype=mx.int32),
     )
 
-    # 2 chunks x 2 layers x (5 attention projs + 3 MLP projs) = 32 calls to affine_q4_qmm_t.
-    assert counts["affine_q4_qmm_t"] == 32, f"expected 32 affine_q4_qmm_t calls, got {dict(counts)}"
+    # 2 chunks x 2 layers x (5 attention projs + 3 MLP projs) = 32 calls per pass
+    # (64 across instrumented + real LanguageModel.__call__ parity pass).
+    assert counts["affine_q4_qmm_t"] == 64, f"expected 64 affine_q4_qmm_t calls, got {dict(counts)}"
     assert counts["norm_add_norm"] > 0
 
     _compare_or_dump("glimmer_block_4k", snaps, snap_arrays, dict(counts))
@@ -487,6 +513,8 @@ def test_muse_glimmer_256k_512k_long_context_parity():
     v_512k = (v_seed[None] * block_scales[:, None]).transpose(1, 2, 0, 3, 4).reshape(1, 2, 524288, 128)
     mx.eval(q_pre, q_dec, k_512k, v_512k)
 
+    span_avail = span_attention.available()
+    span_recorded: list[str] = []
     for sk in (65536, 262144, 524288):
         # Strided KVCache view: k_512k has capacity >= sk (non-contiguous when sk < 524288,
         # plus explicit +256 padding slice at 524288 to mirror KVCache.step over-allocation).
@@ -513,11 +541,18 @@ def test_muse_glimmer_256k_512k_long_context_parity():
         )
         _record_snap(snaps, snap_arrays, f"sdpa_full_{sk}_decode_1", out_dec)
 
-        # Served BatchKVCache decode path (span_attention over strided KV at SK=sk)
-        if span_attention.fits(q_dec, k_sl, None):
+        # Served BatchKVCache decode path (span_attention over strided KV at SK=sk).
+        # On NAX GPUs (span_attention.available() is True), fits() MUST hold so span_attention
+        # is never silently skipped; non-NAX GPUs skip explicitly below after SDPA/MLP parity.
+        if span_avail:
+            assert span_attention.fits(q_dec, k_sl, None), (
+                f"span_attention.fits() unexpectedly false on NAX GPU at SK={sk}"
+            )
             spans = span_attention.query_spans(((0, sk),), 1, None)
             out_span = span_attention.span_attention(q_dec, k_sl, v_sl, scale, spans)
-            _record_snap(snaps, snap_arrays, f"span_attn_full_{sk}_decode_1", out_span)
+            key = f"span_attn_full_{sk}_decode_1"
+            _record_snap(snaps, snap_arrays, key, out_span)
+            span_recorded.append(f"{key}={snaps[key]['sha256'][:16]}")
 
     # Full-width Muse Glimmer 30B MLP (6656 -> 19968 -> 6656, 4-bit) at SQ=2048
     from mlx_vlm.models.muse_glimmer import config as gcfg
@@ -536,3 +571,7 @@ def test_muse_glimmer_256k_512k_long_context_parity():
     _record_snap(snaps, snap_arrays, "glimmer_real_mlp_6656x19968_sq2048", y_mlp)
 
     _compare_or_dump("glimmer_longctx_256k_512k", snaps, snap_arrays, {}, strict_dispatch=False)
+    if span_avail:
+        print("span_attention_checkpoints:", " ".join(span_recorded))
+    else:
+        pytest.skip("span_attention batch=1 row=1 decode skipped on non-NAX GPU")
