@@ -49,6 +49,23 @@
 
 ## Install
 
+### Quickpack (`qpk`)
+
+Install `qpk` (which also installs `quickdevice`) with Homebrew or the signed installer script, then install `qsrv` with `qpk`:
+
+```bash
+# Homebrew (macOS arm64 and Linux)
+brew install quicksilver-ai/tap/qpk
+
+# Installer script (verifies SHA256SUMS.sig against the pinned publisher key)
+curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
+
+# Install qsrv via qpk
+qpk install qsrv
+```
+
+See [Quicksilver's Quickpack support guide](https://github.com/quicksilver-ai/quicksilver/blob/main/docs/QUICKPACK-SUPPORT.md#install-qpk) for manual publisher key verification, and the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#install-with-qpk) if you need to build `qsrv` from source.
+
 ### macOS App
 
 Download the `.dmg` from [Releases](https://github.com/jundot/omlx/releases), drag to Applications, done. The app includes in-app auto-update, so future upgrades are just one click. The macOS app also installs a lightweight `~/.omlx/bin/omlx` CLI shim so terminal commands and Apple Shortcuts can control the app-managed server.
