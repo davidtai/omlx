@@ -128,3 +128,44 @@ def test_launcher_fails_closed_on_invalid_python():
     )
     assert proc.returncode != 0
     assert "ZEROMLX_PYTHON" in proc.stderr
+
+
+def test_missing_bench_corpus_names_file_and_source(monkeypatch, tmp_path):
+    import omlx.admin.benchmark as bench
+
+    bench._load_bench_corpus.cache_clear()
+    monkeypatch.setattr(bench, "_BENCH_CORPUS_DIR", tmp_path)
+    try:
+        with pytest.raises(FileNotFoundError, match=r"code_python\.txt.*quicksilver-ai/omlx"):
+            bench._load_bench_corpus(bench.BenchmarkContextProfile.CODE_PYTHON)
+    finally:
+        bench._load_bench_corpus.cache_clear()
+
+
+def test_missing_eval_dataset_names_file_and_source(tmp_path):
+    from omlx.eval.datasets import load_jsonl
+
+    missing = tmp_path / "kmmlu_test.jsonl"
+    with pytest.raises(FileNotFoundError, match=r"kmmlu_test\.jsonl.*quicksilver-ai/omlx"):
+        load_jsonl(missing)
+
+
+def test_missing_calibration_corpus_names_file_and_source(monkeypatch):
+    import omlx.oq as oq
+
+    real_exists = Path.exists
+
+    def fake_exists(self):
+        if self.name in {
+            "oq_calibration_data.json",
+            "oqe_calibration_data.json",
+            "oqe_refine_calibration_data.json",
+        }:
+            return False
+        return real_exists(self)
+
+    monkeypatch.setattr(Path, "exists", fake_exists)
+    with pytest.raises(FileNotFoundError, match=r"oqe_calibration_data\.json.*quicksilver-ai/omlx"):
+        oq._load_calibration_data(tokenizer=None, dataset=oq._OQE_CALIB_DATASET)
+    with pytest.raises(FileNotFoundError, match=r"oq_calibration_data\.json.*quicksilver-ai/omlx"):
+        oq._load_calibration_data(tokenizer=None, dataset="code_multilingual")

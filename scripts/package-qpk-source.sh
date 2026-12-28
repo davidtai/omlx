@@ -5,9 +5,13 @@
 # Usage:
 #   scripts/package-qpk-source.sh [output-path] [git-ref]
 #
-# Packs ONLY the runtime closure required by packages/omlx/quickpack.yaml (subdir: packages/omlx):
-#   LICENSE, NOTICE, pyproject.toml, setup.py, omlx/, and packages/omlx/
-# Deliberately excludes tests/, apps/, docs/, README*.md, Formula/, and .github/.
+# Packs ONLY the serving runtime closure required by packages/omlx/quickpack.yaml
+# (subdir: packages/omlx):
+#   LICENSE, NOTICE, pyproject.toml, setup.py, packages/omlx/, and omlx/
+# Excludes non-serving trees (tests/, apps/, docs/, README*.md, Formula/, .github/)
+# and large offline eval/benchmark/quantization data files (omlx/eval/data/,
+# omlx/admin/bench_corpora/, omlx/oq*_calibration_data.json), which remain intact
+# in the full repository and Homebrew distributions.
 set -eu
 
 REPO_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)"
@@ -39,8 +43,13 @@ git -C "$REPO_ROOT" archive \
     NOTICE \
     pyproject.toml \
     setup.py \
-    omlx \
     packages/omlx \
+    omlx \
+    ':(exclude)omlx/eval/data' \
+    ':(exclude)omlx/admin/bench_corpora' \
+    ':(exclude)omlx/oq_calibration_data.json' \
+    ':(exclude)omlx/oqe_calibration_data.json' \
+    ':(exclude)omlx/oqe_refine_calibration_data.json' \
     | gzip -n -9 > "$TMP_TAR"
 
 mv "$TMP_TAR" "$OUT_PATH"
