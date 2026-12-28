@@ -255,6 +255,36 @@ def test_worker_authenticates_payload_before_unpickling():
         control.close()
 
 
+def test_worker_rejects_authenticated_pickle_payload():
+    import hashlib
+    import hmac
+
+    sender, receiver = socket.socketpair()
+    token = "e" * 64
+    control = RankControlPlane(
+        rank=1,
+        world_size=2,
+        host="127.0.0.1",
+        port=12345,
+        token=token,
+    )
+    control._stream = receiver
+    payload = pickle.dumps({"unsafe": "payload"})
+    prefix = struct.pack("!4sIIII", b"OC2M", 1, 1, len(payload), zlib.crc32(payload))
+    tag = hmac.new(
+        control._token,
+        control_module._MESSAGE_AUTH_DOMAIN + prefix + payload,
+        hashlib.sha256,
+    ).digest()
+    sender.sendall(prefix + tag + payload)
+    try:
+        with pytest.raises(RuntimeError, match="payload is invalid"):
+            control.broadcast_object(None)
+    finally:
+        sender.close()
+        control.close()
+
+
 @pytest.mark.parametrize("error_number", [errno.EACCES, errno.EPERM, errno.ETIMEDOUT])
 def test_auto_transport_uses_system_proxy_after_direct_failure(
     monkeypatch, error_number

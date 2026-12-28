@@ -149,34 +149,38 @@ class TestRemoteCodePreflight:
         assert tokenizer_load.call_args.args[1]["trust_remote_code"] is False
 
     def test_pinned_tokenizer_code_loads_without_trust(self, tmp_path, monkeypatch):
-        code = (
-            b"from transformers import PreTrainedTokenizerFast\n"
-            b"class T(PreTrainedTokenizerFast):\n"
-            b"    def grammar(self):\n"
-            b"        import omlx_absent_module\n"
-        )
-        (tmp_path / "tokenization_x.py").write_bytes(code)
-        (tmp_path / "helper.py").write_bytes(code.replace(b"omlx_absent_module", b"os"))
+        # Model folder's Python file must NEVER be executed even when its hash is pinned;
+        # 0MLX loads the reviewed vendored ErnieChatTokenizer class directly instead.
+        sentinel_code = b"raise RuntimeError('model folder python must not execute')\n"
+        (tmp_path / "tokenization_ernie.py").write_bytes(sentinel_code)
+        (tmp_path / "helper.py").write_bytes(b"class T: pass\n")
         Tokenizer(models.WordLevel({"a": 0}, unk_token="a")).save(
             str(tmp_path / "tokenizer.json")
         )
         config = tmp_path / "tokenizer_config.json"
         tokenizer_config = (
-            '{"tokenizer_class": "T", "auto_map": {"AutoTokenizer": [null, "%s"]}}'
+            '{"tokenizer_class": "ErnieChatTokenizer", '
+            '"auto_map": {"AutoTokenizer": ["%s", null]}}'
         )
-        config.write_text(tokenizer_config % "tokenization_x.T")
-        monkeypatch.setitem(TRUSTED_REMOTE_CODE, hashlib.sha256(code).hexdigest(), "")
+        config.write_text(tokenizer_config % "tokenization_ernie.ErnieChatTokenizer")
+        monkeypatch.setitem(
+            TRUSTED_REMOTE_CODE, hashlib.sha256(sentinel_code).hexdigest(), ""
+        )
         tokenizer = AutoTokenizer.from_pretrained(tmp_path, trust_remote_code=False)
-        assert type(tokenizer).__name__ == "T"
+        assert type(tokenizer).__name__ == "ErnieChatTokenizer"
+        assert (
+            type(tokenizer).__module__
+            == "omlx.patches._pinned_tokenizers.tokenization_ernie"
+        )
         from_pretrained = vars(AutoProcessor)["from_pretrained"]
         install_auto_processor_patch("unused", object)
         try:
             processor = AutoProcessor.from_pretrained(tmp_path, trust_remote_code=False)
         finally:
             AutoProcessor.from_pretrained = from_pretrained
-        assert type(processor).__name__ == "T"
+        assert type(processor).__name__ == "ErnieChatTokenizer"
 
-        for ref in ("org/repo--tokenization_x.T", "helper.T"):
+        for ref in ("org/repo--tokenization_ernie.ErnieChatTokenizer", "helper.T"):
             config.write_text(tokenizer_config % ref)
             with pytest.raises(ValueError, match="oMLX has not pinned"):
                 AutoTokenizer.from_pretrained(tmp_path, trust_remote_code=False)

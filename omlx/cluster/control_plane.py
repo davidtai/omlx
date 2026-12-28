@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import json
 import logging
-import pickle
 import secrets
 import selectors
 import socket
@@ -33,6 +34,68 @@ _MESSAGE_MAGIC = b"OC2M"
 _OWNED_BYTES_MAGIC = b"OC2B"
 _BARRIER_MAGIC = b"OC2R"
 _VERSION = 1
+
+_TYPED_TAG = "__omlx_ctl__"
+
+
+def _pack_control_value(obj: Any) -> Any:
+    if obj is None or isinstance(obj, (bool, int, float, str)):
+        return obj
+    if isinstance(obj, bytes):
+        return {_TYPED_TAG: "bytes", "v": base64.b64encode(obj).decode("ascii")}
+    if isinstance(obj, tuple):
+        return {_TYPED_TAG: "tuple", "v": [_pack_control_value(x) for x in obj]}
+    if isinstance(obj, list):
+        return [_pack_control_value(x) for x in obj]
+    if isinstance(obj, dict):
+        if all(isinstance(k, str) for k in obj) and _TYPED_TAG not in obj:
+            return {k: _pack_control_value(v) for k, v in obj.items()}
+        return {
+            _TYPED_TAG: "dict",
+            "v": [[_pack_control_value(k), _pack_control_value(v)] for k, v in obj.items()],
+        }
+    raise TypeError(f"Unsupported rank-control object type: {type(obj).__name__}")
+
+
+def _unpack_control_value(raw: Any) -> Any:
+    if isinstance(raw, list):
+        return [_unpack_control_value(x) for x in raw]
+    if isinstance(raw, dict):
+        tag = raw.get(_TYPED_TAG)
+        if tag is not None:
+            if set(raw.keys()) != {_TYPED_TAG, "v"}:
+                raise RuntimeError("rank-control object payload is malformed")
+            val = raw["v"]
+            if tag == "bytes" and isinstance(val, str):
+                return base64.b64decode(val.encode("ascii"), validate=True)
+            if tag == "tuple" and isinstance(val, list):
+                return tuple(_unpack_control_value(x) for x in val)
+            if tag == "dict" and isinstance(val, list):
+                out = {}
+                for pair in val:
+                    if not isinstance(pair, list) or len(pair) != 2:
+                        raise RuntimeError("rank-control dict entry is malformed")
+                    out[_unpack_control_value(pair[0])] = _unpack_control_value(pair[1])
+                return out
+            raise RuntimeError(f"rank-control object tag is unsupported: {tag!r}")
+        return {k: _unpack_control_value(v) for k, v in raw.items()}
+    return raw
+
+
+def _encode_control_object(obj: Any) -> bytes:
+    if obj is None:
+        return b""
+    return json.dumps(_pack_control_value(obj), separators=(",", ":")).encode("utf-8")
+
+
+def _decode_control_object(payload: bytes) -> Any:
+    if not payload:
+        return None
+    try:
+        parsed = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("rank-control object payload is invalid") from exc
+    return _unpack_control_value(parsed)
 _HANDSHAKE_CHALLENGE = struct.Struct("!4sI32s")
 _HANDSHAKE = struct.Struct("!4sII32s")
 _HANDSHAKE_ACK = struct.Struct("!4sI32s")
@@ -348,7 +411,7 @@ class RankControlPlane(AbstractContextManager["RankControlPlane"]):
         with self._operation_lock:
             self._sequence += 1
             if self.rank == 0:
-                payload = pickle.dumps(obj) if obj is not None else b""
+                payload = _encode_control_object(obj)
                 if len(payload) > _MAX_OBJECT_BYTES:
                     raise RuntimeError("rank-control object exceeds 256 MiB")
                 checksum = zlib.crc32(payload)
@@ -403,7 +466,7 @@ class RankControlPlane(AbstractContextManager["RankControlPlane"]):
             ).digest()
             if not hmac.compare_digest(observed_tag, expected_tag):
                 raise RuntimeError("rank-control object failed authentication")
-            return pickle.loads(payload) if payload else None
+            return _decode_control_object(payload)
 
     def _owned_bytes_packet(
         self,

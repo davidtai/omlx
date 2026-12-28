@@ -7,3 +7,11 @@ omlx/custom_kernels/trellis/encode.py (trellis tile search) and
 omlx/oqh/quantize.py (rounding recipe). Both files are modified for oMLX.
 The oQh format version 2 decoders follow the FITQ format specification
 (FORMAT.md), licensed under CC BY 4.0.
+
+This product includes tokenizer and processor modules vendored from:
+- Qwen/Qwen4-35B-A3B (Alibaba Cloud, licensed under the Apache License, Version 2.0):
+  omlx/patches/_pinned_tokenizers/{encoding_qwen4,tokenization_qwen4,processing_qwen4}.py
+- baidu/ERNIE-5.5-Flash-Preview (Baidu, licensed under the Apache License, Version 2.0):
+  omlx/patches/_pinned_tokenizers/{encoding_ernie,decoding_ernie,tokenization_ernie}.py
+  (tokenization_ernie.py modified to preserve tokenizer_file without setting
+  trust_remote_code).

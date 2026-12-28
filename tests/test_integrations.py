@@ -1796,6 +1796,10 @@ class TestClaudeCodeIntegration:
 
         base_env = {
             "PATH": "/usr/bin",
+            "HOME": "/Users/tester",
+            "ANTHROPIC_API_KEY": "sk-ant-ambient-secret",
+            "AWS_SECRET_ACCESS_KEY": "aws-ambient-secret",
+            "CUSTOM_UNRELATED_SECRET": "should-not-leak",
             "PYTHONHOME": "/bundle/python",
             "PYTHONPATH": "/bundle/lib",
             "PYTHONDONTWRITEBYTECODE": "1",
@@ -1817,9 +1821,13 @@ class TestClaudeCodeIntegration:
             )
 
         env = captured["env"]
+        assert env["PATH"] == "/usr/bin"
+        assert env["HOME"] == "/Users/tester"
         assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8000"
         assert env["ANTHROPIC_AUTH_TOKEN"] == "secret"
-        assert env["ANTHROPIC_API_KEY"] == ""
+        assert "ANTHROPIC_API_KEY" not in env
+        assert "AWS_SECRET_ACCESS_KEY" not in env
+        assert "CUSTOM_UNRELATED_SECRET" not in env
         assert env["ANTHROPIC_MODEL"] == "qwen3.5"
         assert env["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "qwen3.5"
         assert env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "qwen3.5"

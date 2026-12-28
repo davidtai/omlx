@@ -282,7 +282,7 @@ def _apply_metal_wired_limit(
                 "Metal cap (%s, Apple max_recommended_working_set_size) is "
                 "below the oMLX memory ceiling (%s); leaving Apple's default "
                 "Metal cap active because iogpu.wired_limit_mb is unset. "
-                "Raise it with: sudo sysctl iogpu.wired_limit_mb=%d",
+                "Raise it as root with: sysctl iogpu.wired_limit_mb=%d",
                 _format_gb(effective_cap),
                 _format_gb(desired_bytes),
                 suggestion // (1024**2),
@@ -328,7 +328,7 @@ def _apply_metal_wired_limit(
             logger.warning(
                 "Metal cap (%s, %s) is below the oMLX memory ceiling (%s); "
                 "Metal will clamp allocations to the cap and panic if a "
-                "request exceeds it. Raise it with: sudo sysctl "
+                "request exceeds it. Raise it as root with: sysctl "
                 "iogpu.wired_limit_mb=%d",
                 _format_gb(effective_cap),
                 "kernel iogpu.wired_limit_mb",
