@@ -15,9 +15,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omlx"
-dynamic = ["version"]
+dynamic = ["version", "readme"]
 description = "0MLX: LLM inference server for Apple Silicon, powered by Quicksilver"
-readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.11,<3.14"
 authors = [

@@ -39,9 +39,8 @@ class HermesIntegration(Integration):
             type="config_file",
             install_check="hermes",
             install_hint=(
-                "curl -fsSL "
-                "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh "
-                "| bash"
+                "See https://github.com/NousResearch/hermes-agent "
+                "for installation instructions"
             ),
         )
 

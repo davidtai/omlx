@@ -19,6 +19,14 @@ SAMPLE_SEED = 42
 
 def load_jsonl(path: Path) -> list[dict]:
     """Load a JSONL file into a list of dicts."""
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Evaluation dataset '{path.name}' not found at {path}. "
+            "Bundled evaluation datasets (omlx/eval/data/) are omitted from the "
+            "Quickpack serving package; install 0MLX from the full "
+            "quicksilver-ai/omlx source repository or Homebrew formula to run "
+            "built-in evaluations."
+        )
     items = []
     with open(path, "r", encoding="utf-8") as f:
         for line in f:

@@ -153,6 +153,72 @@ def _sparse_gqa_cases():
     yield _sparse_gqa_case(14, 7, 100, 4096, 12000, key_tile=128, dim_tile=32)
 
 
+# -- packed_sparse_attention -------------------------------------------------
+
+
+def _packed_sparse_case(
+    seed,
+    batch,
+    q_len,
+    start,
+    pooled_count,
+    topk_count,
+    *,
+    local_window=128,
+    compress_ratio=4,
+    transposed_q=True,
+):
+    from omlx.patches.deepseek_v41.quantization import pack_activation
+
+    rng = np.random.default_rng(seed)
+    if transposed_q:
+        q = _normal(rng, (batch, q_len, 64, 512)).transpose(0, 2, 1, 3)
+    else:
+        q = _normal(rng, (batch, 64, q_len, 512))
+    old = min(start, local_window)
+    local_raw = _normal(rng, (batch, old + q_len, 512), dtype=mx.float32)
+    local_kv = pack_activation(local_raw)[:, None]
+    if pooled_count:
+        pooled_raw = _normal(rng, (batch, pooled_count, 512), dtype=mx.float32)
+        pooled = pack_activation(pooled_raw, 4, 16, True)
+    else:
+        pooled = mx.zeros((batch, 0, 288), dtype=mx.uint8)
+    if topk_count:
+        hi = max(pooled_count + 3, 2)
+        picks = rng.integers(0, hi, size=(batch, 1, q_len, topk_count), dtype=np.uint32)
+        topk = mx.array(picks)
+    else:
+        topk = mx.zeros((batch, 1, q_len, 0), dtype=mx.uint32)
+    sinks = mx.array(rng.uniform(-4.0, 4.0, size=(64,)).astype(np.float32))
+    args = (q, local_kv, pooled, topk, sinks, 512**-0.5, start, compress_ratio, local_window)
+    regime = "unpacked" if q_len >= 256 else ("directq" if q_len > 8 else "staged")
+    label = (
+        f"b{batch} qL{q_len} off{start} p{pooled_count} k{topk_count} "
+        f"{regime}{',qT' if transposed_q else ''}"
+    )
+    return (
+        "packed_sparse_attention",
+        label,
+        q.dtype,
+        lambda: attention_fast._ext.packed_sparse_attention(*args),
+        lambda: attention_fast._port_packed_sparse_attention(*args),
+    )
+
+
+def _packed_sparse_cases():
+    # Staged (qL <= 8), including empty pooled/topk and tiny topk (< 8 elems)
+    yield _packed_sparse_case(41, 1, 2, 0, 0, 0)
+    yield _packed_sparse_case(42, 1, 2, 16, 8, 1)
+    yield _packed_sparse_case(43, 1, 7, 131, 40, 6)
+    # DirectQ (8 < qL < 256), local-only and sparse
+    yield _packed_sparse_case(44, 1, 16, 0, 0, 0)
+    yield _packed_sparse_case(45, 1, 32, 131, 64, 16)
+    yield _packed_sparse_case(46, 2, 16, 64, 32, 8, transposed_q=False)
+    # DirectQ + UnpackedKV (qL >= 256), local-only (compress_ratios==0) and sparse
+    yield _packed_sparse_case(47, 1, 256, 0, 0, 0)
+    yield _packed_sparse_case(48, 1, 300, 131, 40, 16)
+
+
 # -- qsa_indexer_scores / qsa_topk_indices -----------------------------------
 
 
@@ -618,6 +684,7 @@ def _dsa_topk_cases():
 # -- driver ------------------------------------------------------------------
 
 _SUITES = (
+    (attention_fast, "packed_sparse_attention", _packed_sparse_cases),
     (attention_fast, "sdpa_decode", _sdpa_cases),
     (attention_fast, "sparse_gqa_attention", _sparse_gqa_cases),
     (index_fast, "qsa_indexer_scores", _indexer_cases),

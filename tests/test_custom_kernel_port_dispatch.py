@@ -190,6 +190,11 @@ def test_all_ported_kernels_dispatch_through_port_under_zero_ext(
 
         monkeypatch.setattr(mod, attr, wrapped)
 
+    spy(
+        attention_fast,
+        "_port_packed_sparse_attention",
+        "attention.packed_sparse_attention",
+    )
     spy(attention_fast, "_port_sdpa_decode", "attention.sdpa_decode")
     spy(
         attention_fast,
@@ -233,6 +238,22 @@ def test_all_ported_kernels_dispatch_through_port_under_zero_ext(
     assert mx.all(mx.isfinite(out)).item()
     assert counts.get("attention.sparse_gqa_attention", 0) >= 1
     exercised.add(("attention", "sparse_gqa_attention"))
+
+    assert custom_kernels.has_kernel("attention", "packed_sparse_attention")
+    for q_len in (4, 16, 256):
+        qp = mx.random.normal((1, 64, q_len, 512)).astype(mx.bfloat16)
+        lkv = mx.zeros((1, 1, q_len, 528), dtype=mx.uint8)
+        pkv = mx.zeros((1, 8, 288), dtype=mx.uint8)
+        tpk = mx.zeros((1, 1, q_len, 4), dtype=mx.uint32)
+        snk = mx.zeros((64,), dtype=mx.float32)
+        out = attention_fast.packed_sparse_attention(
+            qp, lkv, pkv, tpk, snk, 512**-0.5, 0, 4, 128
+        )
+        mx.eval(out)
+        assert out.shape == qp.shape
+        assert mx.all(mx.isfinite(out)).item()
+    assert counts.get("attention.packed_sparse_attention", 0) == 3
+    exercised.add(("attention", "packed_sparse_attention"))
 
     # 2. sparse_index: qsa_indexer_scores, qsa_topk_indices,
     #    dsa_indexer_scores, dsa_decode_scores, dsa_topk_indices
