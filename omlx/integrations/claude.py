@@ -26,6 +26,15 @@ _CROSS_SESSION_BOOLEAN_BLOCKING_VARS = (
 )
 
 
+def _strip_api_key_vars(env: dict[str, str]) -> dict[str, str]:
+    """Strip ambient provider *_API_KEY variables while keeping the user's dev env."""
+    return {
+        key: value
+        for key, value in env.items()
+        if not key.endswith("_API_KEY")
+    }
+
+
 def _env_flag_set(env: dict[str, str], name: str) -> bool:
     return env.get(name, "").strip().lower() not in ("", "0", "false", "no")
 
@@ -92,12 +101,14 @@ class ClaudeCodeIntegration(Integration):
             print(disabled_reason)
             raise SystemExit(1)
 
-        env = self._scrubbed_env()
+        env = _strip_api_key_vars(self._scrubbed_env())
         env["ANTHROPIC_BASE_URL"] = ctx.base_url
         # Use the actual omlx API key so Claude Code authenticates correctly.
         # Fallback to "omlx" only when no API key is configured (open server).
+        # Ambient provider *_API_KEY variables are stripped above so Claude Code
+        # authenticates strictly via ANTHROPIC_AUTH_TOKEN while preserving the
+        # user's shell/dev environment (GH_TOKEN, JAVA_HOME, VIRTUAL_ENV, etc.).
         env["ANTHROPIC_AUTH_TOKEN"] = ctx.auth_token
-        env["ANTHROPIC_API_KEY"] = ""
         env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = "0"
         # Allows automode to work without generating Claude server message.
         env["CLAUDE_CODE_AUTO_MODE_SERVER"] = "0"

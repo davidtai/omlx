@@ -8849,16 +8849,19 @@ def _load_calibration_data(
         oqe_path = Path(__file__).parent / "oqe_calibration_data.json"
         if not oqe_path.exists():
             raise FileNotFoundError(
-                f"oQe calibration corpus not found at {oqe_path}. This file ships "
-                "with omlx but is missing from the current installation, so "
-                "enhanced quantization cannot calibrate correctly. Reinstall omlx "
-                "from a distribution that includes oqe_calibration_data.json."
+                f"oQe calibration corpus 'oqe_calibration_data.json' not found at "
+                f"{oqe_path}. Bundled oQ/oQe quantization calibration files are "
+                "omitted from the Quickpack serving package; install 0MLX from "
+                "the full quicksilver-ai/omlx source repository or Homebrew "
+                "formula to run built-in quantization."
             )
     if dataset in ("code_multilingual", "code", "multilingual", _OQE_CALIB_DATASET):
         try:
             return _load_builtin_calibration(
                 tokenizer, dataset, num_samples, seq_length
             )
+        except FileNotFoundError:
+            raise
         except Exception as e:
             logger.warning(
                 f"Built-in calibration failed: {e}, falling back to mlx-lm default"
@@ -8910,7 +8913,13 @@ def _load_builtin_calibration(
     )
     data_path = Path(__file__).parent / data_file
     if not data_path.exists():
-        raise FileNotFoundError(f"Built-in calibration data not found: {data_path}")
+        raise FileNotFoundError(
+            f"Built-in calibration data '{data_file}' not found at {data_path}. "
+            "Bundled oQ/oQe quantization calibration files are omitted from the "
+            "Quickpack serving package; install 0MLX from the full "
+            "quicksilver-ai/omlx source repository or Homebrew formula to run "
+            "built-in quantization."
+        )
 
     with open(data_path, encoding="utf-8") as f:
         all_data = json.load(f)
@@ -8920,11 +8929,16 @@ def _load_builtin_calibration(
         for key in _OQE_CODE_MULTILINGUAL_KEYS:
             texts.extend(all_data.get(key, []))
     elif dataset == "code_multilingual":
-        code = json.loads(
-            (Path(__file__).parent / "oqe_calibration_data.json").read_text(
-                encoding="utf-8"
+        oqe_path = Path(__file__).parent / "oqe_calibration_data.json"
+        if not oqe_path.exists():
+            raise FileNotFoundError(
+                f"oQe calibration corpus 'oqe_calibration_data.json' not found at "
+                f"{oqe_path}. Bundled oQ/oQe quantization calibration files are "
+                "omitted from the Quickpack serving package; install 0MLX from "
+                "the full quicksilver-ai/omlx source repository or Homebrew "
+                "formula to run built-in quantization."
             )
-        )["code"]
+        code = json.loads(oqe_path.read_text(encoding="utf-8"))["code"]
         prose = [t for key in _OQ_MULTILINGUAL_KEYS for t in all_data.get(key, [])]
         code_rows = round(num_samples * _SENS_CODE_ROW_SHARE)
         return mx.concatenate(
@@ -12214,15 +12228,26 @@ def _load_oqe_refine_calibration(tokenizer, num_samples: int, seq_length: int):
     )
     path = Path(__file__).parent / "oqe_refine_calibration_data.json"
     if not path.exists():
-        raise FileNotFoundError(f"oQe refinement calibration data not found: {path}")
+        raise FileNotFoundError(
+            f"oQe refinement calibration data 'oqe_refine_calibration_data.json' "
+            f"not found at {path}. Bundled oQ/oQe quantization calibration files "
+            "are omitted from the Quickpack serving package; install 0MLX from "
+            "the full quicksilver-ai/omlx source repository or Homebrew formula "
+            "to run built-in quantization."
+        )
     if calib is None:
         return None
     extra = json.loads(path.read_text(encoding="utf-8"))
-    base_data = json.loads(
-        (Path(__file__).parent / "oqe_calibration_data.json").read_text(
-            encoding="utf-8"
+    oqe_base_path = Path(__file__).parent / "oqe_calibration_data.json"
+    if not oqe_base_path.exists():
+        raise FileNotFoundError(
+            f"oQe calibration corpus 'oqe_calibration_data.json' not found at "
+            f"{oqe_base_path}. Bundled oQ/oQe quantization calibration files are "
+            "omitted from the Quickpack serving package; install 0MLX from the "
+            "full quicksilver-ai/omlx source repository or Homebrew formula to "
+            "run built-in quantization."
         )
-    )
+    base_data = json.loads(oqe_base_path.read_text(encoding="utf-8"))
     n = _OQE_REFINE_EXTRA_SAMPLES
     rows = [calib]
     for lang in ("de", "fr", "es"):
