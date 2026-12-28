@@ -170,3 +170,110 @@ def test_cluster_workers_fail_closed_on_stock_mlx(monkeypatch, capsys):
         == 1
     )
     assert "libquicksilver.dylib" in capsys.readouterr().err
+
+
+def test_prefill_helper_worker_does_not_import_mlx_at_module_level():
+    import subprocess
+    import sys
+
+    res = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, omlx.prefill_helper.worker\n"
+                "assert 'mlx' not in sys.modules and 'mlx.core' not in sys.modules, "
+                "[m for m in sys.modules if m == 'mlx' or m.startswith('mlx.')]\n"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"stderr:\n{res.stderr}\nstdout:\n{res.stdout}"
+
+
+def test_prefill_helper_worker_main_fails_closed_before_load_first(monkeypatch, capsys):
+    import io
+    from omlx.prefill_helper import worker as ph_worker
+
+    monkeypatch.delenv(ALLOW_STOCK_MLX_ENV, raising=False)
+    monkeypatch.setattr(backend_guard, "probe_mlx_runtime", lambda: ("0.33.0", None))
+
+    called = {"replace": False, "load_first": False}
+    monkeypatch.setattr(
+        ph_worker,
+        "_replace_running_helper",
+        lambda *a, **kw: called.__setitem__("replace", True),
+    )
+
+    class _FakeAdapter:
+        def load_first(self, *a, **kw):
+            called["load_first"] = True
+            raise AssertionError("load_first must not be called on stock MLX")
+
+    monkeypatch.setattr(
+        "omlx.prefill_helper.adapters.adapter_for", lambda _mt: _FakeAdapter()
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO("secret-token\n"))
+
+    rc = ph_worker.main(
+        [
+            "--model",
+            "/tmp/fake-model",
+            "--model-type",
+            "deepseek_v41",
+            "--layers",
+            "4",
+            "--bind",
+            "127.0.0.1",
+        ]
+    )
+    assert rc == 1
+    assert "libquicksilver.dylib" in capsys.readouterr().err
+    assert not called["replace"]
+    assert not called["load_first"]
+
+
+def test_prefill_helper_launcher_incompatible_checks_quicksilver_mlx(monkeypatch):
+    from omlx import __version__ as omlx_version
+    from omlx.prefill_helper import launcher as ph_launcher
+
+    assert "'mlx_version'" in ph_launcher._INFO
+    monkeypatch.delenv(ALLOW_STOCK_MLX_ENV, raising=False)
+
+    assert (
+        ph_launcher.incompatible(
+            {"version": omlx_version, "mlx_version": "0.33.0+quicksilver.1"},
+            None,
+            "helper-mac",
+        )
+        is None
+    )
+
+    stock_msg = ph_launcher.incompatible(
+        {"version": omlx_version, "mlx_version": "0.33.0"},
+        None,
+        "helper-mac",
+    )
+    assert stock_msg is not None
+    assert "+quicksilver" in stock_msg
+    assert "0.33.0" in stock_msg
+
+    missing_msg = ph_launcher.incompatible(
+        {"version": omlx_version},
+        None,
+        "helper-mac",
+    )
+    assert missing_msg is not None
+    assert "+quicksilver" in missing_msg
+
+    monkeypatch.setenv(ALLOW_STOCK_MLX_ENV, "1")
+    assert (
+        ph_launcher.incompatible(
+            {"version": omlx_version, "mlx_version": "0.33.0"},
+            None,
+            "helper-mac",
+        )
+        is None
+    )

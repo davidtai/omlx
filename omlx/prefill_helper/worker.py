@@ -26,24 +26,34 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import mlx.core as mx
 import numpy as np
 import psutil
 
 from .. import __version__
 from ..exceptions import is_metal_out_of_memory
-from ..utils.model_loading import cast_bf16_params_to_fp16
-from . import wire
-from .adapter import Capture
-from .adapters import adapter_for
 from .lending import active_lending, active_marker_path
-from .streaming import HAND_BACK_ABOVE, LayerStream, read_rate
 
-WINDOW = wire.WINDOW
+if TYPE_CHECKING:
+    import mlx.core as mx
+    from .streaming import LayerStream
+
+WINDOW = 2
 _KEEP_WARM_SECONDS = 0.5
 READY_PREFIX = "OMLX_PREFILL_HELPER_READY "
+
+
+def _mx():
+    import mlx.core as mx
+
+    return mx
+
+
+def _wire():
+    from . import wire
+
+    return wire
 
 
 class _OutOfMemoryError(RuntimeError):
@@ -114,6 +124,7 @@ class HelperServer:
         sent.wait(timeout)
 
     def serve(self, listener: socket.socket, *, once: bool = False) -> None:
+        wire = _wire()
         while True:
             try:
                 sock, _ = listener.accept()
@@ -151,6 +162,7 @@ class HelperServer:
             self.state = "idle"
 
     def _read(self, session: _Session) -> None:
+        wire = _wire()
         try:
             while True:
                 meta, arrays = wire.recv(session.sock)
@@ -197,6 +209,7 @@ class HelperServer:
                 session.changed.notify_all()
 
     def _send(self, session: _Session) -> None:
+        wire = _wire()
         while True:
             item = session.outbox.get()
             if item is None:
@@ -237,7 +250,7 @@ class HelperServer:
         finally:
             session.by_id.pop(job.job_id, None)
             del cache
-            mx.clear_cache()
+            _mx().clear_cache()
             self.state = "idle"
 
     def _run_chunks(self, session: _Session, job: _Job, cache: list) -> None:
@@ -257,6 +270,10 @@ class HelperServer:
         session.outbox.put(({"op": "done", "job_id": job.job_id}, None))
 
     def _compute(self, session: _Session, job: _Job, cache: list, group: range) -> None:
+        mx = _mx()
+        wire = _wire()
+        from .adapter import Capture
+
         sizes = [job.chunks[i] for i in group]
         starts = [sum(job.chunks[:i]) for i in group]
         chunks = []
@@ -314,6 +331,7 @@ def _keep_gpu_warm():
     stop = threading.Event()
 
     def tick() -> None:
+        mx = _mx()
         stream = mx.new_stream(mx.gpu)
         while not stop.wait(_KEEP_WARM_SECONDS):
             with mx.stream(stream):
@@ -371,6 +389,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--activation-fp16", action="store_true")
     parser.add_argument("--resident", type=int)
     args = parser.parse_args(argv)
+    from ..backend_guard import (
+        QuicksilverBackendRequiredError,
+        require_quicksilver_backend,
+    )
+
+    try:
+        require_quicksilver_backend()
+    except QuicksilverBackendRequiredError as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return 1
+
+    import mlx.core as mx
+    from ..utils.model_loading import cast_bf16_params_to_fp16
+    from . import wire
+    from .adapters import adapter_for
+    from .streaming import HAND_BACK_ABOVE, LayerStream, read_rate
+
     # The session token arrives on stdin so it never shows up in ps.
     token = sys.stdin.readline().strip().encode()
     if not token:
