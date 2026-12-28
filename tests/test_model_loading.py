@@ -216,9 +216,23 @@ class TestRemoteCodePreflight:
                 "omlx.patches._pinned_tokenizers.encoding_qwen4_87779bb0",
             ),
             (
+                "42b50dc5_lf",
+                trc._QWEN4_TOK_42B5_LF,
+                trc._QWEN4_ENC_42B5,
+                "omlx.patches._pinned_tokenizers.tokenization_qwen4_5c39c60c",
+                "omlx.patches._pinned_tokenizers.encoding_qwen4_87779bb0",
+            ),
+            (
                 "e4636e21_66faf226",
                 trc._QWEN4_TOK_E463,
                 trc._QWEN4_ENC_66FA,
+                "omlx.patches._pinned_tokenizers.tokenization_qwen4_5c39c60c",
+                "omlx.patches._pinned_tokenizers.encoding_qwen4_65b904c1",
+            ),
+            (
+                "e4636e21_66faf226_lf",
+                trc._QWEN4_TOK_E463_LF,
+                trc._QWEN4_ENC_66FA_LF,
                 "omlx.patches._pinned_tokenizers.tokenization_qwen4_5c39c60c",
                 "omlx.patches._pinned_tokenizers.encoding_qwen4_65b904c1",
             ),
@@ -249,6 +263,34 @@ class TestRemoteCodePreflight:
             assert ref == "tokenization_qwen4.Qwen4Tokenizer"
             assert cls.__module__ == want_tok_mod
             assert cls._chat_encoder_cls.__module__ == want_enc_mod
+
+        # AutoProcessor with LF-normalized encoding_qwen4.py also resolves cleanly.
+        proc_folder = tmp_path / "proc_lf"
+        proc_folder.mkdir()
+        (proc_folder / "processing_qwen4.py").write_bytes(b"raise RuntimeError('no')\n")
+        (proc_folder / "encoding_qwen4.py").write_bytes(b"raise RuntimeError('no')\n")
+        (proc_folder / "processor_config.json").write_text(
+            '{"auto_map": {"AutoProcessor": "processing_qwen4.Qwen4VLProcessor"}}'
+        )
+        proc_digests = {
+            "processing_qwen4.py": trc._QWEN4_PROC_42B5,
+            "encoding_qwen4.py": trc._QWEN4_ENC_66FA_LF,
+        }
+        monkeypatch.setattr(
+            trc, "_file_sha256", lambda p, d=proc_digests: d[p.name]
+        )
+        resolved_proc = trc._resolve_vendored_class(proc_folder, "AutoProcessor")
+        assert resolved_proc is not None
+        proc_cls, proc_ref = resolved_proc
+        assert proc_ref == "processing_qwen4.Qwen4VLProcessor"
+        assert (
+            proc_cls.__module__
+            == "omlx.patches._pinned_tokenizers.processing_qwen4_8dc71255"
+        )
+        assert (
+            proc_cls._chat_encoder_cls.__module__
+            == "omlx.patches._pinned_tokenizers.encoding_qwen4_65b904c1"
+        )
 
     def test_safe_metadata_does_not_load_the_tokenizer_twice(
         self, tmp_path, monkeypatch

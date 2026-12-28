@@ -24,10 +24,13 @@ from transformers import AutoProcessor, AutoTokenizer
 logger = logging.getLogger(__name__)
 
 _QWEN4_TOK_42B5 = "5c39c60c316d48c35b87839831ed11ac2f7cdce9370faef5bb55c455bbe57e96"
+_QWEN4_TOK_42B5_LF = "9b8acd7e15b92b9d17118b493bacb307da0822b3a61dc828a3aad4b230bbcbc9"
 _QWEN4_TOK_E463 = "ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18"
+_QWEN4_TOK_E463_LF = "90acaf772ae289794cd66414b96daf338ec5620443393ff81db9bd74d7da799f"
 _QWEN4_TOK_UNSLOTH = "e0c51e62841fe03a8b064d8057f0af17e8645c4329398ac40698d9778de65e70"
 _QWEN4_ENC_42B5 = "87779bb0f88dae1a3be428138ca02ea7d4b827fcd41005f1c24a12eac927fd32"
 _QWEN4_ENC_66FA = "65b904c1196040fce39387469b9c94a80d005a031eef441fdcdc282f2ee50ad7"
+_QWEN4_ENC_66FA_LF = "eb8360a87317b04d53d219b6fdad84424c97af352f7787ede0148855c4cb439b"
 _QWEN4_PROC_42B5 = "8dc71255f89c3011b1b5ff58fc273b924c758a7cc08b80655a319d41b582bef8"
 _QWEN4_DET_42B5 = "c2d6667ed07497bda43030ad7e5b971d5248dd36a1e95f85fa2d80c8f42c3e05"
 _ERNIE_TOK_32B7 = "50dde281b9913278cee68ba587398ebb500343447687f67e4ffe06df83098ec2"
@@ -36,10 +39,13 @@ _ERNIE_DEC_32B7 = "0ff13c80fcc8c10237c259d8bcd04e7b854ee940605bd84421c9eb89e7092
 
 TRUSTED_REMOTE_CODE: dict[str, str] = {
     _QWEN4_TOK_42B5: "Qwen/Qwen4-35B-A3B@42b50dc5/tokenization_qwen4.py",
+    _QWEN4_TOK_42B5_LF: "Qwen/Qwen4-35B-A3B@42b50dc5/tokenization_qwen4.py (LF)",
     _QWEN4_TOK_E463: "Qwen/Qwen4-35B-A3B@e4636e21/tokenization_qwen4.py",
+    _QWEN4_TOK_E463_LF: "Qwen/Qwen4-35B-A3B@e4636e21/tokenization_qwen4.py (LF)",
     _QWEN4_TOK_UNSLOTH: "unsloth/Qwen4-35B-A3B-MLX-4bit@72f35932/tokenization_qwen4.py",
     _QWEN4_ENC_42B5: "Qwen/Qwen4-35B-A3B@42b50dc5/encoding_qwen4.py",
     _QWEN4_ENC_66FA: "Qwen/Qwen4-35B-A3B@66faf226/encoding_qwen4.py",
+    _QWEN4_ENC_66FA_LF: "Qwen/Qwen4-35B-A3B@66faf226/encoding_qwen4.py (LF)",
     _QWEN4_PROC_42B5: "Qwen/Qwen4-35B-A3B@42b50dc5/processing_qwen4.py",
     _QWEN4_DET_42B5: "Qwen/Qwen4-35B-A3B@42b50dc5/qwen4_detector.py",
     _ERNIE_TOK_32B7: "baidu/ERNIE-5.5-Flash-Preview@32b76b6a/tokenization_ernie.py",
@@ -49,16 +55,21 @@ TRUSTED_REMOTE_CODE: dict[str, str] = {
 
 # Exact per-revision mapping from pinned file SHA-256 to vendored module name.
 # _QWEN4_TOK_E463 differs from _QWEN4_TOK_42B5 only in a single comment phrase
-# ("on qwen4xml v1.1") and has identical executable code.
+# ("on qwen4xml v1.1") and has identical executable code. The *_LF digests are
+# exact LF-normalized copies of the upstream CRLF files shipped by quant repos
+# (e.g. mlx-works/Qwen4-35B-A3B-oQ2e-mtp).
 _QWEN4_TOK_MODULES: dict[str, str] = {
     _QWEN4_TOK_42B5: "tokenization_qwen4_5c39c60c",
+    _QWEN4_TOK_42B5_LF: "tokenization_qwen4_5c39c60c",
     _QWEN4_TOK_E463: "tokenization_qwen4_5c39c60c",
+    _QWEN4_TOK_E463_LF: "tokenization_qwen4_5c39c60c",
     _QWEN4_TOK_UNSLOTH: "tokenization_qwen4_e0c51e62",
 }
 
 _QWEN4_ENC_MODULES: dict[str, str] = {
     _QWEN4_ENC_42B5: "encoding_qwen4_87779bb0",
     _QWEN4_ENC_66FA: "encoding_qwen4_65b904c1",
+    _QWEN4_ENC_66FA_LF: "encoding_qwen4_65b904c1",
 }
 
 _QWEN4_PROC_MODULES: dict[str, str] = {
