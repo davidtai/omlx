@@ -19,16 +19,22 @@ _SDPA_DECODE_FILE = "sdpa_decode_kernels.h"
 _SPARSE_GQA_FILE = "steel_sparse_gqa_attention.h"
 _PACKED_SPARSE_FILE = "steel_packed_sparse_attention.h"
 _PACKED_SPARSE_METAL_FILE = "packed_sparse_attention.metal"
+# Each entry maps a ported kernel name to ((filename, kernel_names, require_header), ...).
 _PORTED_KERNELS = {
     "packed_sparse_attention": (
-        _PACKED_SPARSE_FILE,
-        ("deepseek_v41_packed_attention",),
+        (_PACKED_SPARSE_FILE, ("deepseek_v41_packed_attention",), True),
+        (_PACKED_SPARSE_METAL_FILE, ("deepseek_v41_prefill_unpack_kv",), False),
     ),
     "sdpa_decode": (
-        _SDPA_DECODE_FILE,
-        ("omlx_sdpa_decode", "omlx_sdpa_decode_2pass_1", "omlx_sdpa_decode_2pass_2"),
+        (
+            _SDPA_DECODE_FILE,
+            ("omlx_sdpa_decode", "omlx_sdpa_decode_2pass_1", "omlx_sdpa_decode_2pass_2"),
+            True,
+        ),
     ),
-    "sparse_gqa_attention": (_SPARSE_GQA_FILE, ("qwen4_qsa_sparse_gqa_attention",)),
+    "sparse_gqa_attention": (
+        (_SPARSE_GQA_FILE, ("qwen4_qsa_sparse_gqa_attention",), True),
+    ),
 }
 
 
@@ -55,16 +61,10 @@ def has_kernel(name: str) -> bool:
         return True
     if name not in _PORTED_KERNELS:
         return False
-    if not _metal_port.sources_present(_DIR, *_PORTED_KERNELS[name]):
-        return False
-    if name == "packed_sparse_attention":
-        return _metal_port.sources_present(
-            _DIR,
-            _PACKED_SPARSE_METAL_FILE,
-            ("deepseek_v41_prefill_unpack_kv",),
-            header=False,
-        )
-    return True
+    return all(
+        _metal_port.sources_present(_DIR, filename, kernels, header=need_header)
+        for filename, kernels, need_header in _PORTED_KERNELS[name]
+    )
 
 
 NATIVE_AVAILABLE = _ext is not None
@@ -287,11 +287,30 @@ _PACKED_SPARSE_PROLOGUE = """\
 """
 
 
+def _match_aot_precise_math(src: str, *, require_div: bool = False) -> str:
+    """Match the AOT metallib's ``-fno-fast-math`` precise fp32 math inside
+    ``mx.fast.metal_kernel`` (which compiles with ``MTLMathFloatingPointFunctionsFast``)."""
+    out = src.replace("metal::exp(", "metal::precise::exp(")
+    if out == src:
+        raise RuntimeError(
+            "packed_sparse_attention source missing expected metal::exp calls"
+        )
+    if require_div:
+        div_out = out.replace("return x / y;", "return metal::precise::divide(x, y);")
+        if div_out == out:
+            raise RuntimeError(
+                "packed_sparse_attention header missing expected DeepseekV41SparseDivOp"
+            )
+        out = div_out
+    return out
+
+
 @functools.cache
 def _packed_sparse_header() -> str:
     hdr = _metal_port.kernel_header(_DIR, _PACKED_SPARSE_FILE)
     if hdr is None:
         raise RuntimeError("packed_sparse_attention kernel headers are unavailable")
+    hdr = _match_aot_precise_math(hdr, require_div=True)
     return hdr + "\n" + _PACKED_SPARSE_THREAD_OVERLOAD
 
 
@@ -318,6 +337,7 @@ def _packed_sparse_kernel():
     body = _metal_port.kernel_body(_DIR, _PACKED_SPARSE_FILE, kernel)
     if body is None:
         raise RuntimeError("deepseek_v41_packed_attention source is unavailable")
+    body = _match_aot_precise_math(body)
     return mx.fast.metal_kernel(
         name="omlx_" + kernel,
         input_names=[

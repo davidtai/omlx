@@ -331,3 +331,22 @@ def test_deepseek_v41_language_routes_local_only_prefill_to_port(zero_ext, monke
     assert port_calls == 1
     assert out.shape == (1, 16, 64)
     assert mx.all(mx.isfinite(out)).item()
+
+
+def test_packed_sparse_attention_port_uses_precise_math_matching_aot():
+    """Ported header and kernel body must rewrite unqualified metal::exp and
+    division to metal::precise::* to match AOT -fno-fast-math metallibs."""
+    hdr = attention_fast._packed_sparse_header()
+    assert "metal::precise::exp(" in hdr
+    assert "metal::exp(" not in hdr
+    assert "metal::precise::divide(x, y)" in hdr
+
+    body = attention_fast._match_aot_precise_math(
+        attention_fast._metal_port.kernel_body(
+            attention_fast._DIR,
+            attention_fast._PACKED_SPARSE_FILE,
+            "deepseek_v41_packed_attention",
+        )
+    )
+    assert "metal::precise::exp(" in body
+    assert "metal::exp(" not in body
