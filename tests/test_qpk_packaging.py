@@ -149,8 +149,22 @@ def _make_staged_launcher_tree(tmp_path: Path, cli_body: str) -> tuple[Path, Pat
 
     venv_dir = tmp_path / "venv"
     venv_bin = venv_dir / "bin"
+    site_packages = (
+        venv_dir
+        / "lib"
+        / f"python{sys.version_info[0]}.{sys.version_info[1]}"
+        / "site-packages"
+    )
     venv_bin.mkdir(parents=True)
-    os.symlink(sys.executable, venv_bin / "python")
+    site_packages.mkdir(parents=True)
+    # Create a real minimal pyvenv.cfg so sysconfig.get_path("purelib") resolves
+    # inside tmp_path/venv rather than the host Python installation.
+    (venv_dir / "pyvenv.cfg").write_text(
+        f"home = {os.path.dirname(os.path.realpath(sys.executable))}\n"
+        "include-system-site-packages = false\n",
+        encoding="utf-8",
+    )
+    os.symlink(os.path.realpath(sys.executable), venv_bin / "python")
     (venv_dir / ".qpk-ready").write_text(f"{venv_key}\n", encoding="utf-8")
     return pkg_root, launcher, venv_dir, venv_key
 
@@ -241,7 +255,19 @@ def test_package_script_fails_closed_on_bad_ref(tmp_path):
 def test_launcher_writes_nothing_into_readonly_pkg_root(tmp_path):
     pkg_root, launcher, venv_dir, _ = _make_staged_launcher_tree(
         tmp_path,
-        "def main():\n    print('RO-OK')\n",
+        (
+            "import subprocess, sys\n"
+            "def main():\n"
+            "    out = subprocess.check_output(\n"
+            "        [sys.executable, '-m', 'omlx.child_worker'], text=True\n"
+            "    ).strip()\n"
+            "    print(f'RO-OK:{out}')\n"
+        ),
+    )
+    (pkg_root / "omlx" / "child_worker.py").write_text(
+        "import os, omlx\n"
+        "print('CHILD-OK:' + os.environ.get('PYTHONPATH', 'UNSET'))\n",
+        encoding="utf-8",
     )
     before = sorted(p.relative_to(pkg_root).as_posix() for p in pkg_root.rglob("*"))
 
@@ -257,13 +283,27 @@ def test_launcher_writes_nothing_into_readonly_pkg_root(tmp_path):
     os.chmod(pkg_root, 0o555)
 
     try:
+        decoy = tmp_path / "decoy_child"
+        (decoy / "omlx").mkdir(parents=True)
+        (decoy / "omlx" / "__init__.py").write_text("", encoding="utf-8")
+        (decoy / "omlx" / "child_worker.py").write_text(
+            "raise RuntimeError('decoy child must not run')\n", encoding="utf-8"
+        )
         env = os.environ.copy()
         env["ZEROMLX_PYTHON"] = os.path.realpath(str(venv_dir / "bin" / "python"))
         env["ZEROMLX_VENV_DIR"] = str(venv_dir)
+        env["PYTHONPATH"] = str(decoy)
         env.pop("PYTHONDONTWRITEBYTECODE", None)
-        r = subprocess.run([str(launcher)], env=env, capture_output=True, text=True, timeout=15)
+        r = subprocess.run(
+            [str(launcher)],
+            cwd=str(tmp_path),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
         assert r.returncode == 0, r.stderr
-        assert r.stdout.strip() == "RO-OK"
+        assert r.stdout.strip() == "RO-OK:CHILD-OK:UNSET"
         after = sorted(p.relative_to(pkg_root).as_posix() for p in pkg_root.rglob("*"))
         assert after == before
     finally:
@@ -308,20 +348,20 @@ def test_launcher_reclaims_stale_dead_pid_lock(tmp_path):
     dead_proc.wait()
     (lock_dir / "pid").write_text(f"{dead_proc.pid}\n", encoding="utf-8")
 
-    # Use a fake python wrapper that satisfies version check and creates the
-    # venv quickly without network access so we exercise the real lock takeover.
+    import sys
+
+    # Use a fake python wrapper that satisfies version check and creates a real
+    # venv (with a no-op pip stub so no network is touched) to exercise the real
+    # lock takeover + .pth registration end-to-end.
     fake_py = tmp_path / "fake-py"
     real_py = os.path.realpath(str(venv_dir / "bin" / "python"))
+    sp_rel = f"lib/python{sys.version_info[0]}.{sys.version_info[1]}/site-packages"
     fake_py.write_text(
         f"#!/bin/sh\n"
         f"if [ \"$1\" = \"-I\" ] && [ \"$2\" = \"-m\" ] && [ \"$3\" = \"venv\" ]; then\n"
-        f"    mkdir -p \"$4/bin\"\n"
-        f"    cat > \"$4/bin/python\" <<'EOF'\n"
-        f"#!/bin/sh\n"
-        f"if [ \"$1\" = \"-I\" ] && [ \"$2\" = \"-m\" ] && [ \"$3\" = \"pip\" ]; then exit 0; fi\n"
-        f"exec \"{real_py}\" \"$@\"\n"
-        f"EOF\n"
-        f"    chmod +x \"$4/bin/python\"\n"
+        f"    \"{real_py}\" -I -m venv --without-pip \"$4\"\n"
+        f"    mkdir -p \"$4/{sp_rel}/pip\"\n"
+        f"    printf 'raise SystemExit(0)\\n' > \"$4/{sp_rel}/pip/__main__.py\"\n"
         f"    exit 0\n"
         f"fi\n"
         f"exec \"{real_py}\" \"$@\"\n",

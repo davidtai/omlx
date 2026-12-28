@@ -289,6 +289,41 @@ if ! is_stamp_valid; then
     provision_venv
 fi
 
+# Register PKG_ROOT via a .pth file in the venv's site-packages so child
+# processes launched with `sys.executable -m omlx...` also resolve the checked
+# Quickpack tree. Rewrite atomically only when PKG_ROOT changes.
+"$VENV_DIR/bin/python" -I - "$PKG_ROOT" <<'PY'
+import os
+import sys
+import sysconfig
+
+pkg_root = sys.argv[1]
+purelib = sysconfig.get_path("purelib")
+if not purelib or not os.path.isdir(purelib):
+    sys.stderr.write(f"0mlx: venv site-packages directory not found: {purelib}\n")
+    raise SystemExit(1)
+
+pth_path = os.path.join(purelib, "_omlx_qpk_tree.pth")
+want = pkg_root + "\n"
+current = None
+if os.path.isfile(pth_path):
+    try:
+        with open(pth_path, "r", encoding="utf-8") as fh:
+            current = fh.read()
+    except OSError:
+        current = None
+if current != want:
+    tmp_path = f"{pth_path}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        fh.write(want)
+    os.replace(tmp_path, pth_path)
+PY
+
+# Prevent child Python processes from inheriting ambient PYTHONPATH or writing
+# __pycache__/*.pyc into the Quickpack store tree.
+unset PYTHONPATH
+export PYTHONDONTWRITEBYTECODE=1
+
 # Run under -I -B (ignores cwd/PYTHONPATH and never writes __pycache__ into the
 # Quickpack store) and prepend PKG_ROOT to sys.path so omlx always runs directly
 # from the checked Quickpack tree.
