@@ -363,10 +363,29 @@ def convert(source, destination, *, preserve_mtp=False):
     )
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
+    import sys
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hf-path", required=True)
     parser.add_argument("--mlx-path", required=True)
     parser.add_argument("--preserve-mtp", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+
+    from omlx.backend_guard import (
+        QuicksilverBackendRequiredError,
+        require_quicksilver_backend,
+    )
+
+    try:
+        require_quicksilver_backend()
+    except QuicksilverBackendRequiredError as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return 1
+
     convert(args.hf_path, args.mlx_path, preserve_mtp=args.preserve_mtp)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

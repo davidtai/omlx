@@ -172,25 +172,99 @@ def test_cluster_workers_fail_closed_on_stock_mlx(monkeypatch, capsys):
     assert "libquicksilver.dylib" in capsys.readouterr().err
 
 
-def test_prefill_helper_worker_does_not_import_mlx_at_module_level():
-    import subprocess
-    import sys
+def test_all_omlx_process_entrypoints_enforce_quicksilver_backend():
+    """Walk every process entrypoint under omlx/ and verify it is either MLX-free
+    or enforces require_quicksilver_backend()."""
+    import ast
+    from pathlib import Path
 
-    res = subprocess.run(
-        [
-            sys.executable,
-            "-c",
+    omlx_root = Path(__file__).resolve().parents[1] / "omlx"
+    non_mlx_allowlist = {
+        "_hf_download_worker.py",
+    }
+    found_guarded: set[str] = set()
+    found_non_mlx: set[str] = set()
+
+    for py_path in sorted(omlx_root.rglob("*.py")):
+        src = py_path.read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=str(py_path))
+        has_main_block = any(
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.Compare)
+            and isinstance(node.test.left, ast.Name)
+            and node.test.left.id == "__name__"
+            for node in tree.body
+        )
+        if not has_main_block:
+            continue
+
+        rel = py_path.relative_to(omlx_root).as_posix()
+        imports_mlx = any(
             (
-                "import sys, omlx.prefill_helper.worker\n"
-                "assert 'mlx' not in sys.modules and 'mlx.core' not in sys.modules, "
-                "[m for m in sys.modules if m == 'mlx' or m.startswith('mlx.')]\n"
-            ),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+                isinstance(node, ast.Import)
+                and any(
+                    a.name == "mlx" or a.name.startswith("mlx.") for a in node.names
+                )
+            )
+            or (
+                isinstance(node, ast.ImportFrom)
+                and node.module is not None
+                and (node.module == "mlx" or node.module.startswith("mlx."))
+            )
+            for node in ast.walk(tree)
+        )
+        calls_guard = any(
+            isinstance(node, ast.Call)
+            and (
+                (isinstance(node.func, ast.Name) and node.func.id == "require_quicksilver_backend")
+                or (
+                    isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "require_quicksilver_backend"
+                )
+            )
+            for node in ast.walk(tree)
+        )
+
+        if rel in non_mlx_allowlist:
+            assert not imports_mlx, f"allowlisted non-MLX entrypoint {rel} imports mlx"
+            found_non_mlx.add(rel)
+        else:
+            assert calls_guard, (
+                f"omlx process entrypoint {rel} has __main__ without require_quicksilver_backend()"
+            )
+            found_guarded.add(rel)
+
+    assert found_non_mlx == non_mlx_allowlist
+    assert {
+        "cli.py",
+        "server.py",
+        "prefill_helper/worker.py",
+        "patches/deepseek_v41/convert.py",
+        "cluster/worker.py",
+        "cluster/collective_worker.py",
+        "cluster/inference_worker.py",
+        "cluster/pipeline_smoke_worker.py",
+        "cluster/minimax_decode_smoke_worker.py",
+        "cluster/performance_worker.py",
+    }.issubset(found_guarded)
+
+
+def test_deepseek_v41_convert_main_fails_closed_on_stock_mlx(monkeypatch, capsys):
+    from omlx.patches.deepseek_v41 import convert as dsv41_convert
+
+    monkeypatch.delenv(ALLOW_STOCK_MLX_ENV, raising=False)
+    monkeypatch.setattr(backend_guard, "probe_mlx_runtime", lambda: ("0.33.0", None))
+
+    called = {"convert": False}
+    monkeypatch.setattr(
+        dsv41_convert,
+        "convert",
+        lambda *a, **kw: called.__setitem__("convert", True),
     )
-    assert res.returncode == 0, f"stderr:\n{res.stderr}\nstdout:\n{res.stdout}"
+    rc = dsv41_convert.main(["--hf-path", "/tmp/hf", "--mlx-path", "/tmp/mlx"])
+    assert rc == 1
+    assert "libquicksilver.dylib" in capsys.readouterr().err
+    assert not called["convert"]
 
 
 def test_prefill_helper_worker_main_fails_closed_before_load_first(monkeypatch, capsys):
