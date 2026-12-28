@@ -22,7 +22,7 @@ import mlx.core as mx
 
 logger = logging.getLogger(__name__)
 
-_KERNEL_RE = re.compile(r"\[\[kernel\b[^\]]*\]\]\s*void\s+(\w+)\s*\(")
+_KERNEL_RE = re.compile(r"(?:\[\[kernel\b[^\]]*\]\]|\bkernel)\s+void\s+(\w+)\s*\(")
 _TEMPLATE_RE = re.compile(r"template\s*<[^;{}]*>\s*")
 _FUNCTION_CONSTANT_RE = re.compile(
     r"^[ \t]*constant\s+\w+\s+\w+\s*\[\[function_constant\(\d+\)\]\];[ \t]*\n",
