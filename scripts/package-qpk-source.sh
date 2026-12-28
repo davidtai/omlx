@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Build a deterministic Quickpack closure source archive for quicksilver-ai/omlx.
 #
@@ -12,7 +12,7 @@
 # and large offline eval/benchmark/quantization data files (omlx/eval/data/,
 # omlx/admin/bench_corpora/, omlx/oq*_calibration_data.json), which remain intact
 # in the full repository and Homebrew distributions.
-set -eu
+set -euo pipefail
 
 REPO_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)"
 GIT_REF="${2:-HEAD}"

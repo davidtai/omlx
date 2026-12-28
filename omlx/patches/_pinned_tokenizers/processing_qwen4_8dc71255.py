@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Vendored from Qwen/Qwen4-35B-A3B@42b50dc5 (Apache-2.0, Alibaba Cloud).
+# Vendored from Qwen/Qwen4-35B-A3B@42b50dc5/processing_qwen4.py (Apache-2.0, Qwen Team).
 """processing_qwen4.py -- Qwen4 multimodal processor (no Jinja).
 
 ``transformers``' :class:`~transformers.ProcessorMixin.apply_chat_template`
@@ -57,13 +57,13 @@ from transformers.processing_utils import ProcessingKwargs, ProcessorMixin, Unpa
 from transformers.utils import logging
 from transformers.video_utils import VideoInput, make_batched_videos
 
-from .encoding_qwen4 import Qwen4ChatEncoder
+from .encoding_qwen4_87779bb0 import Qwen4ChatEncoder
 
 if TYPE_CHECKING:
     # ``encoding_qwen4`` is listed here only so that HF's remote-code loader copies it into the
     # dynamic-module cache. Keep it even though it is unused.
-    from .encoding_qwen4 import Qwen4ChatEncoder  # noqa: F401
-    from .tokenization_qwen4 import Qwen4Tokenizer
+    from .encoding_qwen4_87779bb0 import Qwen4ChatEncoder  # noqa: F401
+    from .tokenization_qwen4_5c39c60c import Qwen4Tokenizer
 
 logger = logging.get_logger(__name__)
 
@@ -632,7 +632,7 @@ class Qwen4VLProcessor(ProcessorMixin):
         Use this view for both tokenization and image/video extraction. Match
         the tokenizer's preserve_thinking option; caller-owned input is unchanged.
         """
-        return Qwen4ChatEncoder(self.tokenizer).normalize_messages(
+        return self._chat_encoder_cls(self.tokenizer).normalize_messages(
             conversation,
             preserve_thinking=preserve_thinking,
         )

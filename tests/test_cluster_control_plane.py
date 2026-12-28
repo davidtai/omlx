@@ -199,10 +199,14 @@ def test_worker_requires_a_valid_coordinator_acknowledgement():
             stream, _ = listener.accept()
             with stream:
                 challenge = b"q" * 32
-                stream.sendall(struct.pack("!4sI32s", b"OC2C", 1, challenge))
+                stream.sendall(
+                    struct.pack("!4sI32s", b"OC2C", control_module._VERSION, challenge)
+                )
                 handshake = stream.recv(struct.calcsize("!4sII32s"))
                 assert b"c" * 64 not in handshake
-                stream.sendall(struct.pack("!4sI32s", b"NOPE", 1, b"\0" * 32))
+                stream.sendall(
+                    struct.pack("!4sI32s", b"NOPE", control_module._VERSION, b"\0" * 32)
+                )
 
     thread = threading.Thread(target=fake_coordinator)
     thread.start()
@@ -239,7 +243,7 @@ def test_worker_authenticates_payload_before_unpickling():
         struct.pack(
             "!4sIIII32s",
             b"OC2M",
-            1,
+            control_module._VERSION,
             1,
             len(payload),
             zlib.crc32(payload),
@@ -270,7 +274,14 @@ def test_worker_rejects_authenticated_pickle_payload():
     )
     control._stream = receiver
     payload = pickle.dumps({"unsafe": "payload"})
-    prefix = struct.pack("!4sIIII", b"OC2M", 1, 1, len(payload), zlib.crc32(payload))
+    prefix = struct.pack(
+        "!4sIIII",
+        b"OC2M",
+        control_module._VERSION,
+        1,
+        len(payload),
+        zlib.crc32(payload),
+    )
     tag = hmac.new(
         control._token,
         control_module._MESSAGE_AUTH_DOMAIN + prefix + payload,
@@ -283,6 +294,41 @@ def test_worker_rejects_authenticated_pickle_payload():
     finally:
         sender.close()
         control.close()
+
+
+def test_control_plane_version_bumped_and_v1_handshake_rejected():
+    assert control_module._VERSION == 2
+    port = _free_port()
+    ready = threading.Event()
+
+    def legacy_v1_coordinator():
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", port))
+            listener.listen(1)
+            ready.set()
+            stream, _ = listener.accept()
+            with stream:
+                stream.sendall(struct.pack("!4sI32s", b"OC2C", 1, b"v" * 32))
+
+    thread = threading.Thread(target=legacy_v1_coordinator)
+    thread.start()
+    assert ready.wait(2)
+    with (
+        pytest.raises(RuntimeError, match="challenge is invalid"),
+        RankControlPlane(
+            rank=1,
+            world_size=2,
+            host="127.0.0.1",
+            port=port,
+            token="f" * 64,
+            connect_timeout=2,
+            io_timeout=2,
+        ),
+    ):
+        pass
+    thread.join(2)
+    assert not thread.is_alive()
 
 
 @pytest.mark.parametrize("error_number", [errno.EACCES, errno.EPERM, errno.ETIMEDOUT])

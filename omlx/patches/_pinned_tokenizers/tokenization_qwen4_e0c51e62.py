@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# Vendored from Qwen/Qwen4-35B-A3B@e4636e21 (Apache-2.0, Alibaba Cloud).
+# Vendored from unsloth/Qwen4-35B-A3B-MLX-4bit@72f35932/tokenization_qwen4.py (Apache-2.0, Qwen Team).
 """Tokenizer used for the Qwen4 chat encoding protocol."""
 
 from __future__ import annotations
 
-import logging
 import os
 from pathlib import Path
 from shutil import copyfile
@@ -16,9 +15,7 @@ from tokenizers import AddedToken
 from transformers.convert_slow_tokenizer import bytes_to_unicode
 from transformers.tokenization_utils import PreTrainedTokenizer
 
-from .encoding_qwen4 import Qwen4ChatEncoder
-
-logger = logging.getLogger(__name__)
+from .encoding_qwen4_87779bb0 import Qwen4ChatEncoder
 
 VOCAB_FILES_NAMES = {"vocab_file": "tiktoken.model"}
 
@@ -26,6 +23,7 @@ class Qwen4Tokenizer(PreTrainedTokenizer):
     """Qwen3.8 BPE plus Qwen4's Python-rendered message encoding protocol."""
 
     vocab_files_names = VOCAB_FILES_NAMES
+    _chat_encoder_cls = Qwen4ChatEncoder
     model_input_names = ("input_ids", "attention_mask")
 
     # 248044 base tokens + 276 special/reserved slots = config vocab_size.
@@ -132,7 +130,7 @@ class Qwen4Tokenizer(PreTrainedTokenizer):
 
         encoded_vocab = [token for token, _ in token_items]
         # XGrammar's raw-vocab convention reads a leading b"\x00" as "this is one of
-        # my own special tokens", so the byte token b"\x00" (id 188)
+        # my own special tokens", so the byte token b"\x00" (id 188 on qwen4xml v1.1)
         # lands in ``special_token_ids`` and gets masked out. Leave it that way. An
         # earlier revision renamed the slot to a placeholder string to keep
         # ``special_token_ids`` empty, but a placeholder is ordinary *text*: measured
@@ -320,11 +318,11 @@ class Qwen4Tokenizer(PreTrainedTokenizer):
         """Render and tokenize a conversation."""
         if kwargs:
             unknown = ", ".join(sorted(kwargs))
-            logger.warning("Ignoring unsupported apply_chat_template arguments: %s", unknown)
+            raise TypeError(f"unsupported apply_chat_template arguments: {unknown}")
         
         is_batched = self._is_batched_conversation(conversation)
         conversations = list(conversation) if is_batched else [conversation]
-        encoder = Qwen4ChatEncoder(self)
+        encoder = self._chat_encoder_cls(self)
         segment_batches = [
             encoder.encode(
                 list(messages),

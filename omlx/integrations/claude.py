@@ -26,58 +26,12 @@ _CROSS_SESSION_BOOLEAN_BLOCKING_VARS = (
 )
 
 
-# Explicit allowlist of ambient environment variables forwarded to the
-# Claude Code subprocess. Secrets (such as provider API keys) and bundled
-# Python variables are never copied into the child environment.
-_CLAUDE_ENV_ALLOWLIST_EXACT = frozenset(
-    {
-        "COLORTERM",
-        "DISPLAY",
-        "EDITOR",
-        "HOME",
-        "LANG",
-        "LOGNAME",
-        "NODE_EXTRA_CA_CERTS",
-        "NO_PROXY",
-        "PATH",
-        "SHELL",
-        "SSH_AUTH_SOCK",
-        "SSL_CERT_DIR",
-        "SSL_CERT_FILE",
-        "TERM",
-        "TERM_PROGRAM",
-        "TERM_PROGRAM_VERSION",
-        "TMPDIR",
-        "TZ",
-        "USER",
-        "VISUAL",
-        "ALL_PROXY",
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "all_proxy",
-        "http_proxy",
-        "https_proxy",
-        "no_proxy",
-        "DO_NOT_TRACK",
-        "DISABLE_AUTOUPDATER",
-        "DISABLE_ERROR_REPORTING",
-        "DISABLE_FEEDBACK_COMMAND",
-        "DISABLE_GROWTHBOOK",
-        "DISABLE_TELEMETRY",
-        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
-        "CLAUDE_CONFIG_DIR",
-    }
-)
-_CLAUDE_ENV_ALLOWLIST_PREFIXES = ("LC_", "XDG_")
-
-
-def _build_claude_child_env(source: dict[str, str]) -> dict[str, str]:
-    """Copy only allowlisted ambient variables into Claude Code's child env."""
+def _strip_api_key_vars(env: dict[str, str]) -> dict[str, str]:
+    """Strip ambient provider *_API_KEY variables while keeping the user's dev env."""
     return {
         key: value
-        for key, value in source.items()
-        if key in _CLAUDE_ENV_ALLOWLIST_EXACT
-        or key.startswith(_CLAUDE_ENV_ALLOWLIST_PREFIXES)
+        for key, value in env.items()
+        if not key.endswith("_API_KEY")
     }
 
 
@@ -147,12 +101,13 @@ class ClaudeCodeIntegration(Integration):
             print(disabled_reason)
             raise SystemExit(1)
 
-        env = _build_claude_child_env(os.environ)
+        env = _strip_api_key_vars(self._scrubbed_env())
         env["ANTHROPIC_BASE_URL"] = ctx.base_url
         # Use the actual omlx API key so Claude Code authenticates correctly.
         # Fallback to "omlx" only when no API key is configured (open server).
-        # Ambient provider keys are never copied because env is built from
-        # _CLAUDE_ENV_ALLOWLIST_EXACT / _CLAUDE_ENV_ALLOWLIST_PREFIXES.
+        # Ambient provider *_API_KEY variables are stripped above so Claude Code
+        # authenticates strictly via ANTHROPIC_AUTH_TOKEN while preserving the
+        # user's shell/dev environment (GH_TOKEN, JAVA_HOME, VIRTUAL_ENV, etc.).
         env["ANTHROPIC_AUTH_TOKEN"] = ctx.auth_token
         env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = "0"
         # Allows automode to work without generating Claude server message.

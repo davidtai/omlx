@@ -2,15 +2,32 @@
 # SPDX-License-Identifier: Apache-2.0
 # Quickpack launcher for 0MLX (quicksilver-ai/omlx).
 #
-# Provisions a cached, hash-verified Python 3.11-3.13 virtual environment
-# outside .quickpack/ and runs omlx.cli from the installed Quickpack tree.
+# Provisions a cached, hash-verified Python 3.11-3.13 dependency virtual
+# environment outside .quickpack/ and runs omlx.cli directly from the
+# installed Quickpack tree under isolated Python (-I) without writing into
+# .quickpack/.
 set -eu
 
-# Resolve symlinks so QPK_PKG_DIR points to <installed-package>/packages/omlx
-# even when invoked through $QPK_INSTALL_DIR/0mlx or ~/.local/bin/0mlx.
+# Never trigger legacy CMake/Xcode custom-kernel builds during provisioning.
+unset OMLX_WITH_CUSTOM_KERNEL
+
+# Check platform up front: requirements lock Apple Silicon macOS arm64 wheels.
+if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
+    printf '0mlx: Apple Silicon (macOS arm64) is required (detected %s/%s)\n' "$(uname -s)" "$(uname -m)" >&2
+    exit 1
+fi
+
+# Resolve symlinks (bounded against loops) so QPK_PKG_DIR points to
+# <installed-package>/packages/omlx even when invoked through $QPK_INSTALL_DIR/0mlx.
 resolve_script_path() {
     target="$1"
+    hops=0
     while [ -L "$target" ]; do
+        hops=$((hops + 1))
+        if [ "$hops" -gt 40 ]; then
+            printf '0mlx: too many symlink levels resolving %s\n' "$1" >&2
+            exit 1
+        fi
         dir="$(CDPATH= cd -- "$(dirname -- "$target")" && pwd -P)"
         link="$(readlink "$target")"
         case "$link" in
@@ -31,22 +48,27 @@ OMLX_DIR="$PKG_ROOT/omlx"
 BUILD_REQS="$QPK_PKG_DIR/qpk-build-requirements.txt"
 RUNTIME_REQS="$QPK_PKG_DIR/qpk-requirements.txt"
 
+if [ ! -f "$QPK_PKG_DIR/quickpack.yaml" ] || [ ! "$PKG_ROOT/packages/omlx/quickpack.yaml" -ef "$QPK_PKG_DIR/quickpack.yaml" ]; then
+    printf '0mlx: invalid Quickpack package layout at %s (expected packages/omlx/quickpack.yaml)\n' "$PKG_ROOT" >&2
+    exit 1
+fi
+
 if [ ! -f "$BUILD_REQS" ] || [ ! -f "$RUNTIME_REQS" ]; then
     printf '0mlx: missing hash-pinned requirement files under %s\n' "$QPK_PKG_DIR" >&2
     exit 1
 fi
 
-if [ ! -f "$PKG_ROOT/pyproject.toml" ] || [ ! -f "$PKG_ROOT/setup.py" ]; then
-    printf '0mlx: missing pyproject.toml/setup.py at package root %s\n' "$PKG_ROOT" >&2
+if [ ! -f "$OMLX_DIR/__init__.py" ] || [ ! -f "$OMLX_DIR/cli.py" ]; then
+    printf '0mlx: missing omlx package under %s\n' "$PKG_ROOT" >&2
     exit 1
 fi
 
-# Find a supported Python interpreter (>=3.11,<3.14).
+# Find a supported Python interpreter (>=3.11,<3.14), always invoking with -I.
 check_python() {
     cand="$1"
     [ -n "$cand" ] || return 1
     command -v "$cand" >/dev/null 2>&1 || [ -x "$cand" ] || return 1
-    "$cand" -c 'import sys; raise SystemExit(0 if (3, 11) <= sys.version_info[:2] < (3, 14) else 1)' >/dev/null 2>&1
+    "$cand" -I -c 'import sys; raise SystemExit(0 if (3, 11) <= sys.version_info[:2] < (3, 14) else 1)' >/dev/null 2>&1
 }
 
 find_python() {
@@ -83,28 +105,21 @@ find_python() {
 }
 
 PYTHON_BIN="$(find_python)"
-PY_TAG="$("$PYTHON_BIN" -c 'import sys; print(f"py{sys.version_info[0]}{sys.version_info[1]}")')"
+PY_TAG="$("$PYTHON_BIN" -I -c 'import sys; print(f"py{sys.version_info[0]}{sys.version_info[1]}")')"
 
-# Compute a deterministic cache key from the lockfiles, package root, and Python minor version.
-VENV_KEY="$("$PYTHON_BIN" - "$PKG_ROOT" "$QPK_PKG_DIR" "$OMLX_DIR" "$PY_TAG" <<'PY'
+# Compute a deterministic dependency cache key under -I (immune to cwd/PYTHONPATH).
+# omlx itself is imported directly from PKG_ROOT at runtime so updates never run
+# a stale installed copy.
+VENV_KEY="$("$PYTHON_BIN" -I - "$BUILD_REQS" "$RUNTIME_REQS" "$PY_TAG" <<'PY'
 import hashlib
-import os
 import sys
 
-pkg_root, qpk_pkg_dir, omlx_dir, py_tag = sys.argv[1:5]
+build_reqs, runtime_reqs, py_tag = sys.argv[1:4]
 h = hashlib.sha256()
 h.update(py_tag.encode("utf-8"))
 h.update(b"\0")
-h.update(pkg_root.encode("utf-8"))
-h.update(b"\0")
-for rel in (
-    os.path.join(qpk_pkg_dir, "qpk-build-requirements.txt"),
-    os.path.join(qpk_pkg_dir, "qpk-requirements.txt"),
-    os.path.join(qpk_pkg_dir, "quickpack.yaml"),
-    os.path.join(omlx_dir, "_version.py"),
-    os.path.join(pkg_root, "pyproject.toml"),
-):
-    with open(rel, "rb") as fh:
+for path in (build_reqs, runtime_reqs):
+    with open(path, "rb") as fh:
         h.update(fh.read())
     h.update(b"\0")
 print(h.hexdigest()[:16])
@@ -115,42 +130,133 @@ CACHE_BASE="${XDG_CACHE_HOME:-$HOME/.cache}/0mlx"
 VENV_DIR="${ZEROMLX_VENV_DIR:-$CACHE_BASE/qpk-venv-$PY_TAG-$VENV_KEY}"
 READY_STAMP="$VENV_DIR/.qpk-ready"
 
+# Normalize VENV_DIR and refuse any path inside PKG_ROOT or .quickpack/.
+VENV_CANON="$("$PYTHON_BIN" -I - "$VENV_DIR" "$PKG_ROOT" <<'PY'
+import os
+import sys
+
+venv_path = os.path.realpath(os.path.abspath(sys.argv[1]))
+pkg_root = os.path.realpath(os.path.abspath(sys.argv[2]))
+if venv_path == pkg_root or venv_path.startswith(pkg_root + os.sep):
+    sys.stderr.write(
+        f"0mlx: refusing ZEROMLX_VENV_DIR inside installed package tree ({venv_path})\n"
+    )
+    raise SystemExit(1)
+parts = venv_path.split(os.sep)
+if ".quickpack" in parts:
+    sys.stderr.write(
+        f"0mlx: refusing ZEROMLX_VENV_DIR inside .quickpack ({venv_path})\n"
+    )
+    raise SystemExit(1)
+print(venv_path)
+PY
+)"
+VENV_DIR="$VENV_CANON"
+READY_STAMP="$VENV_DIR/.qpk-ready"
+
+is_stamp_valid() {
+    [ -f "$READY_STAMP" ] && [ "$(cat "$READY_STAMP" 2>/dev/null || true)" = "$VENV_KEY" ]
+}
+
+check_target_dir_safe() {
+    # Accept only an absent path, an empty directory, or a directory already
+    # stamped by this launcher. Never delete an arbitrary user directory.
+    if [ ! -e "$VENV_DIR" ] && [ ! -L "$VENV_DIR" ]; then
+        return 0
+    fi
+    if [ -L "$VENV_DIR" ] || [ ! -d "$VENV_DIR" ]; then
+        printf '0mlx: refusing to overwrite existing non-directory path %s (set an empty or new ZEROMLX_VENV_DIR)\n' "$VENV_DIR" >&2
+        exit 1
+    fi
+    if is_stamp_valid; then
+        return 0
+    fi
+    if [ -n "$(ls -A "$VENV_DIR" 2>/dev/null)" ]; then
+        printf '0mlx: refusing to overwrite existing non-empty directory %s (missing valid .qpk-ready stamp); choose an empty or dedicated ZEROMLX_VENV_DIR\n' "$VENV_DIR" >&2
+        exit 1
+    fi
+}
+
+try_reclaim_stale_lock() {
+    lock_dir="$1"
+    pid_file="$lock_dir/pid"
+    if [ -f "$pid_file" ]; then
+        lock_pid="$(cat "$pid_file" 2>/dev/null || true)"
+        case "$lock_pid" in
+            ''|*[!0-9]*)
+                return 1
+                ;;
+        esac
+        if ! kill -0 "$lock_pid" 2>/dev/null; then
+            printf '0mlx: reclaiming stale venv lock %s (dead pid %s)\n' "$lock_dir" "$lock_pid" >&2
+            rm -f "$pid_file" 2>/dev/null || true
+            rmdir "$lock_dir" 2>/dev/null || true
+            return 0
+        fi
+        return 1
+    fi
+    return 1
+}
+
 provision_venv() {
+    check_target_dir_safe
     mkdir -p "$(dirname -- "$VENV_DIR")"
     LOCK_DIR="$VENV_DIR.lock"
+    PID_FILE="$LOCK_DIR/pid"
     WAITED=0
+    NO_PID_TICKS=0
     while ! mkdir "$LOCK_DIR" 2>/dev/null; do
-        if [ -f "$READY_STAMP" ]; then
+        if is_stamp_valid; then
             return 0
+        fi
+        if try_reclaim_stale_lock "$LOCK_DIR"; then
+            NO_PID_TICKS=0
+            continue
+        fi
+        if [ ! -f "$PID_FILE" ]; then
+            NO_PID_TICKS=$((NO_PID_TICKS + 1))
+            if [ "$NO_PID_TICKS" -ge 3 ]; then
+                printf '0mlx: reclaiming stale venv lock %s (no owner pid)\n' "$LOCK_DIR" >&2
+                rmdir "$LOCK_DIR" 2>/dev/null || true
+                NO_PID_TICKS=0
+                continue
+            fi
+        else
+            NO_PID_TICKS=0
         fi
         WAITED=$((WAITED + 1))
         if [ "$WAITED" -gt 600 ]; then
-            printf '0mlx: timed out waiting for venv lock %s\n' "$LOCK_DIR" >&2
+            printf '0mlx: timed out waiting for venv lock %s (remove it if no provisioning process is running)\n' "$LOCK_DIR" >&2
             exit 1
         fi
         sleep 1
     done
 
+    printf '%s\n' "$$" > "$PID_FILE"
     STAGE_DIR="$VENV_DIR.staging.$$"
     cleanup_provision() {
         rm -rf "$STAGE_DIR" 2>/dev/null || true
+        rm -f "$PID_FILE" 2>/dev/null || true
         rmdir "$LOCK_DIR" 2>/dev/null || true
     }
     trap cleanup_provision EXIT INT TERM
 
     # Re-check after acquiring lock in case another process finished provisioning.
-    if [ -f "$READY_STAMP" ]; then
+    if is_stamp_valid; then
+        rm -f "$PID_FILE" 2>/dev/null || true
         rmdir "$LOCK_DIR" 2>/dev/null || true
         trap - EXIT INT TERM
         return 0
     fi
+    check_target_dir_safe
 
     printf '0mlx: provisioning hash-verified Python environment in %s ...\n' "$VENV_DIR" >&2
-    rm -rf "$STAGE_DIR" "$VENV_DIR"
-    "$PYTHON_BIN" -m venv "$STAGE_DIR"
+    rm -rf "$STAGE_DIR"
+    "$PYTHON_BIN" -I -m venv "$STAGE_DIR"
 
-    # 1. Install hash-pinned PEP 517 build backend wheels (no network build isolation).
-    "$STAGE_DIR/bin/python" -m pip install \
+    # 1. Install hash-pinned PEP 517 build backend wheels (isolated pip, fixed index).
+    "$STAGE_DIR/bin/python" -I -m pip --isolated --no-input install \
+        --index-url https://pypi.org/simple \
         --disable-pip-version-check \
         --require-hashes \
         --no-deps \
@@ -160,29 +266,30 @@ provision_venv() {
     # 2. Install hash-pinned runtime dependencies (wheels + pinned commit archives)
     #    with --no-build-isolation so pip downloads nothing unchecked.
     SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MLX_LM="0.32.3.dev8+g0d4d3d04f" \
-    "$STAGE_DIR/bin/python" -m pip install \
+    "$STAGE_DIR/bin/python" -I -m pip --isolated --no-input install \
+        --index-url https://pypi.org/simple \
         --disable-pip-version-check \
         --require-hashes \
         --no-deps \
         --no-build-isolation \
         -r "$RUNTIME_REQS" >&2
 
-    # 3. Install the Quickpack-verified local omlx source tree offline.
-    "$STAGE_DIR/bin/python" -m pip install \
-        --disable-pip-version-check \
-        --no-deps \
-        --no-build-isolation \
-        --no-index \
-        "$PKG_ROOT" >&2
-
     printf '%s\n' "$VENV_KEY" > "$STAGE_DIR/.qpk-ready"
+    # If an empty directory already exists at VENV_DIR, remove it safely before rename.
+    if [ -d "$VENV_DIR" ]; then
+        rmdir "$VENV_DIR"
+    fi
     mv "$STAGE_DIR" "$VENV_DIR"
+    rm -f "$PID_FILE" 2>/dev/null || true
     rmdir "$LOCK_DIR" 2>/dev/null || true
     trap - EXIT INT TERM
 }
 
-if [ ! -f "$READY_STAMP" ]; then
+if ! is_stamp_valid; then
     provision_venv
 fi
 
-exec "$VENV_DIR/bin/python" -c 'import sys; from omlx.cli import main; sys.argv[0] = "0mlx"; main()' "$@"
+# Run under -I -B (ignores cwd/PYTHONPATH and never writes __pycache__ into the
+# Quickpack store) and prepend PKG_ROOT to sys.path so omlx always runs directly
+# from the checked Quickpack tree.
+exec "$VENV_DIR/bin/python" -I -B -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from omlx.cli import main; sys.argv[0] = "0mlx"; main()' "$PKG_ROOT" "$@"

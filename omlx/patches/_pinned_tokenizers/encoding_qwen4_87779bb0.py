@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Vendored from Qwen/Qwen4-35B-A3B@66faf226 (Apache-2.0, Alibaba Cloud).
+# Vendored verbatim from Qwen/Qwen4-35B-A3B@42b50dc5/encoding_qwen4.py (Apache-2.0, Qwen Team).
 """Qwen4 chat protocol encoder.
 
 Input  : OpenAI-compatible messages (+ optional ``tools``).
@@ -158,8 +158,8 @@ class Qwen4ChatEncoder:
         """
         tokenizer: object with ``tokenize_segment(text, allow_special=bool)``.
 
-        Assistant bodies (including tool calls) and closing ``<|im_end|>``
-        are trainable, except for prefilled think tags; all other segments are masked.
+        assistant bodies (including tool calls) and closing ``<|im_end|>``
+        are trainable; all other segments are masked.
         """
         self.tok = tokenizer
         self.strict_arguments = (
@@ -299,7 +299,7 @@ class Qwen4ChatEncoder:
             elif role == "user":
                 self._render_user(segs, m)
             elif role == "assistant":
-                self._render_assistant(segs, m, thinking_off=reasoning_effort == "off")
+                self._render_assistant(segs, m)
             elif role == "tool":
                 self._render_tool(segs, m)
             else:
@@ -392,7 +392,7 @@ class Qwen4ChatEncoder:
         # Association IDs and legacy <tool_response> wrappers are not rendered.
         self._sp(segs, f"\n{IM_END}\n", "tool/role")
 
-    def _render_assistant(self, segs, m, *, thinking_off=False):
+    def _render_assistant(self, segs, m):
         self._sp(segs, f"{IM_START}assistant\n", "asst/role", trainable=False)
         content = m.get("content")
         reasoning = m.get("reasoning_content")
@@ -430,19 +430,14 @@ class Qwen4ChatEncoder:
         # Empty reasoning is ``<think></think>``. Normalize the reasoning's outer
         # whitespace just as for content, so the think block is stable across
         # re-encodes of the same history.
-        reasoning_text = self._reasoning_to_text(reasoning).strip()
-        # Match compat's generation region: prefilled think tags carry no loss.
-        self._sp(segs, THINK_O, "asst/think", trainable=False)
+        self._sp(segs, THINK_O, "asst/think", trainable=True)
         self._dt(
             segs,
-            reasoning_text,
+            self._reasoning_to_text(reasoning).strip(),
             "asst/think",
             trainable=True,
         )
-        self._sp(
-            segs, THINK_C, "asst/think",
-            trainable=not (thinking_off and not reasoning_text),
-        )
+        self._sp(segs, THINK_C, "asst/think", trainable=True)
 
         # Append calls directly after the normalized content. Internal content
         # whitespace and tool-argument values remain unchanged.
