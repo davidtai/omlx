@@ -11,10 +11,30 @@ set -eu
 # Never trigger legacy CMake/Xcode custom-kernel builds during provisioning.
 unset OMLX_WITH_CUSTOM_KERNEL
 
-# Check platform up front: requirements lock Apple Silicon macOS arm64 wheels.
+# Check platform up front: requirements lock Apple Silicon macOS 27.2+ arm64 wheels.
 if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
     printf '0mlx: Apple Silicon (macOS arm64) is required (detected %s/%s)\n' "$(uname -s)" "$(uname -m)" >&2
     exit 1
+fi
+MACOS_VER="$(sw_vers -productVersion 2>/dev/null || true)"
+if [ -n "$MACOS_VER" ]; then
+    MACOS_MAJOR="${MACOS_VER%%.*}"
+    MACOS_REST="${MACOS_VER#*.}"
+    MACOS_MINOR="${MACOS_REST%%.*}"
+    case "${ZEROMLX_ALLOW_STOCK_MLX:-}" in
+        1|true|TRUE|True|yes|YES|Yes) ;;
+        *)
+            case "$MACOS_MAJOR:$MACOS_MINOR" in
+                *[!0-9:]*) ;;
+                *)
+                    if [ "$MACOS_MAJOR" -lt 27 ] || { [ "$MACOS_MAJOR" -eq 27 ] && [ "${MACOS_MINOR:-0}" -lt 2 ]; }; then
+                        printf '0mlx: requires macOS 27.2 or newer (this Mac has macOS %s)\n' "$MACOS_VER" >&2
+                        exit 1
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
 fi
 
 # Resolve symlinks (bounded against loops) so QPK_PKG_DIR points to
@@ -274,26 +294,19 @@ provision_venv() {
         --no-build-isolation \
         -r "$RUNTIME_REQS" >&2
 
-    # 3. Fail closed before stamping .qpk-ready unless the provisioned venv
-    #    actually loads Quicksilver's MLX runtime (+quicksilver) or stock MLX
-    #    was explicitly opted into via ZEROMLX_ALLOW_STOCK_MLX=1.
-    "$STAGE_DIR/bin/python" -I - "${ZEROMLX_ALLOW_STOCK_MLX:-}" <<'PY' >&2
+    # 3. Fail closed before stamping .qpk-ready via the single-owner backend guard
+    #    in omlx.backend_guard (refuses stock or broken mlx.core unless explicitly
+    #    opted in via ZEROMLX_ALLOW_STOCK_MLX=1).
+    "$STAGE_DIR/bin/python" -I -B - "$PKG_ROOT" <<'PY' >&2
 import sys
 
-allow_stock = sys.argv[1].strip().lower() in {"1", "true", "yes"}
-try:
-    import mlx.core as mx
-    ver = str(getattr(mx, "__version__", ""))
-except Exception as exc:
-    sys.stderr.write(f"0mlx: provisioned venv failed to import mlx.core: {exc}\n")
-    raise SystemExit(1)
+sys.path.insert(0, sys.argv[1])
+from omlx.backend_guard import QuicksilverBackendRequiredError, require_quicksilver_backend
 
-if "+quicksilver" not in ver and not allow_stock:
-    sys.stderr.write(
-        f"0mlx: refusing to activate venv with stock MLX ({ver or 'unknown'}); "
-        "Quicksilver MLX (+quicksilver) is required (set ZEROMLX_ALLOW_STOCK_MLX=1 "
-        "to explicitly opt into stock MLX).\n"
-    )
+try:
+    require_quicksilver_backend()
+except QuicksilverBackendRequiredError as exc:
+    sys.stderr.write(f"{exc}\n")
     raise SystemExit(1)
 PY
 

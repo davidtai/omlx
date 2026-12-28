@@ -138,6 +138,7 @@ def _make_staged_launcher_tree(tmp_path: Path, cli_body: str) -> tuple[Path, Pat
     build_reqs.write_text("# empty build reqs for launcher unit test\n", encoding="utf-8")
     runtime_reqs.write_text("# empty runtime reqs for launcher unit test\n", encoding="utf-8")
     (omlx_dir / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copy2(OMLX_DIR / "backend_guard.py", omlx_dir / "backend_guard.py")
     (omlx_dir / "cli.py").write_text(cli_body, encoding="utf-8")
 
     py_tag = f"py{sys.version_info[0]}{sys.version_info[1]}"

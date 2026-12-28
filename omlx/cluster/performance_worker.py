@@ -140,6 +140,16 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--prefill-rows must be between 1 and 1024")
     if not 0 <= args.warmup <= 20 or not 1 <= args.iterations <= 100:
         raise SystemExit("probe iteration counts are out of range")
+    from omlx.backend_guard import (
+        QuicksilverBackendRequiredError,
+        require_quicksilver_backend,
+    )
+
+    try:
+        require_quicksilver_backend()
+    except QuicksilverBackendRequiredError as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return 1
     try:
         print(json.dumps(run_probe(args), sort_keys=True), flush=True)
     except Exception as exc:

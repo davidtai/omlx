@@ -1012,9 +1012,7 @@ def lifecycle_command(args) -> int:
     command = args.command
     if command in {"start", "restart"}:
         try:
-            require_quicksilver_backend(
-                allow_stock_mlx=bool(getattr(args, "allow_stock_mlx", False))
-            )
+            require_quicksilver_backend(allow_stock_mlx=False)
         except QuicksilverBackendRequiredError as exc:
             print(str(exc), file=sys.stderr)
             return 1
@@ -1372,11 +1370,6 @@ Examples:
                 "--no-wait",
                 action="store_true",
                 help="Return after sending the request without waiting for server health",
-            )
-            lifecycle_parser.add_argument(
-                "--allow-stock-mlx",
-                action="store_true",
-                help="Explicitly allow running on stock Apple MLX instead of Quicksilver",
             )
 
     # Serve command (multi-model)

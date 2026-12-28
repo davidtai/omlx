@@ -9,6 +9,9 @@ import sys
 
 def main() -> int:
     try:
+        from omlx.backend_guard import require_quicksilver_backend
+
+        require_quicksilver_backend()
         import mlx.core as mx
 
         group = mx.distributed.init()
