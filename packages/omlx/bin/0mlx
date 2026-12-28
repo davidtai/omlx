@@ -274,6 +274,29 @@ provision_venv() {
         --no-build-isolation \
         -r "$RUNTIME_REQS" >&2
 
+    # 3. Fail closed before stamping .qpk-ready unless the provisioned venv
+    #    actually loads Quicksilver's MLX runtime (+quicksilver) or stock MLX
+    #    was explicitly opted into via ZEROMLX_ALLOW_STOCK_MLX=1.
+    "$STAGE_DIR/bin/python" -I - "${ZEROMLX_ALLOW_STOCK_MLX:-}" <<'PY' >&2
+import sys
+
+allow_stock = sys.argv[1].strip().lower() in {"1", "true", "yes"}
+try:
+    import mlx.core as mx
+    ver = str(getattr(mx, "__version__", ""))
+except Exception as exc:
+    sys.stderr.write(f"0mlx: provisioned venv failed to import mlx.core: {exc}\n")
+    raise SystemExit(1)
+
+if "+quicksilver" not in ver and not allow_stock:
+    sys.stderr.write(
+        f"0mlx: refusing to activate venv with stock MLX ({ver or 'unknown'}); "
+        "Quicksilver MLX (+quicksilver) is required (set ZEROMLX_ALLOW_STOCK_MLX=1 "
+        "to explicitly opt into stock MLX).\n"
+    )
+    raise SystemExit(1)
+PY
+
     printf '%s\n' "$VENV_KEY" > "$STAGE_DIR/.qpk-ready"
     # If an empty directory already exists at VENV_DIR, remove it safely before rename.
     if [ -d "$VENV_DIR" ]; then

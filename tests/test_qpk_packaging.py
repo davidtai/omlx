@@ -360,8 +360,10 @@ def test_launcher_reclaims_stale_dead_pid_lock(tmp_path):
         f"#!/bin/sh\n"
         f"if [ \"$1\" = \"-I\" ] && [ \"$2\" = \"-m\" ] && [ \"$3\" = \"venv\" ]; then\n"
         f"    \"{real_py}\" -I -m venv --without-pip \"$4\"\n"
-        f"    mkdir -p \"$4/{sp_rel}/pip\"\n"
+        f"    mkdir -p \"$4/{sp_rel}/pip\" \"$4/{sp_rel}/mlx\"\n"
         f"    printf 'raise SystemExit(0)\\n' > \"$4/{sp_rel}/pip/__main__.py\"\n"
+        f"    printf '' > \"$4/{sp_rel}/mlx/__init__.py\"\n"
+        f"    printf '__version__ = \"0.33.0+quicksilver\"\\n' > \"$4/{sp_rel}/mlx/core.py\"\n"
         f"    exit 0\n"
         f"fi\n"
         f"exec \"{real_py}\" \"$@\"\n",
@@ -370,6 +372,7 @@ def test_launcher_reclaims_stale_dead_pid_lock(tmp_path):
     os.chmod(fake_py, 0o755)
 
     env = os.environ.copy()
+    env.pop("ZEROMLX_ALLOW_STOCK_MLX", None)
     env["ZEROMLX_PYTHON"] = str(fake_py)
     env["ZEROMLX_VENV_DIR"] = str(target_venv)
     r = subprocess.run([str(launcher)], env=env, capture_output=True, text=True, timeout=15)
@@ -377,6 +380,54 @@ def test_launcher_reclaims_stale_dead_pid_lock(tmp_path):
     assert "reclaiming stale venv lock" in r.stderr
     assert r.stdout.strip() == "RECLAIMED-OK"
     assert not lock_dir.exists()
+
+
+def test_launcher_provision_refuses_stock_mlx_unless_explicitly_opted_in(tmp_path):
+    _, launcher, venv_dir, _ = _make_staged_launcher_tree(
+        tmp_path,
+        "def main():\n    print('LAUNCHED-OK')\n",
+    )
+    (venv_dir / ".qpk-ready").unlink()
+    target_venv = tmp_path / "stock-venv"
+
+    import sys
+
+    fake_py = tmp_path / "fake-stock-py"
+    real_py = os.path.realpath(str(venv_dir / "bin" / "python"))
+    sp_rel = f"lib/python{sys.version_info[0]}.{sys.version_info[1]}/site-packages"
+    fake_py.write_text(
+        f"#!/bin/sh\n"
+        f"if [ \"$1\" = \"-I\" ] && [ \"$2\" = \"-m\" ] && [ \"$3\" = \"venv\" ]; then\n"
+        f"    \"{real_py}\" -I -m venv --without-pip \"$4\"\n"
+        f"    mkdir -p \"$4/{sp_rel}/pip\" \"$4/{sp_rel}/mlx\"\n"
+        f"    printf 'raise SystemExit(0)\\n' > \"$4/{sp_rel}/pip/__main__.py\"\n"
+        f"    printf '' > \"$4/{sp_rel}/mlx/__init__.py\"\n"
+        f"    printf '__version__ = \"0.33.0\"\\n' > \"$4/{sp_rel}/mlx/core.py\"\n"
+        f"    exit 0\n"
+        f"fi\n"
+        f"exec \"{real_py}\" \"$@\"\n",
+        encoding="utf-8",
+    )
+    os.chmod(fake_py, 0o755)
+
+    env = os.environ.copy()
+    env.pop("ZEROMLX_ALLOW_STOCK_MLX", None)
+    env["ZEROMLX_PYTHON"] = str(fake_py)
+    env["ZEROMLX_VENV_DIR"] = str(target_venv)
+    r_refused = subprocess.run(
+        [str(launcher)], env=env, capture_output=True, text=True, timeout=15
+    )
+    assert r_refused.returncode != 0
+    assert "stock MLX" in r_refused.stderr
+    assert not (target_venv / ".qpk-ready").exists()
+
+    env["ZEROMLX_ALLOW_STOCK_MLX"] = "1"
+    r_opt_in = subprocess.run(
+        [str(launcher)], env=env, capture_output=True, text=True, timeout=15
+    )
+    assert r_opt_in.returncode == 0, r_opt_in.stderr
+    assert r_opt_in.stdout.strip() == "LAUNCHED-OK"
+    assert (target_venv / ".qpk-ready").is_file()
 
 
 def test_launcher_fails_closed_on_invalid_python():
