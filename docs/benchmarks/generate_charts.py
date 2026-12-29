@@ -485,9 +485,9 @@ def render_all(data: dict) -> dict[str, str]:
         ),
         "long-context-memory-savings.svg": build_long_context_memory(data),
         "model-qwen4-35b-a3b.svg": build_model_scaling_chart(
-            "Qwen4 35B A3B (oQ4e-mtp): Context Scaling 16K* to 1M",
-            "Old (Stock oMLX + native _ext) vs New (0MLX on Quicksilver) across 16K* untuned, 256K, 512K, and 1M",
-            f"{data['hardware']}, cold prefill, greedy. 16K* is the untuned baseline before decode-order tuning.",
+            "Qwen4 35B A3B (oQ4e-mtp): Context Scaling 16K to 1M",
+            "Old (stock MLX 0.33.0 + native _ext) vs New (0MLX as installed by qpk / Quicksilver) across 16K, 16K* untuned, 256K, 512K, and 1M",
+            f"{data['hardware']}, cold prefill, greedy. 16K uses the shipped qpk wheel (a0f39988); 16K* is the untuned baseline.",
             qwen4_series,
         ),
         "model-inkling-2-mini.svg": build_model_scaling_chart(

@@ -3,6 +3,34 @@
   "peak_metric": "macOS /usr/bin/time -l peak memory footprint (phys_footprint) in GiB (bytes / 1024^3), identical in both arms",
   "abba_16k_1024": [
     {
+      "name": "Qwen4 35B A3B (qpk wheel)",
+      "subtitle": "oQ4e-mtp · 16K / 1024",
+      "slug": "qwen4-35b-a3b",
+      "quant": "oQ4e-mtp",
+      "tuned": true,
+      "omlx_commit": "563529f2",
+      "qs_commit": "a0f39988 (wheel cp312 sha256=52e72cca)",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 9171.5,
+        "decode": 233.56,
+        "ttft_s": 1.94,
+        "wall_s": 6.32,
+        "hit_pct": 76.6,
+        "peak_gib": 37.87
+      },
+      "new": {
+        "prefill": 10306.0,
+        "decode": 239.15,
+        "ttft_s": 1.72,
+        "wall_s": 6.01,
+        "hit_pct": 76.6,
+        "peak_gib": 37.66
+      },
+      "text_parity": "3/3 identical",
+      "note": "0MLX as installed by qpk (shipped mlx-0.33.0+quicksilver.1 wheel) vs stock MLX 0.33.0 with oMLX's native kernels; faster on 3/3 prompts"
+    },
+    {
       "name": "Qwen4 35B A3B (untuned)",
       "subtitle": "oQ4e-mtp · 17.7K / 1024",
       "slug": "qwen4-35b-a3b",
@@ -28,7 +56,7 @@
         "peak_gib": 36.88
       },
       "text_parity": "3/3 identical",
-      "note": "Untuned baseline before decode-order tuning (decimal 40.2 -> 39.6 GB converted to GiB); tuned shipped-wheel cell pending"
+      "note": "Untuned baseline before decode-order tuning (decimal 40.2 -> 39.6 GB converted to GiB)"
     },
     {
       "name": "Qwen 3.8 Flash",

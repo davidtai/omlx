@@ -6,11 +6,11 @@ Measured comparisons on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** c
 - **New:** **0MLX (`quicksilver-ai/omlx`)** on Quicksilver's `libquicksilver.dylib` drop-in `mlx` runtime, with **zero native `_ext` C++ builds** (all custom kernels ported to `mx.fast.metal_kernel`)
 
 > [!IMPORTANT]
-> **What to expect on models without per-model tuning (and where 0MLX is slower):**
-> Models running out of the box on 0MLX / Quicksilver without per-model decode tuning are typically **faster on prefill** and **use less memory** (especially at long context, where Quicksilver's `16 GiB` bounded `MemPool` keeps OS `phys_footprint` far below stock Apple MLX's large default Metal buffer cache), with **slightly slower decode** (`~0.4%` to `~10%` slower before decode-order or kernel tuning).
+> **What to expect on models with vs without per-model tuning (and where 0MLX is slower):**
+> On tuned models with the shipped `mlx-0.33.0+quicksilver.1` wheel (for example [Qwen4 35B A3B](models/qwen4-35b-a3b.md) as installed by `qpk`: **+12.4%** prefill, **+2.4%** decode, **-0.5%** 16K peak memory, `3/3` identical text, faster on every prompt), 0MLX beats stock MLX `0.33.0` + native `_ext` across both prefill and decode. Models running out of the box on 0MLX / Quicksilver **without** per-model decode tuning are typically **faster on prefill** and **use less memory** (especially at long context, where Quicksilver's `16 GiB` bounded `MemPool` keeps OS `phys_footprint` far below stock Apple MLX's large default Metal buffer cache), with **slightly slower decode** (`~0.4%` to `~10%` slower before decode-order or kernel tuning).
 >
-> **Measured cases where 0MLX is slower (or uses slightly more memory) than Stock oMLX + native `_ext`:**
-> - **Untuned decode:** [Qwen4 35B A3B](models/qwen4-35b-a3b.md#untuned-baseline-vs-tuned-decode) before decode-order tuning (`-10.0%` decode, `202.66` vs `225.10 tok/s`, `+6.4%` wall time), [Inkling 2 Mini](models/inkling-2-mini.md) at 16K pre-tuning (`-0.9%`, improved to `+1.3%` after decode-step tuning) and at 512K/1M (`-0.6%` / `-0.7%` decode), and [Muse Glimmer 1.5 30B](models/muse-glimmer-15-30b.md) at 16K (`-0.4%` decode, `47.39` vs `47.57 tok/s`).
+> **Measured cases where 0MLX is slower (or uses slightly more memory) than stock MLX 0.33.0 with oMLX's native kernels:**
+> - **Untuned decode:** [Qwen4 35B A3B](models/qwen4-35b-a3b.md#untuned-baseline-vs-tuned-decode--why-peak-memory-drops) before decode-order tuning (`-10.0%` decode, `202.66` vs `225.10 tok/s`, `+6.4%` wall time; flipped to `+2.4%` on the shipped `qpk` wheel and `+6.6%`–`+10.0%` at 256K–1M), [Inkling 2 Mini](models/inkling-2-mini.md) at 16K pre-tuning (`-0.9%`, improved to `+1.3%` after decode-step tuning) and at 512K/1M (`-0.6%` / `-0.7%` decode), and [Muse Glimmer 1.5 30B](models/muse-glimmer-15-30b.md) at 16K (`-0.4%` decode, `47.39` vs `47.57 tok/s`).
 > - **Muse Glimmer 1.5 30B @ 256K prefill:** `-1.2%` slower prefill (`1,454.8` vs `1,472.0 tok/s`, TTFT `166.56 s` vs `164.62 s`), while lowering peak memory by `-18.0%` and improving decode by `+0.5%`.
 > - **DeepSeek-V4.1-Flash pre-PR #4 prefill:** `-9.1%` slower prefill (`2,083` vs `2,291 tok/s`) prior to merging the zero-ext `packed_sparse_attention` Metal kernel port (post-port A/B re-run pending).
 > - **GLM-5.3 Flash 16K peak memory:** `+0.5%` (`+0.58 GiB`, `119.74` vs `119.16 GiB`) with `spec off` and `+0.4%` (`+0.52 GiB`, `123.74` vs `123.22 GiB`) with `dspark`.
@@ -42,7 +42,8 @@ Every row below compares Old and New at the **same 16K context length** (no cros
 
 | Model | Workload | Tuning Status | Text Parity | Prefill Index (Old=100) | Decode Index (Old=100) | 16K Peak Mem Index (Old=100, lower better) |
 |---|---|---|---|---:|---:|---:|
-| [**Qwen4 35B A3B** *(untuned)*](models/qwen4-35b-a3b.md) | 17.7K / 1024 (`abba`) | Untuned baseline *(tuned shipped-wheel cell pending)* | 3/3 identical | **104.6** (+4.6%) | 90.0 (-10.0%) | **98.5** (-1.5%) |
+| [**Qwen4 35B A3B** *(qpk wheel)*](models/qwen4-35b-a3b.md) | 16K / 1024 (`abba`) | Tuned (shipped `0.33.0+quicksilver.1`) | 3/3 identical | **112.4** (+12.4%) | **102.4** (+2.4%) | **99.4** (-0.6%) |
+| [**Qwen4 35B A3B** *(untuned)*](models/qwen4-35b-a3b.md#untuned-baseline-vs-tuned-decode--why-peak-memory-drops) | 17.7K / 1024 (`abba`) | Untuned baseline | 3/3 identical | **104.6** (+4.6%) | 90.0 (-10.0%) | **98.5** (-1.5%) |
 | [**Qwen 3.8 Flash**](models/qwen38-flash.md) | 16K / 1024 (`abba`) | Tuned | 3/3 identical | **116.6** (+16.6%) | **102.2** (+2.2%) | **99.8** (-0.2%) |
 | [**NemoChonk Nano 95B A7B**](models/nemochonk-nano-95b.md) | 16K / 1024 (`abba`) | Tuned | 0-ULP bit-exact (isolated) | **113.1** (+13.1%) | **103.6** (+3.6%) | **98.0** (-2.0%) |
 | [**GLM-5.3 Flash**](models/glm-53-flash.md) *(spec off)* | 16K / 1024 (`abba`) | Tuned | 3/3 identical | **106.3** (+6.3%) | **100.2** (+0.2%) | 100.5 (+0.5%) |
@@ -62,6 +63,8 @@ All rows use **1,024 completion tokens**, cold prefill (`--no-cache`, 0 cached t
 
 | Model | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Notes |
 |---|---|---:|---:|---:|---:|---:|---:|---|
+| [**Qwen4 35B A3B**](models/qwen4-35b-a3b.md) *(shipped wheel)* | Stock MLX 0.33.0 with oMLX's native kernels | 9,171.5 | 233.56 | 1.94 | 6.32 | 76.6 | 37.87 | Interleaved baseline (`omlx@563529f2`) |
+| [**Qwen4 35B A3B**](models/qwen4-35b-a3b.md) *(shipped wheel)* | **0MLX as installed by qpk** | **10,306.0 (+12.4%)** | **239.15 (+2.4%)** | **1.72** | **6.01** | **76.6** | **37.66 (-0.6%)** | Shipped `cp312` wheel (`a0f39988`); faster on 3/3 prompts, 3/3 identical text |
 | [**Qwen4 35B A3B**](models/qwen4-35b-a3b.md) *(untuned)* | Old (Stock + native) | 9,031.0 | 225.10 | 1.97 | 6.51 | 78.3 | 37.44 | Baseline (`40.2 GB`) |
 | [**Qwen4 35B A3B**](models/qwen4-35b-a3b.md) *(untuned)* | New (0MLX, untuned) | **9,447.2 (+4.6%)** | 202.66 (-10.0%) | **1.88** | 6.93 | 78.3 | **36.88 (-1.5%)** | Pre-decode-order tuning (`39.6 GB`), 3/3 identical text |
 | [**Qwen 3.8 Flash**](models/qwen38-flash.md) | Old (Stock + native) | 4,617.0 | 128.31 | 3.85 | 11.84 | 69.8 | 107.86 | Baseline |
@@ -77,8 +80,9 @@ All rows use **1,024 completion tokens**, cold prefill (`--no-cache`, 0 cached t
 | [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) *(pre-PR #4)* | Old (Stock + native) | 2,291 | 81.4 | n/r | n/r | 83.8 | 331 | Baseline |
 | [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) *(pre-PR #4)* | New (0MLX, pre-PR #4) | 2,083 (-9.1%) | **83.4 (+2.5%)** | n/r | n/r | 82.6 | 331 (0.0%) | `packed_sparse_attention` port merged; re-run pending |
 
-**Row provenance (oMLX commit / Quicksilver commit):**
-- Qwen4 35B A3B (untuned): `oMLX 0.8.5` / `quicksilver@1f44e4dab` (Old: stock MLX `0.33.0`). A tuned Qwen4 16K/1024 interleaved Old/New cell on the shipped `mlx-0.33.0+quicksilver.1` wheel (`quicksilver@a0f39988`) will replace the pending slot once verification finishes.
+**Row provenance (oMLX commit / Quicksilver commit or wheel SHA-256):**
+- Qwen4 35B A3B (shipped wheel): `omlx@563529f2` (`0MLX as installed by qpk`, clean-HOME zero-Zig/zero-Xcode, shipped `mlx-0.33.0+quicksilver.1` `cp312` wheel `sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`, `quicksilver@a0f39988`, zero native `_ext`) vs `omlx@563529f2` (`stock MLX 0.33.0 with oMLX's native kernels`).
+- Qwen4 35B A3B (untuned): `oMLX 0.8.5` / `quicksilver@1f44e4dab` (Old: stock MLX `0.33.0`).
 - Qwen 3.8 Flash: `omlx@bd4138ad` / `quicksilver@c7bf6b3b` (Old: stock MLX `0.33.0` + native).
 - NemoChonk Nano 95B: `omlx@ec591097` / `quicksilver@f5a732c0` (Old: stock MLX `0.33.0` + native); 0-ULP isolation confirmed on `quicksilver@d430a27c` and `f5a732c0`.
 - GLM-5.3 Flash (`spec off` & `dspark`): `omlx@8d8a2149` / `quicksilver@d6715cad` (Old: stock MLX `0.33.0` + native).
