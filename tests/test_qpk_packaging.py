@@ -135,7 +135,12 @@ def _make_staged_launcher_tree(tmp_path: Path, cli_body: str) -> tuple[Path, Pat
     shutil.copy2(MANIFEST_PATH, qpk_dir / "quickpack.yaml")
     build_reqs = qpk_dir / "qpk-build-requirements.txt"
     runtime_reqs = qpk_dir / "qpk-requirements.txt"
-    build_reqs.write_text("# empty build reqs for launcher unit test\n", encoding="utf-8")
+    build_reqs.write_text(
+        "# minimal build reqs for launcher unit test\n"
+        "pip==26.3.1 \\\n"
+        "    --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb\n",
+        encoding="utf-8",
+    )
     runtime_reqs.write_text("# empty runtime reqs for launcher unit test\n", encoding="utf-8")
     (omlx_dir / "__init__.py").write_text("", encoding="utf-8")
     shutil.copy2(OMLX_DIR / "backend_guard.py", omlx_dir / "backend_guard.py")
@@ -429,6 +434,80 @@ def test_launcher_provision_refuses_stock_mlx_unless_explicitly_opted_in(tmp_pat
     assert r_opt_in.returncode == 0, r_opt_in.stderr
     assert r_opt_in.stdout.strip() == "LAUNCHED-OK"
     assert (target_venv / ".qpk-ready").is_file()
+
+
+def test_build_requirements_pins_pip_and_launcher_bootstraps_pip_first(tmp_path):
+    """qpk-build-requirements.txt pins pip>=26.0 with SHA-256 and 0mlx upgrades pip
+    before installing build or runtime requirements (avoids pip 24.1..25.3
+    InvalidVersion('music') failure on mlx-audio Metadata-Version 2.4 markers)."""
+    entries = _parse_logical_requirement_lines(BUILD_REQS_PATH)
+    pip_entries = [e for e in entries if e.startswith("pip==")]
+    assert len(pip_entries) == 1, f"expected one pip== entry in {BUILD_REQS_PATH}, got {pip_entries}"
+    pip_ver = pip_entries[0].split("pip==", 1)[1].split()[0]
+    major = int(pip_ver.split(".", 1)[0])
+    assert major >= 26, f"pinned pip must be >=26.0 (got {pip_ver})"
+    assert _SHA256_RE.findall(pip_entries[0])
+
+    # Exercise live launcher provisioning with a recording fake pip stub and verify exact order:
+    #   call 1: extracted pip-only bootstrap req (contains ONLY pip==)
+    #   call 2: qpk-build-requirements.txt
+    #   call 3: qpk-requirements.txt
+    pkg_root, launcher, venv_dir, _ = _make_staged_launcher_tree(
+        tmp_path,
+        "def main():\n    print('BOOT-ORDER-OK')\n",
+    )
+    (venv_dir / ".qpk-ready").unlink()
+    target_venv = tmp_path / "order-venv"
+    call_log = tmp_path / "pip-calls.txt"
+
+    import sys
+
+    fake_py = tmp_path / "fake-order-py"
+    real_py = os.path.realpath(str(venv_dir / "bin" / "python"))
+    sp_rel = f"lib/python{sys.version_info[0]}.{sys.version_info[1]}/site-packages"
+    fake_py.write_text(
+        f"#!/bin/sh\n"
+        f"if [ \"$1\" = \"-I\" ] && [ \"$2\" = \"-m\" ] && [ \"$3\" = \"venv\" ]; then\n"
+        f"    \"{real_py}\" -I -m venv --without-pip \"$4\"\n"
+        f"    mkdir -p \"$4/{sp_rel}/pip\" \"$4/{sp_rel}/mlx\"\n"
+        f"    cat > \"$4/{sp_rel}/pip/__main__.py\" <<'EOF_PIP'\n"
+        f"import pathlib, sys\n"
+        f"req_file = sys.argv[sys.argv.index('-r') + 1]\n"
+        f"body = pathlib.Path(req_file).read_text(encoding='utf-8').strip()\n"
+        f"with open({str(call_log)!r}, 'a', encoding='utf-8') as fh:\n"
+        f"    fh.write(f'{{pathlib.Path(req_file).name}}|{{body.splitlines()[0]}}\\n')\n"
+        f"EOF_PIP\n"
+        f"    printf '' > \"$4/{sp_rel}/mlx/__init__.py\"\n"
+        f"    printf '__version__ = \"0.33.0+quicksilver.1\"\\n' > \"$4/{sp_rel}/mlx/core.py\"\n"
+        f"    exit 0\n"
+        f"fi\n"
+        f"exec \"{real_py}\" \"$@\"\n",
+        encoding="utf-8",
+    )
+    os.chmod(fake_py, 0o755)
+
+    env = os.environ.copy()
+    env.pop("ZEROMLX_ALLOW_STOCK_MLX", None)
+    env["ZEROMLX_PYTHON"] = str(fake_py)
+    env["ZEROMLX_VENV_DIR"] = str(target_venv)
+    r = subprocess.run([str(launcher)], env=env, capture_output=True, text=True, timeout=15)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "BOOT-ORDER-OK"
+    calls = call_log.read_text(encoding="utf-8").splitlines()
+    assert len(calls) == 3, f"expected 3 pip install calls, got {calls}"
+    assert calls[0] == ".qpk-pip-bootstrap.txt|pip==26.3.1 \\", calls
+    assert calls[1].startswith("qpk-build-requirements.txt|"), calls
+    assert calls[2].startswith("qpk-requirements.txt|"), calls
+
+    # Negative: missing pip== in qpk-build-requirements.txt fails closed before pip runs.
+    (pkg_root / "packages" / "omlx" / "qpk-build-requirements.txt").write_text(
+        "wheel==0.48.0 --hash=sha256:3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab\n",
+        encoding="utf-8",
+    )
+    env["ZEROMLX_VENV_DIR"] = str(tmp_path / "missing-pip-venv")
+    r_bad = subprocess.run([str(launcher)], env=env, capture_output=True, text=True, timeout=15)
+    assert r_bad.returncode != 0
+    assert "missing hash-pinned pip==" in r_bad.stderr
 
 
 def test_launcher_fails_closed_on_invalid_python():

@@ -274,7 +274,45 @@ provision_venv() {
     rm -rf "$STAGE_DIR"
     "$PYTHON_BIN" -I -m venv "$STAGE_DIR"
 
-    # 1. Install hash-pinned PEP 517 build backend wheels (isolated pip, fixed index).
+    # 1a. Bootstrap hash-pinned pip FIRST before reading any other package metadata.
+    #     CPython 3.11-3.13 ensurepip often bundles pip 24.1..25.3, whose vendored
+    #     packaging fails with InvalidVersion('music') on mlx-audio's Metadata-Version 2.4
+    #     optional-dependency markers even under --no-deps.
+    PIP_BOOT_REQ="$STAGE_DIR/.qpk-pip-bootstrap.txt"
+    "$STAGE_DIR/bin/python" -I - "$BUILD_REQS" "$PIP_BOOT_REQ" <<'PY'
+import pathlib, sys
+
+src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+lines = src.read_text(encoding="utf-8").splitlines()
+out = []
+capture = False
+for line in lines:
+    stripped = line.strip()
+    if not capture:
+        if stripped.startswith("pip=="):
+            capture = True
+            out.append(line)
+            if not stripped.endswith("\\"):
+                break
+    else:
+        out.append(line)
+        if not stripped.endswith("\\"):
+            break
+if not out or not any("--hash=sha256:" in ln for ln in out):
+    sys.stderr.write(f"0mlx: missing hash-pinned pip== entry in {src}\n")
+    raise SystemExit(1)
+dst.write_text("\n".join(out) + "\n", encoding="utf-8")
+PY
+    "$STAGE_DIR/bin/python" -I -m pip --isolated --no-input install \
+        --index-url https://pypi.org/simple \
+        --disable-pip-version-check \
+        --require-hashes \
+        --no-deps \
+        --only-binary=:all: \
+        -r "$PIP_BOOT_REQ" >&2
+    rm -f "$PIP_BOOT_REQ"
+
+    # 1b. Install hash-pinned PEP 517 build backend wheels using the pinned pip.
     "$STAGE_DIR/bin/python" -I -m pip --isolated --no-input install \
         --index-url https://pypi.org/simple \
         --disable-pip-version-check \
