@@ -352,6 +352,36 @@ def test_prefill_helper_worker_main_fails_closed_before_load_first(monkeypatch, 
     assert not called["load_first"]
 
 
+def test_mixed_mlx_metal_alongside_quicksilver_fails_closed(monkeypatch):
+    with pytest.raises(QuicksilverBackendRequiredError) as exc_info:
+        require_quicksilver_backend(
+            version="0.33.0+quicksilver.1",
+            macos_version="27.2",
+            mlx_metal_version="0.33.0",
+            env={},
+        )
+    msg = str(exc_info.value)
+    assert "mlx-metal" in msg
+    assert "0.33.0" in msg
+    assert "pip uninstall -y mlx mlx-metal" in msg
+
+    # Runtime auto-probe path (version=None) also fails closed when mlx-metal is installed.
+    monkeypatch.setattr(
+        backend_guard, "probe_mlx_runtime", lambda: ("0.33.0+quicksilver.1", None)
+    )
+    monkeypatch.setattr(backend_guard, "detect_mlx_metal_version", lambda: "0.33.0")
+    with pytest.raises(QuicksilverBackendRequiredError) as exc_info:
+        require_quicksilver_backend(macos_version="27.2", env={})
+    assert "mlx-metal" in str(exc_info.value)
+
+    # Clean Quicksilver install (no mlx-metal distribution) passes.
+    monkeypatch.setattr(backend_guard, "detect_mlx_metal_version", lambda: None)
+    assert (
+        require_quicksilver_backend(macos_version="27.2", env={})
+        == "0.33.0+quicksilver.1"
+    )
+
+
 def test_prefill_helper_launcher_incompatible_checks_quicksilver_mlx(monkeypatch):
     from omlx import __version__ as omlx_version
     from omlx.prefill_helper import launcher as ph_launcher

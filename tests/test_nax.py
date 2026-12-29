@@ -64,8 +64,19 @@ def test_stock_mlx_probe_scans_metallib(tmp_path):
     without_nax.write_bytes(b"\x00" * 100 + b"affine_qmm_t_classic" + b"\x00" * 100)
     assert fast._stock_mlx_has_nax(without_nax) is False
 
-    # Absent metallib (JIT build) falls back to the hardware-only gate.
-    assert fast._stock_mlx_has_nax(tmp_path / "missing.metallib") is True
+    # Absent metallib fails closed (False) on stock MLX instead of assuming NAX.
+    assert fast._stock_mlx_has_nax(tmp_path / "missing.metallib") is False
+
+
+def test_stock_mlx_probe_returns_true_for_quicksilver_without_metallib(
+    monkeypatch, tmp_path
+):
+    fake_mx = types.SimpleNamespace(
+        __version__="0.33.0+quicksilver.1",
+        __file__=str(tmp_path / "mlx" / "core.so"),
+    )
+    monkeypatch.setattr(fast, "mx", fake_mx)
+    assert fast._stock_mlx_has_nax() is True
 
 
 def test_stock_mlx_probe_finds_needle_across_chunks(tmp_path, monkeypatch):

@@ -264,29 +264,36 @@ def _nax_available_fallback(
 
 
 def _stock_mlx_has_nax(lib_path: Path | None = None) -> bool:
-    """True when the installed mlx wheel ships the NAX kernels.
+    """True when the installed mlx runtime ships NAX kernels.
 
-    Wheels built for macOS < 26.2 are compiled with MLX_METAL_NO_NAX (e.g.
-    the macosx_15 wheel in the sequoia app bundle): on those installs stock
-    stays on the classic kernels even on M5 hardware, so route-to-stock
-    decisions must not fire. Unreadable/absent metallibs (JIT builds) fall
-    back to True, which reduces to the hardware-only gate.
+    Quicksilver MLX (``+quicksilver``) embeds AOT NAX kernels inside
+    ``libquicksilver.dylib`` directly. Stock MLX wheels built for macOS < 26.2
+    are compiled with MLX_METAL_NO_NAX (e.g. the macosx_15 wheel in the sequoia
+    app bundle): on those installs stock stays on the classic kernels even on
+    M5 hardware, so route-to-stock decisions must not fire. Absent or unreadable
+    ``mlx.metallib`` files fail closed (``False``) on stock MLX rather than
+    assuming NAX kernels are present.
     """
     global _stock_nax_cache
     if lib_path is None and _stock_nax_cache is not None:
         return _stock_nax_cache
+    if lib_path is None:
+        from ...backend_guard import is_quicksilver_mlx
+
+        if is_quicksilver_mlx(str(getattr(mx, "__version__", "") or "")):
+            _stock_nax_cache = True
+            return True
     path = lib_path
     if path is None:
         core_file = getattr(mx, "__file__", None)
         if core_file is None:
-            return True
+            return False
         path = Path(core_file).parent / "lib" / "mlx.metallib"
-    found = True
+    found = False
     try:
         if path.is_file():
             overlap = len(_NAX_KERNEL_NEEDLE) - 1
             tail = b""
-            found = False
             with open(path, "rb") as f:
                 while chunk := f.read(1 << 23):
                     if _NAX_KERNEL_NEEDLE in tail + chunk:
@@ -294,7 +301,7 @@ def _stock_mlx_has_nax(lib_path: Path | None = None) -> bool:
                         break
                     tail = chunk[-overlap:]
     except OSError:
-        found = True
+        found = False
     if lib_path is None:
         _stock_nax_cache = found
     return found

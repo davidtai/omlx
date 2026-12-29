@@ -12,6 +12,7 @@ Quicksilver's Metal/NAX backend; therefore 0MLX fails closed unless Quicksilver'
 
 from __future__ import annotations
 
+import importlib.metadata
 import logging
 import os
 import platform
@@ -24,6 +25,7 @@ ALLOW_STOCK_MLX_ENV = "ZEROMLX_ALLOW_STOCK_MLX"
 QUICKSILVER_VERSION_MARKER = "+quicksilver"
 MIN_MACOS_VERSION = (27, 2)
 _TRUTHY_VALUES = frozenset({"1", "true", "yes"})
+_AUTO = object()
 
 
 class QuicksilverBackendRequiredError(RuntimeError):
@@ -93,12 +95,21 @@ def stock_mlx_allowed(
     return raw.strip().lower() in _TRUTHY_VALUES
 
 
+def detect_mlx_metal_version() -> str | None:
+    """Return the installed stock ``mlx-metal`` distribution version, or None if absent."""
+    try:
+        return importlib.metadata.version("mlx-metal")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
 def require_quicksilver_backend(
     *,
     allow_stock_mlx: bool = False,
     version: str | None = None,
     import_error: str | None = None,
     macos_version: str | None = None,
+    mlx_metal_version: str | None | object = _AUTO,
     env: Mapping[str, str] | None = None,
 ) -> str:
     """Verify macOS version and Quicksilver MLX runtime, or fail closed.
@@ -107,7 +118,10 @@ def require_quicksilver_backend(
     Raises ``QuicksilverBackendRequiredError`` when:
     - macOS is older than 27.2 (unless explicitly opted into stock MLX),
     - ``mlx.core`` cannot be imported or has no version (ALWAYS fails closed,
-      even when stock MLX opt-in is set, including the import error text), or
+      even when stock MLX opt-in is set, including the import error text),
+    - a stock ``mlx-metal`` distribution is installed alongside Quicksilver MLX
+      (``+quicksilver``), which leaves stock ``libmlx.dylib`` on disk and shares
+      ``mlx/include`` / ``mlx/lib/mlx.metallib`` RECORD entries, or
     - stock MLX is active without explicit opt-in via ``allow_stock_mlx=True``
       or ``ZEROMLX_ALLOW_STOCK_MLX=1``.
     """
@@ -130,6 +144,19 @@ def require_quicksilver_backend(
         )
 
     if is_quicksilver_mlx(ver):
+        if mlx_metal_version is _AUTO:
+            metal_ver = detect_mlx_metal_version() if version is None else None
+        else:
+            metal_ver = mlx_metal_version  # type: ignore[assignment]
+        if metal_ver:
+            raise QuicksilverBackendRequiredError(
+                f"0mlx: refusing to start with stock 'mlx-metal' ({metal_ver}) installed alongside "
+                f"Quicksilver MLX ({ver}); mixed installs leave stock libmlx.dylib on disk and "
+                f"uninstalling mlx-metal deletes shared mlx/include headers and mlx.metallib.\n"
+                "Run `pip uninstall -y mlx mlx-metal` and reinstall the Quicksilver MLX wheel, or "
+                "reinstall 0MLX via Quickpack (`qpk install -g github:quicksilver-ai/omlx//packages/omlx`) "
+                "or Homebrew (`brew upgrade quicksilver-ai/tap/zeromlx`)."
+            )
         return ver
 
     if opt_in:
