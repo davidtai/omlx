@@ -500,27 +500,52 @@ def render_all(data: dict) -> dict[str, str]:
 
 
 def verify_markdown_matches_data(data: dict) -> list[str]:
-    """Verify every Old/New prefill, decode, and peak_gib value in data.json appears in README.md."""
-    md = (BASE_DIR / "README.md").read_text(encoding="utf-8")
+    """Verify every Old/New prefill, decode, and peak_gib value in data.json appears in
+    docs/benchmarks/README.md, root README.md (for 16K/1024 rows), and each model's
+    dedicated docs/benchmarks/models/<slug>.md page."""
+    repo_root = BASE_DIR.parents[1]
+    bench_readme = (BASE_DIR / "README.md").read_text(encoding="utf-8")
+    root_readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    model_cache: dict[str, str] = {}
     missing: list[str] = []
 
-    def check_val(label: str, val: float, decimals: int) -> None:
+    def model_text(slug: str) -> str:
+        if slug not in model_cache:
+            model_cache[slug] = (BASE_DIR / "models" / f"{slug}.md").read_text(encoding="utf-8")
+        return model_cache[slug]
+
+    def check_val(doc_name: str, text: str, label: str, val: float, decimals: int) -> None:
         s1 = f"{val:,.{decimals}f}"
         s2 = f"{val:.{decimals}f}"
         s3 = f"{int(val):,}" if val == int(val) else s1
-        if s1 not in md and s2 not in md and s3 not in md:
-            missing.append(f"{label}: expected {s1} in docs/benchmarks/README.md")
+        if s1 not in text and s2 not in text and s3 not in text:
+            missing.append(f"{doc_name} ({label}): expected {s1}")
 
     for r in data["abba_16k_1024"]:
+        m_txt = model_text(r["slug"])
         for side in ("old", "new"):
-            check_val(f"{r['name']} {side} prefill", r[side]["prefill"], 1)
-            check_val(f"{r['name']} {side} decode", r[side]["decode"], 2 if r[side]["decode"] != round(r[side]["decode"], 1) else 1)
-            check_val(f"{r['name']} {side} peak_gib", r[side]["peak_gib"], 2 if r[side]["peak_gib"] != round(r[side]["peak_gib"], 1) else 1)
+            p_dec = 1
+            d_dec = 2 if r[side]["decode"] != round(r[side]["decode"], 1) else 1
+            m_dec = 2 if r[side]["peak_gib"] != round(r[side]["peak_gib"], 1) else 1
+            for doc_name, txt in (
+                ("docs/benchmarks/README.md", bench_readme),
+                ("README.md", root_readme),
+                (f"docs/benchmarks/models/{r['slug']}.md", m_txt),
+            ):
+                check_val(doc_name, txt, f"{r['name']} {side} prefill", r[side]["prefill"], p_dec)
+                check_val(doc_name, txt, f"{r['name']} {side} decode", r[side]["decode"], d_dec)
+                check_val(doc_name, txt, f"{r['name']} {side} peak_gib", r[side]["peak_gib"], m_dec)
+
     for sw in data["sweeps"]:
+        m_txt = model_text(sw["slug"])
         for side in ("old", "new"):
-            check_val(f"{sw['model']} {sw['context']} {side} prefill", sw[side]["prefill"], 1)
-            check_val(f"{sw['model']} {sw['context']} {side} decode", sw[side]["decode"], 2)
-            check_val(f"{sw['model']} {sw['context']} {side} peak_gib", sw[side]["peak_gib"], 2)
+            for doc_name, txt in (
+                ("docs/benchmarks/README.md", bench_readme),
+                (f"docs/benchmarks/models/{sw['slug']}.md", m_txt),
+            ):
+                check_val(doc_name, txt, f"{sw['model']} {sw['context']} {side} prefill", sw[side]["prefill"], 1)
+                check_val(doc_name, txt, f"{sw['model']} {sw['context']} {side} decode", sw[side]["decode"], 2)
+                check_val(doc_name, txt, f"{sw['model']} {sw['context']} {side} peak_gib", sw[side]["peak_gib"], 2)
     return missing
 
 

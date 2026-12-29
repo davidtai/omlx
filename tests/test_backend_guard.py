@@ -116,6 +116,7 @@ def test_cli_serve_flushes_backend_banner_to_piped_stdout(tmp_path):
         f"sys.path.insert(0, {repo_root!r})\n"
         f"sys.path.insert(0, {str(stub)!r})\n"
         "from omlx import backend_guard, cli, process_title, settings\n"
+        "backend_guard.detect_mlx_metal_version = lambda: None\n"
         "backend_guard.check_macos_version = lambda macos_version=None: None\n"
         "process_title.set_process_title = lambda: None\n"
         "def _stop_after_banner(*a, **kw):\n"
