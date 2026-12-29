@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="614" viewBox="0 0 940 614" role="img" aria-label="Old vs New Indexed Comparison (Stock oMLX = 100)">
+  <rect x="0.5" y="0.5" width="939" height="613" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <style>
+    .title { font: 700 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .sub { font: 400 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .label { font: 600 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .label-sub { font: 400 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .axis { font: 500 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .val { font: 600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .delta-pos { font: 700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #047857; }
+    .delta-neg { font: 700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #b45309; }
+    .delta-neu { font: 600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .legend { font: 500 11.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .foot { font: 400 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+  </style>
+  <text x="28" y="34" class="title">Old vs New Indexed Comparison (Stock oMLX + Native _ext = 100)</text>
+  <text x="28" y="54" class="sub">Apple M5 Ultra (512 GB, macOS 27.2) · Prefill &amp; Decode: &gt;100 is faster · Peak Memory: &lt;100 uses less RAM</text>
+  <rect x="28" y="69" width="12" height="10" rx="2" fill="#2563eb"/>
+  <text x="45" y="78" class="legend">Prefill (&gt;100 faster)</text>
+  <rect x="190" y="69" width="12" height="10" rx="2" fill="#6366f1"/>
+  <text x="207" y="78" class="legend">Decode (&gt;100 faster)</text>
+  <rect x="360" y="69" width="12" height="10" rx="2" fill="#0d9488"/>
+  <text x="377" y="78" class="legend">Peak Memory (&lt;100 less RAM)</text>
+  <rect x="585" y="69" width="12" height="10" rx="2" fill="#d97706"/>
+  <text x="602" y="78" class="legend">Untuned / Pre-port</text>
+  <text x="727" y="96" class="axis">Indexed (Old = 100)</text>
+  <line x1="205.0" y1="100" x2="205.0" y2="556" stroke="#eef2f6" stroke-width="1"/>
+  <text x="205.0" y="574" text-anchor="middle" class="axis">50</text>
+  <line x1="271.7" y1="100" x2="271.7" y2="556" stroke="#eef2f6" stroke-width="1"/>
+  <text x="271.7" y="574" text-anchor="middle" class="axis">60</text>
+  <line x1="338.3" y1="100" x2="338.3" y2="556" stroke="#eef2f6" stroke-width="1"/>
+  <text x="338.3" y="574" text-anchor="middle" class="axis">70</text>
+  <line x1="405.0" y1="100" x2="405.0" y2="556" stroke="#eef2f6" stroke-width="1"/>
+  <text x="405.0" y="574" text-anchor="middle" class="axis">80</text>
+  <line x1="471.7" y1="100" x2="471.7" y2="556" stroke="#eef2f6" stroke-width="1"/>
+  <text x="471.7" y="574" text-anchor="middle" class="axis">90</text>
+  <line x1="538.3" y1="100" x2="538.3" y2="556" stroke="#334155" stroke-width="1.6" stroke-dasharray="4,3"/>
+  <text x="538.3" y="574" text-anchor="middle" class="axis">100 (Old)</text>
+  <line x1="605.0" y1="100" x2="605.0" y2="556" stroke="#eef2f6" stroke-width="1"/>
+  <text x="605.0" y="574" text-anchor="middle" class="axis">110</text>
+  <line x1="671.7" y1="100" x2="671.7" y2="556" stroke="#eef2f6" stroke-width="1"/>
+  <text x="671.7" y="574" text-anchor="middle" class="axis">120</text>
+  <text x="28" y="131" class="label">Qwen4 35B A3B (tuned)</text>
+  <text x="28" y="147" class="label-sub">oQ4e-mtp · 16K/1024</text>
+  <rect x="538.3" y="116" width="97.1" height="10" rx="2.5" fill="#2563eb"/>
+  <text x="727" y="125" class="axis">Prefill: <tspan class="val">114.6</tspan> <tspan class="delta-pos">(+14.6%)</tspan></text>
+  <rect x="538.3" y="131" width="46.3" height="10" rx="2.5" fill="#6366f1"/>
+  <text x="727" y="140" class="axis">Decode: <tspan class="val">107.0</tspan> <tspan class="delta-pos">(+7.0%)</tspan></text>
+  <rect x="259.7" y="146" width="278.6" height="10" rx="2.5" fill="#0d9488"/>
+  <text x="727" y="155" class="axis">Memory: <tspan class="val"> 58.2</tspan> <tspan class="delta-pos">(-41.8%)</tspan></text>
+  <rect x="20" y="164" width="900" height="56" rx="6" fill="#f8fafc"/>
+  <text x="28" y="187" class="label">Qwen4 35B A3B (untuned)</text>
+  <text x="28" y="203" class="label-sub">oQ4e-mtp · 16K baseline</text>
+  <rect x="538.3" y="172" width="30.7" height="10" rx="2.5" fill="#d97706"/>
+  <text x="727" y="181" class="axis">Prefill: <tspan class="val">104.6</tspan> <tspan class="delta-pos">(+4.6%)</tspan></text>
+  <rect x="471.9" y="187" width="66.5" height="10" rx="2.5" fill="#f59e0b"/>
+  <text x="727" y="196" class="axis">Decode: <tspan class="val"> 90.0</tspan> <tspan class="delta-neg">(-10.0%)</tspan></text>
+  <rect x="528.4" y="202" width="10.0" height="10" rx="2.5" fill="#0d9488"/>
+  <text x="727" y="211" class="axis">Memory: <tspan class="val"> 98.5</tspan> <tspan class="delta-pos">(-1.5%)</tspan></text>
+  <text x="28" y="243" class="label">Qwen 3.8 Flash</text>
+  <text x="28" y="259" class="label-sub">oQ4e-mtp · 16K/1024</text>
+  <rect x="538.3" y="228" width="111.0" height="10" rx="2.5" fill="#2563eb"/>
+  <text x="727" y="237" class="axis">Prefill: <tspan class="val">116.6</tspan> <tspan class="delta-pos">(+16.6%)</tspan></text>
+  <rect x="538.3" y="243" width="14.4" height="10" rx="2.5" fill="#6366f1"/>
+  <text x="727" y="252" class="axis">Decode: <tspan class="val">102.2</tspan> <tspan class="delta-pos">(+2.2%)</tspan></text>
+  <rect x="537.2" y="258" width="3.5" height="10" rx="2.5" fill="#0d9488"/>
+  <text x="727" y="267" class="axis">Memory: <tspan class="val"> 99.8</tspan> <tspan class="delta-neu">(-0.2%)</tspan></text>
+  <rect x="20" y="276" width="900" height="56" rx="6" fill="#f8fafc"/>
+  <text x="28" y="299" class="label">NemoChonk Nano 95B</text>
+  <text x="28" y="315" class="label-sub">oQ4e-mtp · 16K/1024</text>
+  <rect x="538.3" y="284" width="87.2" height="10" rx="2.5" fill="#2563eb"/>
+  <text x="727" y="293" class="axis">Prefill: <tspan class="val">113.1</tspan> <tspan class="delta-pos">(+13.1%)</tspan></text>
+  <rect x="538.3" y="299" width="24.0" height="10" rx="2.5" fill="#6366f1"/>
+  <text x="727" y="308" class="axis">Decode: <tspan class="val">103.6</tspan> <tspan class="delta-pos">(+3.6%)</tspan></text>
+  <rect x="524.9" y="314" width="13.4" height="10" rx="2.5" fill="#0d9488"/>
+  <text x="727" y="323" class="axis">Memory: <tspan class="val"> 98.0</tspan> <tspan class="delta-pos">(-2.0%)</tspan></text>
+  <text x="28" y="355" class="label">Inkling 2 Mini</text>
+  <text x="28" y="371" class="label-sub">MLX-8bit · 16K sweep</text>
+  <rect x="538.3" y="340" width="86.7" height="10" rx="2.5" fill="#d97706"/>
+  <text x="727" y="349" class="axis">Prefill: <tspan class="val">113.0</tspan> <tspan class="delta-pos">(+13.0%)</tspan></text>
+  <rect x="532.3" y="355" width="6.0" height="10" rx="2.5" fill="#f59e0b"/>
+  <text x="727" y="364" class="axis">Decode: <tspan class="val"> 99.1</tspan> <tspan class="delta-neg">(-0.9%)</tspan></text>
+  <rect x="462.8" y="370" width="75.5" height="10" rx="2.5" fill="#0d9488"/>
+  <text x="727" y="379" class="axis">Memory: <tspan class="val"> 88.7</tspan> <tspan class="delta-pos">(-11.3%)</tspan></text>
+  <rect x="20" y="388" width="900" height="56" rx="6" fill="#f8fafc"/>
+  <text x="28" y="411" class="label">GLM-5.3 Flash (spec off)</text>
+  <text x="28" y="427" class="label-sub">oQ2.5e · 16K/1024</text>
+  <rect x="538.3" y="396" width="42.0" height="10" rx="2.5" fill="#2563eb"/>
+  <text x="727" y="405" class="axis">Prefill: <tspan class="val">106.3</tspan> <tspan class="delta-pos">(+6.3%)</tspan></text>
+  <rect x="538.3" y="411" width="3.5" height="10" rx="2.5" fill="#6366f1"/>
+  <text x="727" y="420" class="axis">Decode: <tspan class="val">100.2</tspan> <tspan class="delta-neu">(+0.2%)</tspan></text>
+  <rect x="538.3" y="426" width="3.5" height="10" rx="2.5" fill="#0d9488"/>
+  <text x="727" y="435" class="axis">Memory: <tspan class="val">100.5</tspan> <tspan class="delta-neu">(+0.5%)</tspan></text>
+  <text x="28" y="467" class="label">Muse Glimmer 1.5 30B</text>
+  <text x="28" y="483" class="label-sub">oQ4e · 16K (untuned)</text>
+  <rect x="538.3" y="452" width="3.7" height="10" rx="2.5" fill="#d97706"/>
+  <text x="727" y="461" class="axis">Prefill: <tspan class="val">100.5</tspan> <tspan class="delta-pos">(+0.5%)</tspan></text>
+  <rect x="535.8" y="467" width="3.5" height="10" rx="2.5" fill="#f59e0b"/>
+  <text x="727" y="476" class="axis">Decode: <tspan class="val"> 99.6</tspan> <tspan class="delta-neu">(-0.4%)</tspan></text>
+  <rect x="521.4" y="482" width="16.9" height="10" rx="2.5" fill="#0d9488"/>
+  <text x="727" y="491" class="axis">Memory: <tspan class="val"> 97.5</tspan> <tspan class="delta-pos">(-2.5%)</tspan></text>
+  <rect x="20" y="500" width="900" height="56" rx="6" fill="#f8fafc"/>
+  <text x="28" y="523" class="label">DeepSeek-V4.1-Flash*</text>
+  <text x="28" y="539" class="label-sub">oQ2.5e-mtp · pre-PR #4</text>
+  <rect x="477.8" y="508" width="60.5" height="10" rx="2.5" fill="#d97706"/>
+  <text x="727" y="517" class="axis">Prefill: <tspan class="val"> 90.9</tspan> <tspan class="delta-neg">(-9.1%)</tspan></text>
+  <rect x="538.3" y="523" width="16.4" height="10" rx="2.5" fill="#f59e0b"/>
+  <text x="727" y="532" class="axis">Decode: <tspan class="val">102.5</tspan> <tspan class="delta-pos">(+2.5%)</tspan></text>
+  <rect x="538.3" y="538" width="3.5" height="10" rx="2.5" fill="#0d9488"/>
+  <text x="727" y="547" class="axis">Memory: <tspan class="val">100.0</tspan> <tspan class="delta-neu">(+0.0%)</tspan></text>
+  <text x="28" y="600" class="foot">Qwen4 (tuned) Memory uses 256K paired sweep (76.00 -> 44.24 GiB, -41.8%); *DeepSeek-V4.1-Flash shown pre-PR #4 packed_sparse_attention port.</text>
+</svg>

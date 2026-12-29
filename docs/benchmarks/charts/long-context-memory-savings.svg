@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="550" viewBox="0 0 940 550" role="img" aria-label="Long-Context Peak Memory (GiB): Old vs New">
+  <rect x="0.5" y="0.5" width="939" height="549" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <style>
+    .title { font: 700 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .sub { font: 400 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .label { font: 600 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .label-sub { font: 400 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .axis { font: 500 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .val { font: 600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .delta-pos { font: 700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #047857; }
+    .delta-neg { font: 700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #b45309; }
+    .delta-neu { font: 600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .legend { font: 500 11.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .foot { font: 400 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+  </style>
+  <text x="28" y="34" class="title">Long-Context Peak Memory Savings (64K to 1M Context, GiB)</text>
+  <text x="28" y="54" class="sub">Lower is better · Apple M5 Ultra (512 GB, macOS 27.2) · Cold prefill, greedy, identical text verified at every point</text>
+  <rect x="28" y="67" width="12" height="10" rx="2" fill="#94a3b8"/>
+  <text x="45" y="76" class="legend">Old: Stock oMLX + Apple MLX 0.33.0 + native _ext</text>
+  <rect x="370" y="67" width="12" height="10" rx="2" fill="#0d9488"/>
+  <text x="387" y="76" class="legend">New: 0MLX on Quicksilver (libquicksilver.dylib)</text>
+  <line x1="205.0" y1="90" x2="205.0" y2="496" stroke="#eef2f6" stroke-width="1"/>
+  <text x="205.0" y="514" text-anchor="middle" class="axis">0 GiB</text>
+  <line x1="295.0" y1="90" x2="295.0" y2="496" stroke="#eef2f6" stroke-width="1"/>
+  <text x="295.0" y="514" text-anchor="middle" class="axis">40 GiB</text>
+  <line x1="385.0" y1="90" x2="385.0" y2="496" stroke="#eef2f6" stroke-width="1"/>
+  <text x="385.0" y="514" text-anchor="middle" class="axis">80 GiB</text>
+  <line x1="475.0" y1="90" x2="475.0" y2="496" stroke="#eef2f6" stroke-width="1"/>
+  <text x="475.0" y="514" text-anchor="middle" class="axis">120 GiB</text>
+  <line x1="565.0" y1="90" x2="565.0" y2="496" stroke="#eef2f6" stroke-width="1"/>
+  <text x="565.0" y="514" text-anchor="middle" class="axis">160 GiB</text>
+  <line x1="655.0" y1="90" x2="655.0" y2="496" stroke="#eef2f6" stroke-width="1"/>
+  <text x="655.0" y="514" text-anchor="middle" class="axis">200 GiB</text>
+  <line x1="745.0" y1="90" x2="745.0" y2="496" stroke="#eef2f6" stroke-width="1"/>
+  <text x="745.0" y="514" text-anchor="middle" class="axis">240 GiB</text>
+  <text x="28" y="125" class="label">Qwen4 35B · 256K</text>
+  <rect x="205" y="104" width="171.0" height="13" rx="3" fill="#94a3b8"/>
+  <text x="383.0" y="114" class="axis">76.00 GiB</text>
+  <rect x="205" y="122" width="99.5" height="13" rx="3" fill="#0d9488"/>
+  <text x="311.5" y="132" class="val">44.24 GiB <tspan class="delta-pos">(-41.8%, -31.76 GiB)</tspan></text>
+  <rect x="20" y="146" width="900" height="50" rx="6" fill="#f8fafc"/>
+  <text x="28" y="175" class="label">Qwen4 35B · 512K</text>
+  <rect x="205" y="154" width="406.1" height="13" rx="3" fill="#94a3b8"/>
+  <text x="618.1" y="164" class="axis">180.49 GiB</text>
+  <rect x="205" y="172" width="118.0" height="13" rx="3" fill="#0d9488"/>
+  <text x="330.0" y="182" class="val">52.43 GiB <tspan class="delta-pos">(-71.0%, -128.06 GiB)</tspan></text>
+  <text x="28" y="225" class="label">Qwen4 35B · 1M</text>
+  <rect x="205" y="204" width="493.9" height="13" rx="3" fill="#94a3b8"/>
+  <text x="705.9" y="214" class="axis">219.51 GiB</text>
+  <rect x="205" y="222" width="154.6" height="13" rx="3" fill="#0d9488"/>
+  <text x="366.6" y="232" class="val">68.73 GiB <tspan class="delta-pos">(-68.7%, -150.78 GiB)</tspan></text>
+  <rect x="20" y="246" width="900" height="50" rx="6" fill="#f8fafc"/>
+  <text x="28" y="275" class="label">Inkling 2 Mini · 64K</text>
+  <rect x="205" y="254" width="60.3" height="13" rx="3" fill="#94a3b8"/>
+  <text x="272.3" y="264" class="axis">26.82 GiB</text>
+  <rect x="205" y="272" width="51.1" height="13" rx="3" fill="#0d9488"/>
+  <text x="263.1" y="282" class="val">22.72 GiB <tspan class="delta-pos">(-15.3%, -4.10 GiB)</tspan></text>
+  <text x="28" y="325" class="label">Inkling 2 Mini · 256K</text>
+  <rect x="205" y="304" width="118.0" height="13" rx="3" fill="#94a3b8"/>
+  <text x="330.0" y="314" class="axis">52.43 GiB</text>
+  <rect x="205" y="322" width="66.6" height="13" rx="3" fill="#0d9488"/>
+  <text x="278.6" y="332" class="val">29.62 GiB <tspan class="delta-pos">(-43.5%, -22.81 GiB)</tspan></text>
+  <rect x="20" y="346" width="900" height="50" rx="6" fill="#f8fafc"/>
+  <text x="28" y="375" class="label">Inkling 2 Mini · 512K</text>
+  <rect x="205" y="354" width="157.4" height="13" rx="3" fill="#94a3b8"/>
+  <text x="369.4" y="364" class="axis">69.94 GiB</text>
+  <rect x="205" y="372" width="88.2" height="13" rx="3" fill="#0d9488"/>
+  <text x="300.2" y="382" class="val">39.21 GiB <tspan class="delta-pos">(-43.9%, -30.73 GiB)</tspan></text>
+  <text x="28" y="425" class="label">Inkling 2 Mini · 1M</text>
+  <rect x="205" y="404" width="125.1" height="13" rx="3" fill="#94a3b8"/>
+  <text x="337.1" y="414" class="axis">55.60 GiB</text>
+  <rect x="205" y="422" width="120.1" height="13" rx="3" fill="#0d9488"/>
+  <text x="332.1" y="432" class="val">53.36 GiB <tspan class="delta-pos">(-4.0%, -2.24 GiB)</tspan></text>
+  <rect x="20" y="446" width="900" height="50" rx="6" fill="#f8fafc"/>
+  <text x="28" y="475" class="label">Muse Glimmer 30B · 256K</text>
+  <rect x="205" y="454" width="66.4" height="13" rx="3" fill="#94a3b8"/>
+  <text x="278.4" y="464" class="axis">29.52 GiB</text>
+  <rect x="205" y="472" width="54.5" height="13" rx="3" fill="#0d9488"/>
+  <text x="266.5" y="482" class="val">24.21 GiB <tspan class="delta-pos">(-18.0%, -5.31 GiB)</tspan></text>
+  <text x="28" y="536" class="foot">Peak savings reach -150.78 GiB (-68.7%) on Qwen4 35B at 1M and -128.06 GiB (-71.0%) at 512K.</text>
+</svg>

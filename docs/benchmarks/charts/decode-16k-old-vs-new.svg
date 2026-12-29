@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="584" viewBox="0 0 940 584" role="img" aria-label="16K Decode Throughput (tok/s): Old vs New">
+  <rect x="0.5" y="0.5" width="939" height="583" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <style>
+    .title { font: 700 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .sub { font: 400 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .label { font: 600 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .label-sub { font: 400 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .axis { font: 500 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .val { font: 600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .delta-pos { font: 700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #047857; }
+    .delta-neg { font: 700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #b45309; }
+    .delta-neu { font: 600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+    .legend { font: 500 11.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
+    .foot { font: 400 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
+  </style>
+  <text x="28" y="34" class="title">16K Decode Throughput (tok/s): Old vs New</text>
+  <text x="28" y="54" class="sub">Higher is better · Decode window only, greedy (temperature=0), Apple M5 Ultra (512 GB, macOS 27.2)</text>
+  <rect x="28" y="67" width="12" height="10" rx="2" fill="#94a3b8"/>
+  <text x="45" y="76" class="legend">Old: Stock oMLX + native _ext</text>
+  <rect x="260" y="67" width="12" height="10" rx="2" fill="#2563eb"/>
+  <text x="277" y="76" class="legend">New: 0MLX on Quicksilver (tuned)</text>
+  <rect x="515" y="67" width="12" height="10" rx="2" fill="#d97706"/>
+  <text x="532" y="76" class="legend">New: 0MLX (untuned / pre-port)</text>
+  <line x1="205.0" y1="90" x2="205.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="205.0" y="546" text-anchor="middle" class="axis">0</text>
+  <line x1="311.0" y1="90" x2="311.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="311.0" y="546" text-anchor="middle" class="axis">50</text>
+  <line x1="417.0" y1="90" x2="417.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="417.0" y="546" text-anchor="middle" class="axis">100</text>
+  <line x1="523.0" y1="90" x2="523.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="523.0" y="546" text-anchor="middle" class="axis">150</text>
+  <line x1="629.0" y1="90" x2="629.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="629.0" y="546" text-anchor="middle" class="axis">200</text>
+  <line x1="735.0" y1="90" x2="735.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="735.0" y="546" text-anchor="middle" class="axis">250</text>
+  <text x="28" y="118" class="label">Qwen4 35B A3B (tuned)</text>
+  <text x="28" y="134" class="label-sub">oQ4e-mtp · 16K/1024</text>
+  <rect x="205" y="105" width="477.2" height="14" rx="3" fill="#94a3b8"/>
+  <text x="690.2" y="116" class="axis">225.10 tok/s</text>
+  <rect x="205" y="124" width="510.4" height="14" rx="3" fill="#2563eb"/>
+  <text x="723.4" y="135" class="val">240.75 tok/s <tspan class="delta-pos">(+7.0%)</tspan></text>
+  <rect x="20" y="150" width="900" height="54" rx="6" fill="#f8fafc"/>
+  <text x="28" y="172" class="label">Qwen4 35B A3B (untuned)</text>
+  <text x="28" y="188" class="label-sub">oQ4e-mtp · 16K baseline</text>
+  <rect x="205" y="159" width="477.2" height="14" rx="3" fill="#94a3b8"/>
+  <text x="690.2" y="170" class="axis">225.10 tok/s</text>
+  <rect x="205" y="178" width="429.6" height="14" rx="3" fill="#d97706"/>
+  <text x="642.6" y="189" class="val">202.66 tok/s <tspan class="delta-neg">(-10.0%)</tspan></text>
+  <text x="28" y="226" class="label">Qwen 3.8 Flash</text>
+  <text x="28" y="242" class="label-sub">oQ4e-mtp · 16K/1024</text>
+  <rect x="205" y="213" width="272.0" height="14" rx="3" fill="#94a3b8"/>
+  <text x="485.0" y="224" class="axis">128.31 tok/s</text>
+  <rect x="205" y="232" width="277.9" height="14" rx="3" fill="#2563eb"/>
+  <text x="490.9" y="243" class="val">131.09 tok/s <tspan class="delta-pos">(+2.2%)</tspan></text>
+  <rect x="20" y="258" width="900" height="54" rx="6" fill="#f8fafc"/>
+  <text x="28" y="280" class="label">NemoChonk Nano 95B</text>
+  <text x="28" y="296" class="label-sub">oQ4e-mtp · 16K/1024</text>
+  <rect x="205" y="267" width="277.1" height="14" rx="3" fill="#94a3b8"/>
+  <text x="490.1" y="278" class="axis">130.70 tok/s</text>
+  <rect x="205" y="286" width="287.0" height="14" rx="3" fill="#2563eb"/>
+  <text x="500.0" y="297" class="val">135.40 tok/s <tspan class="delta-pos">(+3.6%)</tspan></text>
+  <text x="28" y="334" class="label">Inkling 2 Mini</text>
+  <text x="28" y="350" class="label-sub">MLX-8bit · 16K sweep</text>
+  <rect x="205" y="321" width="318.0" height="14" rx="3" fill="#94a3b8"/>
+  <text x="531.0" y="332" class="axis">150.00 tok/s</text>
+  <rect x="205" y="340" width="315.1" height="14" rx="3" fill="#d97706"/>
+  <text x="528.1" y="351" class="val">148.65 tok/s <tspan class="delta-neg">(-0.9%)</tspan></text>
+  <rect x="20" y="366" width="900" height="54" rx="6" fill="#f8fafc"/>
+  <text x="28" y="388" class="label">GLM-5.3 Flash (spec off)</text>
+  <text x="28" y="404" class="label-sub">oQ2.5e · 16K/1024</text>
+  <rect x="205" y="375" width="115.1" height="14" rx="3" fill="#94a3b8"/>
+  <text x="328.1" y="386" class="axis">54.27 tok/s</text>
+  <rect x="205" y="394" width="115.3" height="14" rx="3" fill="#2563eb"/>
+  <text x="328.3" y="405" class="val">54.37 tok/s <tspan class="delta-pos">(+0.2%)</tspan></text>
+  <text x="28" y="442" class="label">Muse Glimmer 1.5 30B</text>
+  <text x="28" y="458" class="label-sub">oQ4e · 16K (untuned)</text>
+  <rect x="205" y="429" width="100.8" height="14" rx="3" fill="#94a3b8"/>
+  <text x="313.8" y="440" class="axis">47.57 tok/s</text>
+  <rect x="205" y="448" width="100.5" height="14" rx="3" fill="#d97706"/>
+  <text x="313.5" y="459" class="val">47.39 tok/s <tspan class="delta-neg">(-0.4%)</tspan></text>
+  <rect x="20" y="474" width="900" height="54" rx="6" fill="#f8fafc"/>
+  <text x="28" y="496" class="label">DeepSeek-V4.1-Flash*</text>
+  <text x="28" y="512" class="label-sub">oQ2.5e-mtp · pre-PR #4</text>
+  <rect x="205" y="483" width="172.6" height="14" rx="3" fill="#94a3b8"/>
+  <text x="385.6" y="494" class="axis">81.40 tok/s</text>
+  <rect x="205" y="502" width="176.8" height="14" rx="3" fill="#d97706"/>
+  <text x="389.8" y="513" class="val">83.40 tok/s <tspan class="delta-pos">(+2.5%)</tspan></text>
+  <text x="28" y="570" class="foot">Apple M5 Ultra (512 GB, macOS 27.2), cold prefill, greedy. Untuned models show faster prefill and less memory with slightly slower decode.</text>
+</svg>
