@@ -57,7 +57,7 @@
 ## Run with `qpk`
 
 ```bash
-qpk install -g github:quicksilver-ai/omlx//packages/omlx
+qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.9
 0mlx serve --model-dir ~/models
 ```
 

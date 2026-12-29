@@ -20,17 +20,17 @@ Measured comparisons on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** c
 ## Install & Run via `qpk`
 
 ```bash
-# 1. Install qpk (if not already installed)
+# 1. Install qpk 0.7.0 or newer (if not already installed)
 brew install quicksilver-ai/tap/qpk
 
 # 2. Install 0MLX (provisions hash-pinned Python dependencies + prebuilt Quicksilver MLX wheel)
-qpk install -g github:quicksilver-ai/omlx//packages/omlx
+qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.9
 
 # 3. Serve any supported model directory on Quicksilver (libquicksilver.dylib)
 0mlx serve --model-dir ~/models
 ```
 
-Requires Apple Silicon on **macOS 27.2+** and Python 3.11–3.13. 0MLX **fails closed** if stock Apple MLX or `mlx-metal` is detected instead of Quicksilver (`+quicksilver`) unless you explicitly pass `--allow-stock-mlx` or set `ZEROMLX_ALLOW_STOCK_MLX=1`.
+Requires **qpk 0.7.0+**, Apple Silicon on **macOS 27.2+**, and Python 3.11–3.13. 0MLX **fails closed** if stock Apple MLX or `mlx-metal` is detected instead of Quicksilver (`+quicksilver`) unless you explicitly pass `--allow-stock-mlx` or set `ZEROMLX_ALLOW_STOCK_MLX=1` (on macOS older than 27.2, that opt-in only applies to a user-installed stock Apple MLX, not the shipped Quicksilver wheel).
 
 ---
 
