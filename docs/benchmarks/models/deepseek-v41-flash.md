@@ -2,9 +2,9 @@
 
 [← Back to All Models & Benchmark Index](../README.md)
 
-- **Quantization:** `oQ2.5e-mtp` (2.5-bit with MTP speculative decoding, ~320 GB weights)
+- **Quantization:** `oQ2.5e-mtp` (2.5-bit with MTP speculative decoding)
 - **Tuning Status:** Pre-PR #4 baseline measured below; **zero-ext `packed_sparse_attention` Metal kernel port (`quicksilver-ai/omlx#4`) is now merged on `main`**, with post-port A/B re-run pending
-- **Highlight:** Even before the `packed_sparse_attention` port, 0MLX matched peak `phys_footprint` (`331 GiB`) and ran **+2.5%** faster on decode (`83.4` vs `81.4 tok/s`); the `-9.1%` prefill gap was isolated to that single missing native kernel, which is now ported with exact `-fno-fast-math` precision (`metal::precise::exp` / `metal::precise::divide`)
+- **Highlight:** Before the `packed_sparse_attention` port, 0MLX matched peak `phys_footprint` (`331 GiB`) and ran **+2.5%** faster on decode (`83.4` vs `81.4 tok/s`), while prefill was `-9.1%` (`2,083` vs `2,291 tok/s`)
 
 ---
 
@@ -21,11 +21,11 @@
 
 ---
 
-## Root Cause of the Pre-PR #4 Prefill Gap & Fix Merged on `main`
+## Pre-PR #4 Prefill Gap & `packed_sparse_attention` Port
 
-1. **Root cause:** On M5 Ultra, the only native-only `_ext` kernel active in DeepSeek-V4.1-Flash prefill was `attention.packed_sparse_attention` on local-only layers (`compress_ratios == 0`) and short tail chunks. Without it, zero-ext 0MLX fell back to generic `fused_mma_attention`, accounting for the `-9.1%` prefill gap.
-2. **Fix merged in `quicksilver-ai/omlx#4`:** `packed_sparse_attention` is now ported to pure `mx.fast.metal_kernel` with `metal::precise::exp` and `metal::precise::divide` to match the AOT `-fno-fast-math` native metallib bit-for-bit (`0-ULP`).
-3. **Next:** Once the post-PR #4 A/B completes on M5 Ultra, this page and the overview charts will be updated with the post-port numbers.
+1. **Unported kernel in the pre-PR #4 run:** On M5 Ultra, `attention.packed_sparse_attention` was not yet ported to `mx.fast.metal_kernel` in `omlx@ec591097`, so zero-ext 0MLX fell back to generic `fused_mma_attention` on local-only layers (`compress_ratios == 0`) and short tail chunks. Its exact share of the `-9.1%` prefill gap has not yet been isolated in an end-to-end A/B.
+2. **Port merged in `quicksilver-ai/omlx#4`:** `packed_sparse_attention` is now ported to `mx.fast.metal_kernel` using `metal::precise::exp` and `metal::precise::divide` (covered by `tests/test_packed_sparse_attention_port.py`).
+3. **Next:** Once the post-PR #4 A/B runs on M5 Ultra, this page and the overview charts will be updated with the measured post-port numbers.
 
 ---
 
@@ -36,7 +36,7 @@ qpk install -g github:quicksilver-ai/omlx//packages/omlx
 0mlx serve --model-dir ~/models
 ```
 
-Place `DeepSeek-V4.1-Flash-1214-oQ2.5e-mtp` inside `~/models`. Requires a Mac with at least 384–512 GB unified memory for the ~320 GB weights.
+Place `DeepSeek-V4.1-Flash-1214-oQ2.5e-mtp` inside `~/models`. Tested on a 512 GB Apple M5 Ultra with a measured peak `phys_footprint` of `331 GiB`.
 
 ---
 

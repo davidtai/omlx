@@ -5,7 +5,7 @@
 - **Quantization:** `MLX-8bit` (with MTP speculative decoding)
 - **Tuning Status:** Tuned at 64K–256K; pre-tuning 16K sweep and untuned long-context decode tail at 512K–1M
 - **Output Parity:** Identical greedy text across the entire sweep (`16K`, `64K`, `256K`, `512K`, `1M`)
-- **Highlight:** **+13.0%** prefill at 16K and **+12.2%** at 64K, **-11.3% to -43.9%** lower peak `phys_footprint` (saving **30.73 GiB** at 512K)
+- **Highlight:** **+13.0%** prefill at 16K and **+12.2%** at 64K, **-4.0% to -43.9%** lower peak `phys_footprint` (saving **30.73 GiB** at 512K)
 
 ![Inkling 2 Mini Context Scaling 16K to 1M](../charts/model-inkling-2-mini.svg)
 

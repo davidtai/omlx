@@ -4,8 +4,8 @@
 
 - **Quantization:** `oQ2.5e-mtp` (2.5-bit with MTP / `dspark` speculative decoding)
 - **Tuning Status:** Tuned
-- **Output Parity:** `3/3` bit-identical greedy text against stock oMLX + native `_ext` with speculative drafting off (`OMLX_SPEC=off`), plus `4/4` unit parity tests including 17.7K chunked prefill + 32 greedy decode tokens
-- **Highlight:** **+6.3%** faster prefill (`spec off`) / **+7.5%** faster prefill (`dspark`), **+0.2%** decode (`spec off`, at least as fast on every prompt), `+0.4%` to `+0.5%` higher peak memory (`+0.52` to `+0.58 GiB`)
+- **Output Parity:** `3/3` bit-identical greedy text against stock oMLX + native `_ext` with speculative drafting off (`OMLX_SPEC=off`); synthetic prefill/decode fast-path and cross-runtime parity checks live in `tests/test_glm53_prefill_parity.py`
+- **Highlight:** **+6.3%** faster prefill (`spec off`) / **+7.5%** faster prefill (`dspark`), **+0.2%** decode (`spec off`), `+0.4%` to `+0.5%` higher peak memory (`+0.52` to `+0.58 GiB`)
 
 ---
 

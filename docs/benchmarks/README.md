@@ -43,9 +43,9 @@ Every row below compares Old and New at the **same 16K context length** (no cros
 | Model | Workload | Tuning Status | Text Parity | Prefill Index (Old=100) | Decode Index (Old=100) | 16K Peak Mem Index (Old=100, lower better) |
 |---|---|---|---|---:|---:|---:|
 | [**Qwen4 35B A3B** *(qpk wheel)*](models/qwen4-35b-a3b.md) | 16K / 1024 (interleaved 3-prompt A/B) | Tuned (shipped `0.33.0+quicksilver.1`) | 3/3 identical | **112.4** (+12.4%) | **102.4** (+2.4%) | **99.4** (-0.6%) |
-| [**Qwen4 35B A3B** *(untuned)*](models/qwen4-35b-a3b.md#untuned-baseline-vs-tuned-decode--why-peak-memory-drops) | 17.7K / 1024 (interleaved 3-prompt A/B) | Untuned baseline | 3/3 identical | **104.6** (+4.6%) | 90.0 (-10.0%) | **98.5** (-1.5%) |
+| [**Qwen4 35B A3B** *(untuned)*](models/qwen4-35b-a3b.md#untuned-baseline-vs-tuned-decode--why-peak-memory-drops) | 16K / 1024 (interleaved 3-prompt A/B) | Untuned baseline | 3/3 identical | **104.6** (+4.6%) | 90.0 (-10.0%) | **98.5** (-1.5%) |
 | [**Qwen 3.8 Flash**](models/qwen38-flash.md) | 16K / 1024 (interleaved 3-prompt A/B) | Tuned | 3/3 identical | **116.6** (+16.6%) | **102.2** (+2.2%) | **99.8** (-0.2%) |
-| [**NemoChonk Nano 95B A7B**](models/nemochonk-nano-95b.md) | 16K / 1024 (interleaved 3-prompt A/B) | Tuned | 0-ULP bit-exact (isolated) | **113.1** (+13.1%) | **103.6** (+3.6%) | **98.0** (-2.0%) |
+| [**NemoChonk Nano 95B A7B**](models/nemochonk-nano-95b.md) | 16K / 1024 (interleaved 3-prompt A/B) | Tuned | Not claimed *(adaptive `dspark`)* | **113.1** (+13.1%) | **103.6** (+3.6%) | **98.0** (-2.0%) |
 | [**GLM-5.3 Flash**](models/glm-53-flash.md) *(spec off)* | 16K / 1024 (interleaved 3-prompt A/B) | Tuned | 3/3 identical | **106.3** (+6.3%) | **100.2** (+0.2%) | 100.5 (+0.5%) |
 | [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) *(pre-PR #4)* | 16K / 1024 (interleaved 3-prompt A/B) | Pre-PR #4 *(port merged; re-run pending)* | Pending re-run | 90.9 (-9.1%) | **102.5** (+2.5%) | 100.0 (0.0%) |
 | [**Inkling 2 Mini**](models/inkling-2-mini.md) *(sweep)* | 16K context sweep (out: n/r) | Pre-decode-tuning sweep | 11/11 identical | **113.0** (+13.0%) | 99.1 (-0.9%) | **88.7** (-11.3%) |
@@ -69,7 +69,7 @@ All rows use **1,024 completion tokens**, cold prefill (`--no-cache`, 0 cached t
 | [**Qwen 3.8 Flash**](models/qwen38-flash.md) | Old (Stock + native) | 4,617.0 | 128.31 | 3.85 | 11.84 | 69.8 | 107.86 | Baseline |
 | [**Qwen 3.8 Flash**](models/qwen38-flash.md) | **New (0MLX)** | **5,385.7 (+16.6%)** | **131.09 (+2.2%)** | **3.30** | **11.12** | 69.7 | **107.67 (-0.2%)** | 3/3 identical text |
 | [**NemoChonk Nano 95B A7B**](models/nemochonk-nano-95b.md) | Old (Stock + native) | 4,511 | 130.7 | n/r | n/r | n/r | 59.6 | `2.19 tok/rnd` under adaptive `dspark` |
-| [**NemoChonk Nano 95B A7B**](models/nemochonk-nano-95b.md) | **New (0MLX)** | **5,101 (+13.1%)** | **135.4 (+3.6%)** | n/r | n/r | n/r | **58.4 (-2.0%)** | `2.00 tok/rnd`; 0-ULP bit-exact verified isolated |
+| [**NemoChonk Nano 95B A7B**](models/nemochonk-nano-95b.md) | **New (0MLX)** | **5,101 (+13.1%)** | **135.4 (+3.6%)** | n/r | n/r | n/r | **58.4 (-2.0%)** | `2.00 tok/rnd` under adaptive `dspark` *(see model page)* |
 | [**GLM-5.3 Flash**](models/glm-53-flash.md) *(spec off)* | Old (Stock + native) | 1,938.8 | 54.27 | 8.49 | 27.34 | - | 119.16 | Repeatable parity baseline |
 | [**GLM-5.3 Flash**](models/glm-53-flash.md) *(spec off)* | **New (0MLX)** | **2,060.9 (+6.3%)** | **54.37 (+0.2%)** | **7.99** | **26.80** | - | 119.74 (+0.5%) | 3/3 identical text |
 | [**GLM-5.3 Flash**](models/glm-53-flash.md) *(`dspark`)* | Old (Stock + native) | 1,905.8 | 79.30 | 8.64 | 21.55 | 74.2 | 123.22 | Non-repeatable text under `dspark` |
@@ -81,7 +81,7 @@ All rows use **1,024 completion tokens**, cold prefill (`--no-cache`, 0 cached t
 - Qwen4 35B A3B (shipped wheel): `omlx@563529f2` (`0MLX as installed by qpk`, clean-HOME zero-Zig/zero-Xcode, shipped `mlx-0.33.0+quicksilver.1` `cp312` wheel `sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`, `quicksilver@a0f39988`, zero native `_ext`) vs `omlx@563529f2` (`stock MLX 0.33.0 with oMLX's native kernels`).
 - Qwen4 35B A3B (untuned): `oMLX 0.8.5` / `quicksilver@1f44e4dab` vs `oMLX 0.8.5` + stock MLX `0.33.0`.
 - Qwen 3.8 Flash: `omlx@bd4138ad` / `quicksilver@c7bf6b3b` (Old: stock MLX `0.33.0` + native).
-- NemoChonk Nano 95B: `omlx@ec591097` / `quicksilver@f5a732c0` (Old: stock MLX `0.33.0` + native); 0-ULP isolation confirmed on `quicksilver@d430a27c` and `f5a732c0`.
+- NemoChonk Nano 95B: `omlx@ec591097` / `quicksilver@f5a732c0` (Old: stock MLX `0.33.0` + native).
 - GLM-5.3 Flash (`spec off` & `dspark`): `omlx@8d8a2149` / `quicksilver@d6715cad` (Old: stock MLX `0.33.0` + native).
 - DeepSeek-V4.1-Flash (pre-PR #4): `omlx@ec591097` / `quicksilver@f5a732c0` (Old: stock MLX `0.33.0` + native).
 
@@ -132,7 +132,7 @@ Sweep rows run a single request per context length (`max_tokens=16384`, cold pre
 
 - [Qwen4 35B A3B (`oQ4e-mtp`)](models/qwen4-35b-a3b.md) — 16K untuned baseline, 256K/512K/1M scaling, up to **-71.0%** peak `phys_footprint`
 - [Qwen 3.8 Flash (`oQ4e-mtp`)](models/qwen38-flash.md) — **+16.6%** prefill, **+2.2%** decode, 3/3 identical text
-- [NemoChonk Nano 95B A7B (`oQ4e-mtp`)](models/nemochonk-nano-95b.md) — **+13.1%** prefill, **+3.6%** decode, **-1.2 GiB** peak footprint, 0-ULP bit-exact isolated
+- [NemoChonk Nano 95B A7B (`oQ4e-mtp`)](models/nemochonk-nano-95b.md) — **+13.1%** prefill, **+3.6%** decode, **-1.2 GiB** peak footprint
 - [GLM-5.3 Flash (`oQ2.5e-mtp`)](models/glm-53-flash.md) — **+6.3% / +7.5%** prefill, 3/3 identical text (`spec off`), `dspark` repeatability control
 - [Inkling 2 Mini (`MLX-8bit`)](models/inkling-2-mini.md) — full 16K → 1M sweep, **+13.0%** prefill, up to **-43.9%** peak `phys_footprint`
 - [Muse Glimmer 1.5 30B (`oQ4e`)](models/muse-glimmer-15-30b.md) — untuned baseline reference at 256K: **-18.0%** peak memory, **+0.5%** decode, **-1.2%** prefill, identical text
@@ -150,4 +150,4 @@ Sweep rows run a single request per context length (`max_tokens=16384`, cold pre
   - **TTFT (s) & Wall time (s):** Measured end-to-end by the client.
   - **Spec-decode hit rate (%):** Accepted draft tokens divided by drafted tokens (`-` when speculative decoding is off; `n/r` when omitted from a run summary line).
   - **Peak memory (GiB):** macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`), bytes `/ 1024^3`, identical in both arms (`n/c` marks metrics not claimed due to non-repeatable baseline variance).
-- **Single source of truth:** All chart data lives in [`docs/benchmarks/data.json`](data.json). Regenerate charts with `python3 docs/benchmarks/generate_charts.py` and verify zero drift with `python3 docs/benchmarks/generate_charts.py --check`.
+- **Chart data & verification script:** Chart series live in [`docs/benchmarks/data.json`](data.json). Regenerate charts with `python3 docs/benchmarks/generate_charts.py`, and run `python3 docs/benchmarks/generate_charts.py --check` to verify that all 6 SVGs match `data.json` byte-for-byte and that every Old/New prefill, decode, and peak-memory value in `data.json` appears in `README.md`, `docs/benchmarks/README.md`, and the corresponding `docs/benchmarks/models/<slug>.md` page (supplemental rows outside `data.json`, such as the GLM `dspark`/control tables and Qwen4 per-prompt deltas, are verified directly against their run logs).

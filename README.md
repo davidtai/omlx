@@ -59,7 +59,7 @@ qpk install -g github:quicksilver-ai/omlx//packages/omlx
 0mlx serve --model-dir ~/models
 ```
 
-Requires Apple Silicon on **macOS 27.2+** and Python 3.11–3.13 (`python@3.12` recommended). Dependencies are SHA-256 hash-pinned in `packages/omlx/qpk-requirements.txt` (and release wheel checksums are published with `SHA256SUMS.sig` on `quicksilver-ai/quicksilver`). No Zig toolchain or full Xcode install is required.
+Requires Apple Silicon on **macOS 27.2+** and Python 3.11–3.13 (`python@3.12` recommended). Dependencies are SHA-256 hash-pinned in `packages/omlx/qpk-requirements.txt` (and release wheel checksums are published with `SHA256SUMS.sig` on `quicksilver-ai/quicksilver`). No Zig toolchain or full Xcode install is required. The core hash-pinned closure covers LLM/VLM serving and does not bundle optional `[audio]` (`spacy`, `misaki`, `en_core_web_sm` for Kokoro English TTS) or `[cluster]` (`zeroconf`) extras.
 
 ### 2. Install 0MLX via Homebrew
 
@@ -78,9 +78,8 @@ brew update && brew upgrade zeromlx
 0mlx serve --model-dir ~/models
 ```
 
-> **Note:** Until `quicksilver-ai/homebrew-tap`'s `Formula/zeromlx.rb` is updated to install the prebuilt Quicksilver MLX wheel in place of `mlx` / `mlx-metal`, use `qpk` (above) for out-of-the-box Quicksilver MLX execution. Homebrew optional flags:
-> - `--with-grammar`: install `xgrammar` for grammar-constrained structured output (requires PyTorch, ~2 GB).
-> - `--with-custom-kernel`: compile legacy native C++ extensions (requires full Xcode with the Metal toolchain).
+> **Note:** Until `quicksilver-ai/homebrew-tap`'s `Formula/zeromlx.rb` is updated to install the prebuilt Quicksilver MLX wheel in place of `mlx` / `mlx-metal`, use `qpk` (above) for out-of-the-box Quicksilver MLX execution. The updated Homebrew formula shares the same hash-pinned core lock as `qpk` (omitting optional `[audio]` Kokoro English TTS packages `spacy`/`misaki`/`en_core_web_sm` and `[cluster]` `zeroconf`). Optional Homebrew flags:
+> - `--with-grammar`: install `xgrammar` for grammar-constrained structured output (resolves `xgrammar`, `apache-tvm-ffi`, and `torch` ~2 GB from PyPI outside the hash-pinned core lock).
 > - Optional MCP support: `$(brew --prefix zeromlx)/libexec/bin/pip install mcp && 0mlx restart`.
 >
 > Homebrew formula names cannot start with a digit in Ruby, so the formula is named `zeromlx` (`Formula/zeromlx.rb`) and installs the `0mlx` command.
@@ -182,7 +181,7 @@ Measured on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** comparing **O
 | [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md) *(qpk wheel)* | New / Old | **10,306.0** / 9,171.5 (+12.4%) | **239.15** / 233.56 (+2.4%) | **1.72** / 1.94 | **6.01** / 6.32 | **76.6** / 76.6 | **37.66** / 37.87 (-0.6%) | `0MLX as installed by qpk` vs `stock MLX 0.33.0 with oMLX's native kernels`; 3/3 identical text |
 | [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md) *(untuned)* | New / Old | **9,447.2** / 9,031.0 (+4.6%) | 202.66 / 225.10 (-10.0%) | **1.88** / 1.97 | 6.93 / 6.51 | 78.3 / 78.3 | **36.88** / 37.44 (-1.5%) | Pre-tuning baseline (`oMLX 0.8.5`) |
 | [**Qwen 3.8 Flash**](docs/benchmarks/models/qwen38-flash.md) | New / Old | **5,385.7** / 4,617.0 (+16.6%) | **131.09** / 128.31 (+2.2%) | **3.30** / 3.85 | **11.12** / 11.84 | 69.7 / 69.8 | **107.67** / 107.86 (-0.2%) | 3/3 identical text |
-| [**NemoChonk Nano 95B**](docs/benchmarks/models/nemochonk-nano-95b.md) | New / Old | **5,101** / 4,511 (+13.1%) | **135.4** / 130.7 (+3.6%) | n/r | n/r | n/r | **58.4** / 59.6 (-2.0%) | `2.00` vs `2.19 tok/rnd`; 0-ULP bit-exact isolated |
+| [**NemoChonk Nano 95B**](docs/benchmarks/models/nemochonk-nano-95b.md) | New / Old | **5,101** / 4,511 (+13.1%) | **135.4** / 130.7 (+3.6%) | n/r | n/r | n/r | **58.4** / 59.6 (-2.0%) | `2.00` vs `2.19 tok/rnd` under adaptive `dspark` |
 | [**GLM-5.3 Flash**](docs/benchmarks/models/glm-53-flash.md) *(spec off)* | New / Old | **2,060.9** / 1,938.8 (+6.3%) | **54.37** / 54.27 (+0.2%) | **7.99** / 8.49 | **26.80** / 27.34 | - / - | 119.74 / 119.16 (+0.5%) | 3/3 identical text |
 | [**DeepSeek-V4.1-Flash**](docs/benchmarks/models/deepseek-v41-flash.md) *(pre-PR #4)* | New / Old | 2,083 / 2,291 (-9.1%) | **83.4** / 81.4 (+2.5%) | n/r | n/r | 82.6 / 83.8 | 331 / 331 (0.0%) | `packed_sparse_attention` port merged; re-run pending |
 

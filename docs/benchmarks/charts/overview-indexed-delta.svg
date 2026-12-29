@@ -44,7 +44,7 @@
   <text x="727" y="155" class="axis">Memory: <tspan class="val"> 99.4</tspan> <tspan class="delta-pos">(-0.6%)</tspan></text>
   <rect x="20" y="164" width="900" height="56" rx="6" fill="#f8fafc"/>
   <text x="28" y="187" class="label">Qwen4 35B A3B (untuned)</text>
-  <text x="28" y="203" class="label-sub">oQ4e-mtp · 17.7K / 1024</text>
+  <text x="28" y="203" class="label-sub">oQ4e-mtp · 16K / 1024</text>
   <rect x="432.8" y="172" width="50.2" height="10" rx="2.5" fill="#d97706"/>
   <text x="727" y="181" class="axis">Prefill: <tspan class="val">104.6</tspan> <tspan class="delta-pos">(+4.6%)</tspan></text>
   <rect x="324.2" y="187" width="108.6" height="10" rx="2.5" fill="#f59e0b"/>

@@ -41,7 +41,7 @@
   <text x="720.4" y="135" class="val">239.15 tok/s <tspan class="delta-pos">(+2.4%)</tspan></text>
   <rect x="20" y="150" width="900" height="54" rx="6" fill="#f8fafc"/>
   <text x="28" y="172" class="label">Qwen4 35B A3B (untuned)</text>
-  <text x="28" y="188" class="label-sub">oQ4e-mtp · 17.7K / 1024</text>
+  <text x="28" y="188" class="label-sub">oQ4e-mtp · 16K / 1024</text>
   <rect x="215" y="159" width="468.2" height="14" rx="3" fill="#94a3b8"/>
   <text x="691.2" y="170" class="axis">225.10 tok/s</text>
   <rect x="215" y="178" width="421.5" height="14" rx="3" fill="#d97706"/>

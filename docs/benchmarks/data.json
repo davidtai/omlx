@@ -32,7 +32,7 @@
     },
     {
       "name": "Qwen4 35B A3B (untuned)",
-      "subtitle": "oQ4e-mtp · 17.7K / 1024",
+      "subtitle": "oQ4e-mtp · 16K / 1024",
       "slug": "qwen4-35b-a3b",
       "quant": "oQ4e-mtp",
       "tuned": false,
@@ -111,8 +111,8 @@
         "hit_pct": null,
         "peak_gib": 58.4
       },
-      "text_parity": "0-ULP bit-exact (isolated)",
-      "note": "2.00 vs 2.19 tok/rnd under adaptive dspark; 0-ULP bit-exact verified across T=128/2560/16795 and M=1/4"
+      "text_parity": "Not claimed (adaptive dspark)",
+      "note": "2.00 vs 2.19 tok/rnd under adaptive dspark; see model page"
     },
     {
       "name": "GLM-5.3 Flash (spec off)",
