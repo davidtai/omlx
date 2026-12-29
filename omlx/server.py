@@ -10544,8 +10544,28 @@ model and sampling defaults are managed via the admin page.
         default=None,
         help="API key for authentication (required for non-loopback binds)",
     )
+    parser.add_argument(
+        "--allow-stock-mlx",
+        action="store_true",
+        help="Explicitly allow running on stock Apple MLX instead of Quicksilver",
+    )
 
     args = parser.parse_args()
+
+    from .backend_guard import (
+        QuicksilverBackendRequiredError,
+        require_quicksilver_backend,
+    )
+
+    try:
+        require_quicksilver_backend(
+            allow_stock_mlx=bool(getattr(args, "allow_stock_mlx", False))
+        )
+    except QuicksilverBackendRequiredError as exc:
+        import sys as _sys
+
+        print(str(exc), file=_sys.stderr)
+        raise SystemExit(1) from None
 
     # Set MCP config for lifespan
     if args.mcp_config:
