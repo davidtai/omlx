@@ -108,11 +108,11 @@ miniaudio==1.73 \
 mistral_common==1.13.1 \
     --hash=sha256:98b4d0755b8d90bf4691fa8f1b70cb3b4a8cd4dc1653c4ed08ef3d1c7d2c29af
 mlx @ https://github.com/quicksilver-ai/quicksilver/releases/download/mlx-v0.33.0-qs.1/mlx-0.33.0%2Bquicksilver.1-cp311-cp311-macosx_27_0_arm64.whl ; python_version == "3.11" \
-    --hash=sha256:e30197d474aef7791fd09a439ac5afb87e7e61748f0082bae0d8113a25d90bac
+    --hash=sha256:1a89d45991a029e8831d4662b7c66d3eb4e03c86f3589d09f2fc548fed1539c2
 mlx @ https://github.com/quicksilver-ai/quicksilver/releases/download/mlx-v0.33.0-qs.1/mlx-0.33.0%2Bquicksilver.1-cp312-cp312-macosx_27_0_arm64.whl ; python_version == "3.12" \
-    --hash=sha256:52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f
+    --hash=sha256:4ec074f872b7f61e70fe7851aa83d3797c4fc475586c0846193c7c4c0d8ebd00
 mlx @ https://github.com/quicksilver-ai/quicksilver/releases/download/mlx-v0.33.0-qs.1/mlx-0.33.0%2Bquicksilver.1-cp313-cp313-macosx_27_0_arm64.whl ; python_version == "3.13" \
-    --hash=sha256:4d1051d39ebb7bc0b69f248866f112a4157128ffcd40c618b6ea6dd59064c888
+    --hash=sha256:ceb624b431edbe5bc968e098ff48dc0805af1bfe53e66ec3ef6dce3b25ca82a0
 multiprocess==0.70.19 \
     --hash=sha256:0d4b4397ed669d371c81dcd1ef33fd384a44d6c3de1bd0ca7ac06d837720d3c5 \
     --hash=sha256:3a56c0e85dd5025161bac5ce138dcac1e49174c7d8e74596537e729fd5c53c28 \
