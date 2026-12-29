@@ -3,7 +3,7 @@
 [← Back to All Models & Benchmark Index](../README.md)
 
 - **Quantization:** `oQ4e-mtp` (4-bit with MTP speculative decoding head)
-- **Tuning Status:** Tuned — verified directly on the shipped `mlx-0.33.0+quicksilver.1` wheel (`0MLX as installed by qpk`) at 16K/1024 and across 256K–1M sweeps (with untuned baseline shown below for comparison)
+- **Tuning Status:** Tuned — the 16K/1024 A/B below ran directly on the shipped `mlx-0.33.0+quicksilver.1` wheel (`0MLX as installed by qpk`, `quicksilver@a0f39988`); the 256K–1M sweeps ran on `quicksilver@f5a732c0` (with the untuned baseline shown below for comparison)
 - **Output Parity:** Identical greedy text on `3/3` prompts at 16K (`a748f5ac1d32`, `120abd59f3eb`, `785bd3ce7b2a`) and across `256K`, `512K`, `1M`
 - **Highlight:** **+12.4%** prefill (`10,306.0` vs `9,171.5 tok/s`), **+2.4%** decode (`239.15` vs `233.56 tok/s`), **-11.0%** TTFT, and **-0.6%** 16K peak memory on the shipped `qpk` install (faster on `3/3` prompts); **-41.8% to -71.0%** lower peak `phys_footprint` at 256K–1M (saving up to **150.78 GiB** at 1M)
 
@@ -13,7 +13,7 @@
 
 ## Old vs New Benchmarks (Apple M5 Ultra, 512 GB, macOS 27.2)
 
-### 16K / 1024 Interleaved A/B — Shipped Wheel (`abba.sh`, 3 Prompts `A B B A A B`, 1,024 Out, Trust Remote Code OFF)
+### 16K / 1024 Interleaved A/B — Shipped Wheel (3 Prompts `A B B A A B`, 1,024 Out, Trust Remote Code OFF)
 
 | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Text |
 |---|---:|---:|---:|---:|---:|---:|---|
@@ -22,12 +22,12 @@
 
 *Provenance: `omlx@563529f2` (`0MLX as installed by qpk`, clean-HOME zero-Zig/zero-Xcode install running the shipped `mlx-0.33.0+quicksilver.1` `cp312` wheel `sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`, `quicksilver@a0f39988`, zero native `_ext`) vs `omlx@563529f2` (`stock MLX 0.33.0 with oMLX's native kernels`). All 6 runs valid (`RUN_CTX=32768`, `OMLX_SPEC=dspark`, `temperature=0`, `seed=1234`); 0MLX is faster on 3/3 prompts for both prefill (`+14.0%`, `+11.6%`, `+11.6%`) and decode (`+2.7%`, `+2.5%`, `+2.0%`). Both arms report macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`).*
 
-### 16K / 1024 Coding Workload — Untuned Baseline (`abba.sh`, 3 Prompts `A B B A A B`, 1,024 Out)
+### 16K / 1024 Coding Workload — Untuned Baseline (3 Prompts `A B B A A B`, 1,024 Out)
 
 | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Text |
 |---|---:|---:|---:|---:|---:|---:|---|
-| Old (Stock oMLX `0.8.5` + Apple MLX `0.33.0` + native `_ext`) | 9,031.0 | 225.10 | 1.97 | 6.51 | 78.3 | 37.44 | baseline |
-| New (0MLX on Quicksilver — **untuned baseline**) | **9,447.2 (+4.6%)** | 202.66 (-10.0%) | **1.88** | 6.93 | 78.3 | **36.88 (-1.5%)** | **3/3 identical** |
+| Old (`oMLX 0.8.5` + stock Apple MLX `0.33.0`) | 9,031.0 | 225.10 | 1.97 | 6.51 | 78.3 | 37.44 | baseline |
+| New (`oMLX 0.8.5` on Quicksilver — **untuned baseline**) | **9,447.2 (+4.6%)** | 202.66 (-10.0%) | **1.88** | 6.93 | 78.3 | **36.88 (-1.5%)** | **3/3 identical** |
 
 *Provenance: `oMLX 0.8.5` / `quicksilver@1f44e4dab` vs stock MLX `0.33.0` (`40.2 -> 39.6 GB` decimal `/usr/bin/time -l` `peak memory footprint` converted to GiB).*
 

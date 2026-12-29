@@ -54,26 +54,26 @@
   <text x="373.8" y="232" class="val">68.73 GiB <tspan class="delta-pos">(-68.7%, -150.78 GiB)</tspan></text>
   <rect x="20" y="246" width="900" height="50" rx="6" fill="#f8fafc"/>
   <text x="28" y="268" class="label">Inkling 2 Mini · 64K</text>
-  <text x="28" y="283" class="label-sub">out: ~10,136 tok</text>
+  <text x="28" y="283" class="label-sub">out: n/r</text>
   <rect x="215" y="254" width="59.2" height="13" rx="3" fill="#94a3b8"/>
   <text x="281.2" y="264" class="axis">26.82 GiB</text>
   <rect x="215" y="272" width="50.2" height="13" rx="3" fill="#0d9488"/>
   <text x="272.2" y="282" class="val">22.72 GiB <tspan class="delta-pos">(-15.3%, -4.10 GiB)</tspan></text>
   <text x="28" y="318" class="label">Inkling 2 Mini · 256K</text>
-  <text x="28" y="333" class="label-sub">out: ~5,550 tok</text>
+  <text x="28" y="333" class="label-sub">out: n/r</text>
   <rect x="215" y="304" width="115.8" height="13" rx="3" fill="#94a3b8"/>
   <text x="337.8" y="314" class="axis">52.43 GiB</text>
   <rect x="215" y="322" width="65.4" height="13" rx="3" fill="#0d9488"/>
   <text x="287.4" y="332" class="val">29.62 GiB <tspan class="delta-pos">(-43.5%, -22.81 GiB)</tspan></text>
   <rect x="20" y="346" width="900" height="50" rx="6" fill="#f8fafc"/>
   <text x="28" y="368" class="label">Inkling 2 Mini · 512K</text>
-  <text x="28" y="383" class="label-sub">out: ~16,384 tok</text>
+  <text x="28" y="383" class="label-sub">out: n/r</text>
   <rect x="215" y="354" width="154.5" height="13" rx="3" fill="#94a3b8"/>
   <text x="376.5" y="364" class="axis">69.94 GiB</text>
   <rect x="215" y="372" width="86.6" height="13" rx="3" fill="#0d9488"/>
   <text x="308.6" y="382" class="val">39.21 GiB <tspan class="delta-pos">(-43.9%, -30.73 GiB)</tspan></text>
   <text x="28" y="418" class="label">Inkling 2 Mini · 1M</text>
-  <text x="28" y="433" class="label-sub">out: ~2,832 tok</text>
+  <text x="28" y="433" class="label-sub">out: n/r</text>
   <rect x="215" y="404" width="122.8" height="13" rx="3" fill="#94a3b8"/>
   <text x="344.8" y="414" class="axis">55.60 GiB</text>
   <rect x="215" y="422" width="117.8" height="13" rx="3" fill="#0d9488"/>

@@ -90,5 +90,5 @@
   <rect x="876.2" y="198.9" width="17.5" height="105.1" rx="2" fill="#0d9488"/>
   <text x="874.2" y="188.5" text-anchor="middle" class="delta-pos">-4.0%</text>
   <text x="874.2" y="320" text-anchor="middle" class="axis">1M</text>
-  <text x="28" y="378" class="foot">Apple M5 Ultra (512 GB unified memory, macOS 27.2), cold prefill, greedy. 16K sweep decode shown pre-tuning (-0.9%); tuned decode reaches +1.3%.</text>
+  <text x="28" y="378" class="foot">Apple M5 Ultra (512 GB unified memory, macOS 27.2), cold prefill, greedy. 16K sweep is pre-decode-tuning (-0.9%); 64K/256K tuned (+2.4%/+0.7%); 512K/1M untuned tail (-0.6%/-0.7%).</text>
 </svg>

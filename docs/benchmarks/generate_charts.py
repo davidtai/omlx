@@ -66,14 +66,19 @@ def svg_header(width: int, height: int, title: str) -> list[str]:
 
 
 def overview_rows(data: dict) -> list[dict]:
-    """Build 16K overview rows (abba 16K/1024 + Inkling 16K sweep explicitly labeled)."""
+    """Build 16K overview rows (interleaved 16K/1024 A/B + Inkling 16K sweep explicitly labeled)."""
     rows = list(data["abba_16k_1024"])
     for sw in data["sweeps"]:
         if sw["slug"] == "inkling-2-mini" and sw["context"] == "16K":
+            sub = (
+                "MLX-8bit · 16K sweep (out: n/r)"
+                if sw["out_tokens"] == "n/r"
+                else f"MLX-8bit · 16K / {sw['out_tokens']} out"
+            )
             rows.append(
                 {
                     "name": "Inkling 2 Mini (16K sweep)",
-                    "subtitle": f"MLX-8bit · 16K / {sw['out_tokens']} out",
+                    "subtitle": sub,
                     "slug": sw["slug"],
                     "tuned": False,
                     "old": sw["old"],
@@ -309,8 +314,9 @@ def build_long_context_memory(data: dict) -> str:
         if i % 2 == 1:
             lines.append(f'  <rect x="20" y="{y0}" width="{width - 40}" height="{row_h}" rx="6" fill="#f8fafc"/>')
         lbl = f'{sw["model"]} · {sw["context"]}'
+        out_lbl = "out: n/r" if sw["out_tokens"] == "n/r" else f'out: {sw["out_tokens"]} tok'
         lines.append(f'  <text x="28" y="{y0 + 22}" class="label">{escape(lbl)}</text>')
-        lines.append(f'  <text x="28" y="{y0 + 37}" class="label-sub">out: {escape(sw["out_tokens"])} tok</text>')
+        lines.append(f'  <text x="28" y="{y0 + 37}" class="label-sub">{escape(out_lbl)}</text>')
 
         old_m = sw["old"]["peak_gib"]
         new_m = sw["new"]["peak_gib"]
@@ -493,7 +499,7 @@ def render_all(data: dict) -> dict[str, str]:
         "model-inkling-2-mini.svg": build_model_scaling_chart(
             "Inkling 2 Mini (MLX-8bit): Context Scaling 16K to 1M",
             "Old (Stock oMLX + native _ext) vs New (0MLX on Quicksilver) across 16K, 64K, 256K, 512K, and 1M sweeps",
-            f"{data['hardware']}, cold prefill, greedy. 16K sweep decode shown pre-tuning (-0.9%); tuned decode reaches +1.3%.",
+            f"{data['hardware']}, cold prefill, greedy. 16K sweep is pre-decode-tuning (-0.9%); 64K/256K tuned (+2.4%/+0.7%); 512K/1M untuned tail (-0.6%/-0.7%).",
             inkling_series,
         ),
     }
