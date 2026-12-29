@@ -11,12 +11,7 @@ name: Release 0MLX (Quickpack)
       - '.github/workflows/release-omlx.yml'
   push:
     tags: ['omlx-v*']
-  workflow_dispatch:
-    inputs:
-      dry_run:
-        description: "Rehearse closure assembly and qpk publish --check without publishing"
-        type: boolean
-        default: true
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -54,9 +49,12 @@ jobs:
 
       - name: Run Quickpack packaging contract tests
         run: |
-          python -m pip install --quiet pytest pyyaml
-          python -m pytest -q tests/test_qpk_packaging.py \
-            -k "not missing_bench_corpus and not missing_eval_dataset and not missing_calibration_corpus"
+          python -m pip install --quiet pytest==9.1.1 PyYAML==6.0.5
+          # Run only Linux-safe manifest, hash-pin, closure-script, and workflow contract tests
+          # (--noconftest avoids importing tests/conftest.py, which requires macOS mlx; launcher
+          # execution tests target Darwin arm64 macOS 27.2+ and run in the macOS verification suite).
+          python -m pytest -c /dev/null --noconftest -v tests/test_qpk_packaging.py \
+            -k "test_quickpack_manifest_contract or test_launcher_is_regular_executable_file or test_requirements_are_fully_hash_pinned or test_runtime_requirements_pins_quicksilver_mlx_wheels_and_forbids_mlx_metal or test_github_archive_pins_match_pyproject_commits or test_package_script_fails_closed_on_bad_ref or test_release_omlx_workflow_and_scripts_contract or test_upstream_release_workflows_do_not_run_on_quicksilver_fork"
 
       - name: Build deterministic Quickpack closure archive
         run: |

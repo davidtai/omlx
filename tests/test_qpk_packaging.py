@@ -620,6 +620,11 @@ def test_release_omlx_workflow_and_scripts_contract():
     wf_text = workflow_path.read_text(encoding="utf-8")
     wf = yaml.safe_load(wf_text)
     assert wf["on"]["push"]["tags"] == ["omlx-v*"]
+    assert wf["on"]["workflow_dispatch"] == {}
+
+    stage_runs = "\n".join(s.get("run", "") for s in wf["jobs"]["stage"]["steps"])
+    assert "--noconftest" in stage_runs
+    assert "pytest==" in stage_runs and "PyYAML==" in stage_runs
 
     # Every third-party action in release-omlx.yml must be pinned to a 40-hex commit SHA.
     uses_refs = re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)", wf_text, re.MULTILINE)
