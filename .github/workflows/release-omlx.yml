@@ -1,0 +1,167 @@
+name: Release 0MLX (Quickpack)
+# Releases the Quickpack closure for packages/omlx on scoped `omlx-v*` tags via `qpk publish --apply`.
+# Modelled on quicksilver-ai/quicksilver's release-qpk.yml with scripts/ci/fetch-release-tag.sh.
+"on":
+  pull_request:
+    paths:
+      - 'packages/omlx/**'
+      - 'scripts/package-qpk-source.sh'
+      - 'scripts/ci/**'
+      - 'tests/test_qpk_packaging.py'
+      - '.github/workflows/release-omlx.yml'
+  push:
+    tags: ['omlx-v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Rehearse closure assembly and qpk publish --check without publishing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+
+jobs:
+  stage:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify manifest version and tag alignment
+        run: |
+          pkg_ver=$(awk '/^  version: / {print $2; exit}' packages/omlx/quickpack.yaml)
+          py_ver=$(sed -n 's/^__version__ = "\([^"]*\)"$/\1/p' omlx/_version.py)
+          [[ "$pkg_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$pkg_ver" = "$py_ver"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "omlx-v$pkg_ver"
+          fi
+          echo "OMLX_VERSION=$pkg_ver" >> "$GITHUB_ENV"
+
+      - name: Run Quickpack packaging contract tests
+        run: |
+          python -m pip install --quiet pytest pyyaml
+          python -m pytest -q tests/test_qpk_packaging.py \
+            -k "not missing_bench_corpus and not missing_eval_dataset and not missing_calibration_corpus"
+
+      - name: Build deterministic Quickpack closure archive
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          scripts/package-qpk-source.sh "$RUNNER_TEMP/dist/omlx-${OMLX_VERSION}-source.tar.gz" HEAD
+          test -s "$RUNNER_TEMP/dist/omlx-${OMLX_VERSION}-source.tar.gz"
+          tar -tzf "$RUNNER_TEMP/dist/omlx-${OMLX_VERSION}-source.tar.gz" >/dev/null
+
+      - name: Install verified pinned qpk CLI and run qpk publish --check
+        run: |
+          scripts/ci/install-pinned-qpk.sh --bin-dir "$RUNNER_TEMP/qpk-bin" --target linux-x86_64
+          "$RUNNER_TEMP/qpk-bin/qpk" publish --check --no-sign \
+            --package omlx \
+            --source-archive "$RUNNER_TEMP/dist/omlx-${OMLX_VERSION}-source.tar.gz"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: omlx-source
+          path: ${{ runner.temp }}/dist/omlx-${{ env.OMLX_VERSION }}-source.tar.gz
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/omlx-v') && github.repository == 'quicksilver-ai/omlx'
+    needs: [stage]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Restrict this environment to protected `omlx-v*` tags and require reviewer approval.
+    # Requires environment secret `QPK_SIGNING_KEY_PEM` and variable `QPK_RELEASE_PUBLIC_PEM`.
+    environment: qpk-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Fetch the signed release tag, which the checkout replaced by its commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/fetch-release-tag.sh "$GITHUB_REF_NAME" "$GITHUB_SHA"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: omlx-source
+          path: ${{ runner.temp }}/staged
+
+      - name: Rebuild closure archive and verify byte-for-byte identity with staged artifact
+        run: |
+          version="${GITHUB_REF_NAME#omlx-v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          pkg_ver=$(awk '/^  version: / {print $2; exit}' packages/omlx/quickpack.yaml)
+          test "$version" = "$pkg_ver"
+          mkdir -p "$RUNNER_TEMP/dist"
+          archive="omlx-${version}-source.tar.gz"
+          scripts/package-qpk-source.sh "$RUNNER_TEMP/dist/${archive}" HEAD
+          rebuilt_sha=$(sha256sum "$RUNNER_TEMP/dist/${archive}" | awk '{print $1}')
+          staged_sha=$(sha256sum "$RUNNER_TEMP/staged/${archive}" | awk '{print $1}')
+          if [[ "$rebuilt_sha" != "$staged_sha" ]]; then
+            echo "::error::Rebuilt closure SHA-256 ($rebuilt_sha) disagrees with staged artifact ($staged_sha)"
+            exit 1
+          fi
+          echo "OMLX_VERSION=$version" >> "$GITHUB_ENV"
+          echo "OMLX_ARCHIVE_SHA256=$rebuilt_sha" >> "$GITHUB_ENV"
+
+      - name: Install verified pinned qpk CLI
+        run: scripts/ci/install-pinned-qpk.sh --bin-dir "$RUNNER_TEMP/qpk-bin" --target linux-x86_64
+
+      - name: Publish signed release via qpk publish --apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIVATE_PEM: ${{ secrets.QPK_SIGNING_KEY_PEM }}
+          PUBLIC_PEM: ${{ vars.QPK_RELEASE_PUBLIC_PEM }}
+        run: |
+          pinned="7b1855a75b5fce05ee98f6effcc7746973a9a70f287806249dbd0a70ec69d97f"
+          test -n "$PRIVATE_PEM" || { echo "::error::Missing secret QPK_SIGNING_KEY_PEM"; exit 1; }
+          test -n "$PUBLIC_PEM" || { echo "::error::Missing variable QPK_RELEASE_PUBLIC_PEM"; exit 1; }
+
+          pub_pem="$RUNNER_TEMP/dist/release.pem"
+          sign_key="$RUNNER_TEMP/qpk-sign.pem"
+          trap 'rm -f "$sign_key"' EXIT
+
+          openssl pkey -pubin -in <(printf '%s\n' "$PUBLIC_PEM") -outform PEM -out "$pub_pem"
+          test -s "$pub_pem"
+          actual=$(openssl pkey -pubin -in "$pub_pem" -outform DER | sha256sum | awk '{print $1}')
+          if [[ "$actual" != "$pinned" ]]; then
+            echo "::error::QPK_RELEASE_PUBLIC_PEM fingerprint ($actual) disagrees with official pinned key ($pinned)"
+            exit 1
+          fi
+
+          printf '%s\n' "$PRIVATE_PEM" > "$sign_key"
+          chmod 0600 "$sign_key"
+
+          # qpk publish --apply refuses a dirty checkout.
+          test -z "$(git status --porcelain)"
+
+          "$RUNNER_TEMP/qpk-bin/qpk" publish --apply --yes \
+            --package omlx \
+            --source-archive "$RUNNER_TEMP/dist/omlx-${OMLX_VERSION}-source.tar.gz" \
+            --asset "$pub_pem" \
+            --sign-key "$sign_key"
+
+          {
+            echo "### Published \`${GITHUB_REF_NAME}\` (\`${GITHUB_SHA:0:12}\`)"
+            echo ""
+            echo "- Closure archive: \`omlx-${OMLX_VERSION}-source.tar.gz\` (\`${OMLX_ARCHIVE_SHA256}\`)"
+            echo "- Publisher key fingerprint: \`${actual}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
