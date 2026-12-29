@@ -1,0 +1,275 @@
+{
+  "hardware": "Apple M5 Ultra (512 GB unified memory, macOS 27.2)",
+  "peak_metric": "macOS /usr/bin/time -l peak memory footprint (phys_footprint) in GiB (bytes / 1024^3), identical in both arms",
+  "abba_16k_1024": [
+    {
+      "name": "Qwen4 35B A3B (untuned)",
+      "subtitle": "oQ4e-mtp · 17.7K / 1024",
+      "slug": "qwen4-35b-a3b",
+      "quant": "oQ4e-mtp",
+      "tuned": false,
+      "omlx_commit": "oMLX 0.8.5 (no ext in New)",
+      "qs_commit": "1f44e4dab",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 9031.0,
+        "decode": 225.10,
+        "ttft_s": 1.97,
+        "wall_s": 6.51,
+        "hit_pct": 78.3,
+        "peak_gib": 37.44
+      },
+      "new": {
+        "prefill": 9447.2,
+        "decode": 202.66,
+        "ttft_s": 1.88,
+        "wall_s": 6.93,
+        "hit_pct": 78.3,
+        "peak_gib": 36.88
+      },
+      "text_parity": "3/3 identical",
+      "note": "Untuned baseline before decode-order tuning (decimal 40.2 -> 39.6 GB converted to GiB); tuned shipped-wheel cell pending"
+    },
+    {
+      "name": "Qwen 3.8 Flash",
+      "subtitle": "oQ4e-mtp · 16K / 1024",
+      "slug": "qwen38-flash",
+      "quant": "oQ4e-mtp",
+      "tuned": true,
+      "omlx_commit": "bd4138ad",
+      "qs_commit": "c7bf6b3b",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 4617.0,
+        "decode": 128.31,
+        "ttft_s": 3.85,
+        "wall_s": 11.84,
+        "hit_pct": 69.8,
+        "peak_gib": 107.86
+      },
+      "new": {
+        "prefill": 5385.7,
+        "decode": 131.09,
+        "ttft_s": 3.30,
+        "wall_s": 11.12,
+        "hit_pct": 69.7,
+        "peak_gib": 107.67
+      },
+      "text_parity": "3/3 identical",
+      "note": "Interleaved 3-prompt A B B A A B cell"
+    },
+    {
+      "name": "NemoChonk Nano 95B",
+      "subtitle": "oQ4e-mtp · 16K / 1024",
+      "slug": "nemochonk-nano-95b",
+      "quant": "oQ4e-mtp",
+      "tuned": true,
+      "omlx_commit": "ec591097",
+      "qs_commit": "f5a732c0",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 4511.0,
+        "decode": 130.70,
+        "ttft_s": null,
+        "wall_s": null,
+        "hit_pct": null,
+        "peak_gib": 59.6
+      },
+      "new": {
+        "prefill": 5101.0,
+        "decode": 135.40,
+        "ttft_s": null,
+        "wall_s": null,
+        "hit_pct": null,
+        "peak_gib": 58.4
+      },
+      "text_parity": "0-ULP bit-exact (isolated)",
+      "note": "2.00 vs 2.19 tok/rnd under adaptive dspark; 0-ULP bit-exact verified across T=128/2560/16795 and M=1/4"
+    },
+    {
+      "name": "GLM-5.3 Flash (spec off)",
+      "subtitle": "oQ2.5e · 16K / 1024",
+      "slug": "glm-53-flash",
+      "quant": "oQ2.5e-mtp",
+      "tuned": true,
+      "omlx_commit": "8d8a2149",
+      "qs_commit": "d6715cad",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 1938.8,
+        "decode": 54.27,
+        "ttft_s": 8.49,
+        "wall_s": 27.34,
+        "hit_pct": null,
+        "peak_gib": 119.16
+      },
+      "new": {
+        "prefill": 2060.9,
+        "decode": 54.37,
+        "ttft_s": 7.99,
+        "wall_s": 26.80,
+        "hit_pct": null,
+        "peak_gib": 119.74
+      },
+      "text_parity": "3/3 identical",
+      "note": "Repeatable no-draft parity cell (OMLX_SPEC=off)"
+    },
+    {
+      "name": "Muse Glimmer 1.5 30B",
+      "subtitle": "oQ4e · 16K / 1024 (untuned)",
+      "slug": "muse-glimmer-15-30b",
+      "quant": "oQ4e",
+      "tuned": false,
+      "omlx_commit": "5197ffa8 (Old: eebd4dc2)",
+      "qs_commit": "d6715cad",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 2109.6,
+        "decode": 47.57,
+        "ttft_s": 7.92,
+        "wall_s": 29.43,
+        "hit_pct": null,
+        "peak_gib": 21.98
+      },
+      "new": {
+        "prefill": 2121.2,
+        "decode": 47.39,
+        "ttft_s": 7.88,
+        "wall_s": 29.47,
+        "hit_pct": null,
+        "peak_gib": 21.42
+      },
+      "text_parity": "3/3 identical",
+      "note": "Untuned out-of-the-box; decimal 23.6 -> 23.0 GB converted to GiB; 0 fallback warnings"
+    },
+    {
+      "name": "DeepSeek-V4.1-Flash*",
+      "subtitle": "oQ2.5e-mtp · 16K / 1024 (pre-PR #4)",
+      "slug": "deepseek-v41-flash",
+      "quant": "oQ2.5e-mtp",
+      "tuned": false,
+      "omlx_commit": "ec591097 (pre-PR #4)",
+      "qs_commit": "f5a732c0",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 2291.0,
+        "decode": 81.40,
+        "ttft_s": null,
+        "wall_s": null,
+        "hit_pct": 83.8,
+        "peak_gib": 331.0
+      },
+      "new": {
+        "prefill": 2083.0,
+        "decode": 83.40,
+        "ttft_s": null,
+        "wall_s": null,
+        "hit_pct": 82.6,
+        "peak_gib": 331.0
+      },
+      "text_parity": "Pending post-PR #4 re-run",
+      "note": "Pre-PR #4 (packed_sparse_attention port now merged; re-run pending)"
+    }
+  ],
+  "sweeps": [
+    {
+      "model": "Qwen4 35B A3B",
+      "slug": "qwen4-35b-a3b",
+      "context": "256K",
+      "out_tokens": "3,322",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {"prefill": 10267.0, "decode": 146.43, "ttft_s": 25.53, "wall_s": 48.22, "hit_pct": 82.6, "peak_gib": 76.00},
+      "new": {"prefill": 10433.5, "decode": 161.14, "ttft_s": 25.13, "wall_s": 45.74, "hit_pct": 81.9, "peak_gib": 44.24},
+      "text_parity": "identical"
+    },
+    {
+      "model": "Qwen4 35B A3B",
+      "slug": "qwen4-35b-a3b",
+      "context": "512K",
+      "out_tokens": "2,976",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {"prefill": 9098.8, "decode": 118.36, "ttft_s": 57.62, "wall_s": 82.76, "hit_pct": 86.3, "peak_gib": 180.49},
+      "new": {"prefill": 9235.2, "decode": 129.80, "ttft_s": 56.77, "wall_s": 79.69, "hit_pct": 83.1, "peak_gib": 52.43},
+      "text_parity": "identical"
+    },
+    {
+      "model": "Qwen4 35B A3B",
+      "slug": "qwen4-35b-a3b",
+      "context": "1M",
+      "out_tokens": "2,927",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {"prefill": 7180.6, "decode": 84.81, "ttft_s": 143.75, "wall_s": 178.25, "hit_pct": 85.9, "peak_gib": 219.51},
+      "new": {"prefill": 7347.3, "decode": 90.42, "ttft_s": 140.49, "wall_s": 172.85, "hit_pct": 86.0, "peak_gib": 68.73},
+      "text_parity": "identical"
+    },
+    {
+      "model": "Inkling 2 Mini",
+      "slug": "inkling-2-mini",
+      "context": "16K",
+      "out_tokens": "~6,515",
+      "omlx_commit": "bd4138ad",
+      "qs_commit": "d6715cad (pre-#1640)",
+      "old": {"prefill": 5157.8, "decode": 150.00, "ttft_s": 3.18, "wall_s": 46.64, "hit_pct": 73.4, "peak_gib": 23.84},
+      "new": {"prefill": 5828.2, "decode": 148.65, "ttft_s": 2.81, "wall_s": 46.64, "hit_pct": 73.6, "peak_gib": 21.14},
+      "text_parity": "identical (11/11 sweep)"
+    },
+    {
+      "model": "Inkling 2 Mini",
+      "slug": "inkling-2-mini",
+      "context": "64K",
+      "out_tokens": "~10,136",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {"prefill": 4882.2, "decode": 145.00, "ttft_s": 13.42, "wall_s": 83.32, "hit_pct": 76.1, "peak_gib": 26.82},
+      "new": {"prefill": 5478.4, "decode": 148.53, "ttft_s": 11.96, "wall_s": 80.20, "hit_pct": 75.1, "peak_gib": 22.72},
+      "text_parity": "identical"
+    },
+    {
+      "model": "Inkling 2 Mini",
+      "slug": "inkling-2-mini",
+      "context": "256K",
+      "out_tokens": "~5,550",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {"prefill": 3335.5, "decode": 97.78, "ttft_s": 78.59, "wall_s": 135.35, "hit_pct": 73.2, "peak_gib": 52.43},
+      "new": {"prefill": 3489.1, "decode": 98.50, "ttft_s": 75.13, "wall_s": 131.47, "hit_pct": 73.2, "peak_gib": 29.62},
+      "text_parity": "identical"
+    },
+    {
+      "model": "Inkling 2 Mini",
+      "slug": "inkling-2-mini",
+      "context": "512K",
+      "out_tokens": "~16,384",
+      "omlx_commit": "bd4138ad",
+      "qs_commit": "6093a54a",
+      "old": {"prefill": 2289.4, "decode": 106.11, "ttft_s": 229.01, "wall_s": 383.41, "hit_pct": 71.7, "peak_gib": 69.94},
+      "new": {"prefill": 2323.6, "decode": 105.49, "ttft_s": 225.63, "wall_s": 380.94, "hit_pct": 71.7, "peak_gib": 39.21},
+      "text_parity": "identical"
+    },
+    {
+      "model": "Inkling 2 Mini",
+      "slug": "inkling-2-mini",
+      "context": "1M",
+      "out_tokens": "~2,832",
+      "omlx_commit": "bd4138ad",
+      "qs_commit": "6093a54a",
+      "old": {"prefill": 1402.5, "decode": 45.30, "ttft_s": 735.98, "wall_s": 798.51, "hit_pct": 76.8, "peak_gib": 55.60},
+      "new": {"prefill": 1407.2, "decode": 44.98, "ttft_s": 733.49, "wall_s": 796.46, "hit_pct": 77.3, "peak_gib": 53.36},
+      "text_parity": "identical"
+    },
+    {
+      "model": "Muse Glimmer 1.5 30B",
+      "slug": "muse-glimmer-15-30b",
+      "context": "256K",
+      "out_tokens": "4,867",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {"prefill": 1472.0, "decode": 36.42, "ttft_s": 164.62, "wall_s": 298.21, "hit_pct": null, "peak_gib": 29.52},
+      "new": {"prefill": 1454.8, "decode": 36.62, "ttft_s": 166.56, "wall_s": 299.44, "hit_pct": null, "peak_gib": 24.21},
+      "text_parity": "identical"
+    }
+  ]
+}

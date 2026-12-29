@@ -3,43 +3,45 @@
 [← Back to All Models & Benchmark Index](../README.md)
 
 - **Quantization:** `oQ4e-mtp` (4-bit with MTP speculative decoding head)
-- **Tuning Status:** Tuned (with untuned baseline shown below for comparison)
+- **Tuning Status:** Tuned at 256K–1M; 16K untuned baseline shown below *(interleaved 16K/1024 Old/New cell on the shipped `mlx-0.33.0+quicksilver.1` wheel pending)*
 - **Output Parity:** Identical greedy text across all tested lengths (`16K`, `256K`, `512K`, `1M`)
-- **Highlight:** **+14.6%** prefill, **+7.0%** decode at 16K; **-41.8% to -71.0%** peak memory at 256K–1M (saving up to **150.78 GiB** at 1M)
+- **Highlight:** **+1.5% to +2.3%** prefill and **+6.6% to +10.0%** decode at 256K–1M, with **-41.8% to -71.0%** lower peak `phys_footprint` (saving up to **150.78 GiB** at 1M)
 
-![Qwen4 35B A3B Context Scaling 16K to 1M](../charts/model-qwen4-35b-a3b.svg)
+![Qwen4 35B A3B Context Scaling 16K* to 1M](../charts/model-qwen4-35b-a3b.svg)
 
 ---
 
 ## Old vs New Benchmarks (Apple M5 Ultra, 512 GB, macOS 27.2)
 
-### 16K / 1024 Coding Workload (Cold Prefill, Greedy, MTP)
+### 16K / 1024 Coding Workload — Untuned Baseline (`abba.sh`, 3 Prompts `A B B A A B`, 1,024 Out)
 
 | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Text |
 |---|---:|---:|---:|---:|---:|---:|---|
-| Old (Stock oMLX + Apple MLX 0.33.0 + native `_ext`) | 9,031.0 | 225.10 | 1.97 | 6.51 | 78.3 | 37.44 | baseline |
-| New (0MLX on Quicksilver — **untuned baseline**) | 9,447.2 (+4.6%) | 202.66 (-10.0%) | 1.88 | 6.93 | 78.3 | 36.88 (-1.5%) | 3/3 identical |
-| **New (0MLX on Quicksilver — tuned)** | **10,346.0 (+14.6%)** | **240.75 (+7.0%)** | — | **5.97** | — | — | 3/3 identical |
+| Old (Stock oMLX `0.8.5` + Apple MLX `0.33.0` + native `_ext`) | 9,031.0 | 225.10 | 1.97 | 6.51 | 78.3 | 37.44 | baseline |
+| New (0MLX on Quicksilver — **untuned baseline**) | **9,447.2 (+4.6%)** | 202.66 (-10.0%) | **1.88** | 6.93 | 78.3 | **36.88 (-1.5%)** | **3/3 identical** |
 
-### Long-Context Sweep (256K – 1M, Cold Prefill, Greedy, MTP)
+*Provenance: `oMLX 0.8.5` / `quicksilver@1f44e4dab` vs stock MLX `0.33.0` (`40.2 -> 39.6 GB` decimal `/usr/bin/time -l` `peak memory footprint` converted to GiB). A single interleaved 16K/1024 Old/New cell on the shipped `mlx-0.33.0+quicksilver.1` wheel (`quicksilver@a0f39988`) will be added here once verification finishes.*
 
-| Context | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Peak Mem Δ | Text |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| **256K** | Old (Stock + native) | 10,267.0 | 146.43 | 25.53 | 48.22 | 82.6 | 76.00 | baseline | baseline |
-| **256K** | **New (0MLX)** | **10,433.5 (+1.6%)** | **161.14 (+10.0%)** | **25.13** | **45.74** | 81.9 | **44.24** | **-31.76 GiB (-41.8%)** | identical |
-| **512K** | Old (Stock + native) | 9,098.8 | 118.36 | 57.62 | 82.76 | 86.3 | 180.49 | baseline | baseline |
-| **512K** | **New (0MLX)** | **9,235.2 (+1.5%)** | **129.80 (+9.7%)** | **56.77** | **79.69** | 83.1 | **52.43** | **-128.06 GiB (-71.0%)** | identical |
-| **1M** | Old (Stock + native) | 7,180.6 | 84.81 | 143.75 | 178.25 | 85.9 | 219.51 | baseline | baseline |
-| **1M** | **New (0MLX)** | **7,347.3 (+2.3%)** | **90.42 (+6.6%)** | **140.49** | **172.85** | 86.0 | **68.73** | **-150.78 GiB (-68.7%)** | identical |
+### Long-Context Sweep (256K – 1M, Cold Prefill, Greedy, MTP, Single Run per Point)
+
+| Context | Out (tok) | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Peak Mem Δ | Text |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **256K** | 3,322 | Old (Stock + native) | 10,267.0 | 146.43 | 25.53 | 48.22 | 82.6 | 76.00 | baseline | baseline |
+| **256K** | 3,322 | **New (0MLX)** | **10,433.5 (+1.6%)** | **161.14 (+10.0%)** | **25.13** | **45.74** | 81.9 | **44.24** | **-31.76 GiB (-41.8%)** | identical |
+| **512K** | 2,976 | Old (Stock + native) | 9,098.8 | 118.36 | 57.62 | 82.76 | 86.3 | 180.49 | baseline | baseline |
+| **512K** | 2,976 | **New (0MLX)** | **9,235.2 (+1.5%)** | **129.80 (+9.7%)** | **56.77** | **79.69** | 83.1 | **52.43** | **-128.06 GiB (-71.0%)** | identical |
+| **1M** | 2,927 | Old (Stock + native) | 7,180.6 | 84.81 | 143.75 | 178.25 | 85.9 | 219.51 | baseline | baseline |
+| **1M** | 2,927 | **New (0MLX)** | **7,347.3 (+2.3%)** | **90.42 (+6.6%)** | **140.49** | **172.85** | 86.0 | **68.73** | **-150.78 GiB (-68.7%)** | identical |
+
+*Provenance: `omlx@01571cef` / `quicksilver@f5a732c0` vs `omlx@01571cef` + native + stock MLX `0.33.0`. Both arms report macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`).*
 
 ---
 
-## Untuned Baseline vs Tuned Decode
+## Untuned Baseline vs Tuned Decode & Why Peak Memory Drops
 
-Qwen4 35B A3B is the clearest illustration of how models behave on Quicksilver before vs after targeted decode tuning:
-
-1. **Before decode-order tuning (untuned baseline):** Prefill was already **+4.6% faster** (`9,447.2` vs `9,031.0 tok/s`) and peak memory was **-1.5% lower** (`36.88` vs `37.44 GiB`), while decode was **-10.0% slower** (`202.66` vs `225.10 tok/s`) due to command/work-order scheduling overhead on small decode steps.
-2. **After Quicksilver decode-order and long-context memory tuning:** Prefill climbed to **+14.6%** at 16K, decode flipped to **+7.0% to +10.0% faster** across 16K–512K, and long-context peak memory dropped by **41.8% to 71.0%** (`219.51 -> 68.73 GiB` at 1M) with bit-identical greedy text.
+1. **Untuned baseline (`16K*`):** Before Quicksilver's decode-order tuning, 0MLX was already **+4.6% faster on prefill** (`9,447.2` vs `9,031.0 tok/s`) and **-1.5% lower peak memory** (`36.88` vs `37.44 GiB`), while decode was **-10.0% slower** (`202.66` vs `225.10 tok/s`, `+6.4%` wall time) with `3/3` identical text.
+2. **After decode-order & cache-only MTP priming tuning (256K–1M):** Prefill leads stock by `+1.5%` to `+2.3%`, decode leads by `+6.6%` to `+10.0%`, and greedy output remains identical.
+3. **Why Old peak `phys_footprint` grows `76.00 → 180.49 → 219.51 GiB` while New stays `44.24 → 52.43 → 68.73 GiB`:** On a 512 GB Mac Studio, stock Apple MLX `0.33.0`'s Metal buffer cache retains freed prefill/KV-growth buffers up to a large default cache limit unless `mx.clear_cache()` runs. Quicksilver's `MemPool` (`src/pool.zig`, shipped in wheel commit `a0f39988`) caps pooled slabs at `DEFAULT_MAX_POOL_BYTES = 16 GiB` (with `UNPOOLED_TRIM_FLOOR_BYTES = 4 GiB` for `>1 GiB` buffers and immediate `MTLResidencySet` eviction + release on final hold drop).
 
 ---
 

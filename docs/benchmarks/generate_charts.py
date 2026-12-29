@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Generate deterministic SVG comparison charts for 0MLX benchmark docs.
+"""Generate deterministic SVG comparison charts from docs/benchmarks/data.json.
 
-All numbers in this script match verified Apple M5 Ultra (512 GB, macOS 27.2)
-A/B and context-sweep measurements comparing:
-  - Old: Stock oMLX + Apple MLX 0.33.0 + compiled native `_ext` kernels
-  - New: 0MLX (quicksilver-ai/omlx) on Quicksilver (`libquicksilver.dylib`), zero native `_ext`
+Single source of truth: every chart reads `docs/benchmarks/data.json` directly.
+Run with `--check` to verify the committed SVGs match `data.json`.
 
-Run from repo root:
+Usage:
     python3 docs/benchmarks/generate_charts.py
+    python3 docs/benchmarks/generate_charts.py --check
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+import sys
 from html import escape
 from pathlib import Path
 
-OUT_DIR = Path(__file__).resolve().parent / "charts"
+BASE_DIR = Path(__file__).resolve().parent
+DATA_PATH = BASE_DIR / "data.json"
+OUT_DIR = BASE_DIR / "charts"
 
 FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
 C_BG = "#ffffff"
@@ -33,150 +35,6 @@ C_UNTUNED = "#d97706"
 C_POS = "#047857"
 C_NEG = "#b45309"
 C_NEUTRAL = "#475569"
-
-
-@dataclass(frozen=True)
-class Model16K:
-    name: str
-    subtitle: str
-    slug: str
-    old_prefill: float
-    new_prefill: float
-    old_decode: float
-    new_decode: float
-    old_mem_gib: float | None
-    new_mem_gib: float | None
-    tuned: bool
-
-
-MODELS_16K: list[Model16K] = [
-    Model16K(
-        name="Qwen4 35B A3B (tuned)",
-        subtitle="oQ4e-mtp · 16K/1024",
-        slug="qwen4-35b-a3b",
-        old_prefill=9031.0,
-        new_prefill=10346.0,
-        old_decode=225.10,
-        new_decode=240.75,
-        old_mem_gib=76.00,  # 256K paired sweep (16K untuned: 37.44 -> 36.88)
-        new_mem_gib=44.24,
-        tuned=True,
-    ),
-    Model16K(
-        name="Qwen4 35B A3B (untuned)",
-        subtitle="oQ4e-mtp · 16K baseline",
-        slug="qwen4-35b-a3b",
-        old_prefill=9031.0,
-        new_prefill=9447.2,
-        old_decode=225.10,
-        new_decode=202.66,
-        old_mem_gib=37.44,
-        new_mem_gib=36.88,
-        tuned=False,
-    ),
-    Model16K(
-        name="Qwen 3.8 Flash",
-        subtitle="oQ4e-mtp · 16K/1024",
-        slug="qwen38-flash",
-        old_prefill=4617.0,
-        new_prefill=5385.7,
-        old_decode=128.31,
-        new_decode=131.09,
-        old_mem_gib=107.86,
-        new_mem_gib=107.67,
-        tuned=True,
-    ),
-    Model16K(
-        name="NemoChonk Nano 95B",
-        subtitle="oQ4e-mtp · 16K/1024",
-        slug="nemochonk-nano-95b",
-        old_prefill=4511.0,
-        new_prefill=5101.0,
-        old_decode=130.70,
-        new_decode=135.40,
-        old_mem_gib=59.60,
-        new_mem_gib=58.40,
-        tuned=True,
-    ),
-    Model16K(
-        name="Inkling 2 Mini",
-        subtitle="MLX-8bit · 16K sweep",
-        slug="inkling-2-mini",
-        old_prefill=5157.8,
-        new_prefill=5828.2,
-        old_decode=150.00,
-        new_decode=148.65,
-        old_mem_gib=23.84,
-        new_mem_gib=21.14,
-        tuned=False,
-    ),
-    Model16K(
-        name="GLM-5.3 Flash (spec off)",
-        subtitle="oQ2.5e · 16K/1024",
-        slug="glm-53-flash",
-        old_prefill=1938.8,
-        new_prefill=2060.9,
-        old_decode=54.27,
-        new_decode=54.37,
-        old_mem_gib=119.16,
-        new_mem_gib=119.74,
-        tuned=True,
-    ),
-    Model16K(
-        name="Muse Glimmer 1.5 30B",
-        subtitle="oQ4e · 16K (untuned)",
-        slug="muse-glimmer-15-30b",
-        old_prefill=2109.6,
-        new_prefill=2121.2,
-        old_decode=47.57,
-        new_decode=47.39,
-        old_mem_gib=23.60,
-        new_mem_gib=23.00,
-        tuned=False,
-    ),
-    Model16K(
-        name="DeepSeek-V4.1-Flash*",
-        subtitle="oQ2.5e-mtp · pre-PR #4",
-        slug="deepseek-v41-flash",
-        old_prefill=2291.0,
-        new_prefill=2083.0,
-        old_decode=81.40,
-        new_decode=83.40,
-        old_mem_gib=331.0,
-        new_mem_gib=331.0,
-        tuned=False,
-    ),
-]
-
-
-LONG_CTX_MEM = [
-    ("Qwen4 35B · 256K", 76.00, 44.24),
-    ("Qwen4 35B · 512K", 180.49, 52.43),
-    ("Qwen4 35B · 1M", 219.51, 68.73),
-    ("Inkling 2 Mini · 64K", 26.82, 22.72),
-    ("Inkling 2 Mini · 256K", 52.43, 29.62),
-    ("Inkling 2 Mini · 512K", 69.94, 39.21),
-    ("Inkling 2 Mini · 1M", 55.60, 53.36),
-    ("Muse Glimmer 30B · 256K", 29.52, 24.21),
-]
-
-
-QWEN4_SERIES = [
-    ("16K*", 9031.0, 9447.2, 225.10, 202.66, 37.44, 36.88),
-    ("16K", 9031.0, 10346.0, 225.10, 240.75, None, None),
-    ("256K", 10267.0, 10433.5, 146.43, 161.14, 76.00, 44.24),
-    ("512K", 9098.8, 9235.2, 118.36, 129.80, 180.49, 52.43),
-    ("1M", 7180.6, 7347.3, 84.81, 90.42, 219.51, 68.73),
-]
-
-
-INKLING_SERIES = [
-    ("16K", 5157.8, 5828.2, 150.00, 148.65, 23.84, 21.14),
-    ("64K", 4882.2, 5478.4, 145.00, 148.53, 26.82, 22.72),
-    ("256K", 3335.5, 3489.1, 97.78, 98.50, 52.43, 29.62),
-    ("512K", 2289.4, 2323.6, 106.11, 105.49, 69.94, 39.21),
-    ("1M", 1402.5, 1407.2, 45.30, 44.98, 55.60, 53.36),
-]
 
 
 def fmt_pct(old: float, new: float) -> str:
@@ -207,46 +65,65 @@ def svg_header(width: int, height: int, title: str) -> list[str]:
     ]
 
 
-def build_overview_indexed() -> str:
-    """Indexed overview chart: Old (Stock+native) = 100 for Prefill, Decode, and Peak Memory."""
+def overview_rows(data: dict) -> list[dict]:
+    """Build 16K overview rows (abba 16K/1024 + Inkling 16K sweep explicitly labeled)."""
+    rows = list(data["abba_16k_1024"])
+    for sw in data["sweeps"]:
+        if sw["slug"] == "inkling-2-mini" and sw["context"] == "16K":
+            rows.append(
+                {
+                    "name": "Inkling 2 Mini (16K sweep)",
+                    "subtitle": f"MLX-8bit · 16K / {sw['out_tokens']} out",
+                    "slug": sw["slug"],
+                    "tuned": False,
+                    "old": sw["old"],
+                    "new": sw["new"],
+                }
+            )
+    return rows
+
+
+def build_overview_indexed(data: dict) -> str:
+    """Indexed overview chart: Old (Stock+native) = 100 for 16K Prefill, Decode, and Peak Memory."""
+    rows = overview_rows(data)
     width = 940
     row_h = 56
     top = 108
     bottom = 58
-    left = 205
+    left = 215
     right = 235
-    height = top + len(MODELS_16K) * row_h + bottom
+    height = top + len(rows) * row_h + bottom
     plot_w = width - left - right
 
-    x_min, x_max = 50.0, 125.0
+    x_min, x_max = 80.0, 125.0
 
     def x_pos(val: float) -> float:
         clamped = max(x_min, min(x_max, val))
         return left + (clamped - x_min) / (x_max - x_min) * plot_w
 
-    lines = svg_header(width, height, "Old vs New Indexed Comparison (Stock oMLX = 100)")
-    lines.append('  <text x="28" y="34" class="title">Old vs New Indexed Comparison (Stock oMLX + Native _ext = 100)</text>')
+    lines = svg_header(width, height, "Old vs New 16K Indexed Comparison (Stock oMLX = 100)")
+    lines.append('  <text x="28" y="34" class="title">Old vs New 16K Indexed Comparison (Stock oMLX + Native _ext = 100)</text>')
     lines.append(
         '  <text x="28" y="54" class="sub">'
-        'Apple M5 Ultra (512 GB, macOS 27.2) · Prefill &amp; Decode: &gt;100 is faster · '
-        'Peak Memory: &lt;100 uses less RAM</text>'
+        f'{escape(data["hardware"])} · Prefill &amp; Decode: &gt;100 faster · '
+        'Peak Memory (phys_footprint): &lt;100 less RAM</text>'
     )
 
     ly = 78
     legend_items = [
         (28, C_NEW, "Prefill (>100 faster)"),
         (190, C_NEW_DEC, "Decode (>100 faster)"),
-        (360, C_NEW_MEM, "Peak Memory (<100 less RAM)"),
-        (585, C_UNTUNED, "Untuned / Pre-port"),
+        (360, C_NEW_MEM, "16K Peak Memory (<100 less RAM)"),
+        (600, C_UNTUNED, "Untuned / Pre-port"),
     ]
     for lx, col, txt in legend_items:
         lines.append(f'  <rect x="{lx}" y="{ly - 9}" width="12" height="10" rx="2" fill="{col}"/>')
         lines.append(f'  <text x="{lx + 17}" y="{ly}" class="legend">{escape(txt)}</text>')
 
     col_x = width - right + 22
-    lines.append(f'  <text x="{col_x}" y="{top - 12}" class="axis">Indexed (Old = 100)</text>')
+    lines.append(f'  <text x="{col_x}" y="{top - 12}" class="axis">16K Indexed (Old = 100)</text>')
 
-    for tick in (50, 60, 70, 80, 90, 100, 110, 120):
+    for tick in (80, 90, 100, 110, 120):
         tx = x_pos(tick)
         is_base = tick == 100
         stroke = "#334155" if is_base else C_GRID
@@ -254,29 +131,30 @@ def build_overview_indexed() -> str:
         dash = ' stroke-dasharray="4,3"' if is_base else ""
         lines.append(
             f'  <line x1="{tx:.1f}" y1="{top - 8}" x2="{tx:.1f}" '
-            f'y2="{top + len(MODELS_16K) * row_h}" stroke="{stroke}" stroke-width="{sw}"{dash}/>'
+            f'y2="{top + len(rows) * row_h}" stroke="{stroke}" stroke-width="{sw}"{dash}/>'
         )
         lbl = "100 (Old)" if is_base else str(tick)
         lines.append(
-            f'  <text x="{tx:.1f}" y="{top + len(MODELS_16K) * row_h + 18}" text-anchor="middle" class="axis">{lbl}</text>'
+            f'  <text x="{tx:.1f}" y="{top + len(rows) * row_h + 18}" text-anchor="middle" class="axis">{lbl}</text>'
         )
 
     base_x = x_pos(100.0)
-    for i, m in enumerate(MODELS_16K):
+    for i, m in enumerate(rows):
         y0 = top + i * row_h
         if i % 2 == 1:
             lines.append(f'  <rect x="20" y="{y0}" width="{width - 40}" height="{row_h}" rx="6" fill="#f8fafc"/>')
-        lines.append(f'  <text x="28" y="{y0 + 23}" class="label">{escape(m.name)}</text>')
-        lines.append(f'  <text x="28" y="{y0 + 39}" class="label-sub">{escape(m.subtitle)}</text>')
+        lines.append(f'  <text x="28" y="{y0 + 23}" class="label">{escape(m["name"])}</text>')
+        lines.append(f'  <text x="28" y="{y0 + 39}" class="label-sub">{escape(m["subtitle"])}</text>')
 
-        pref_idx = m.new_prefill / m.old_prefill * 100.0
-        dec_idx = m.new_decode / m.old_decode * 100.0
-        mem_idx = (m.new_mem_gib / m.old_mem_gib * 100.0) if (m.old_mem_gib and m.new_mem_gib) else 100.0
+        old, new = m["old"], m["new"]
+        pref_idx = new["prefill"] / old["prefill"] * 100.0
+        dec_idx = new["decode"] / old["decode"] * 100.0
+        mem_idx = new["peak_gib"] / old["peak_gib"] * 100.0
 
         bars = [
-            (pref_idx, y0 + 8, C_NEW if m.tuned else C_UNTUNED, fmt_pct(m.old_prefill, m.new_prefill), "Prefill"),
-            (dec_idx, y0 + 23, C_NEW_DEC if m.tuned else "#f59e0b", fmt_pct(m.old_decode, m.new_decode), "Decode"),
-            (mem_idx, y0 + 38, C_NEW_MEM, fmt_pct(m.old_mem_gib, m.new_mem_gib) if (m.old_mem_gib and m.new_mem_gib) else "0.0%", "Memory"),
+            (pref_idx, y0 + 8, C_NEW if m["tuned"] else C_UNTUNED, fmt_pct(old["prefill"], new["prefill"]), "Prefill"),
+            (dec_idx, y0 + 23, C_NEW_DEC if m["tuned"] else "#f59e0b", fmt_pct(old["decode"], new["decode"]), "Decode"),
+            (mem_idx, y0 + 38, C_NEW_MEM, fmt_pct(old["peak_gib"], new["peak_gib"]), "Memory"),
         ]
         for idx_val, by, col, d_txt, tag in bars:
             bx = x_pos(idx_val)
@@ -295,7 +173,7 @@ def build_overview_indexed() -> str:
 
     lines.append(
         f'  <text x="28" y="{height - 14}" class="foot">'
-        'Qwen4 (tuned) Memory uses 256K paired sweep (76.00 -> 44.24 GiB, -41.8%); '
+        'Every bar uses same-context 16K Old vs New pairs only. '
         '*DeepSeek-V4.1-Flash shown pre-PR #4 packed_sparse_attention port.</text>'
     )
     lines.append("</svg>")
@@ -303,27 +181,24 @@ def build_overview_indexed() -> str:
 
 
 def build_grouped_bar_16k(
+    data: dict,
     title: str,
     subtitle: str,
     unit: str,
     metric: str,
 ) -> str:
     """Horizontal grouped Old vs New bar chart for 16K prefill or decode."""
+    rows = overview_rows(data)
     width = 940
     row_h = 54
     top = 96
     bottom = 56
-    left = 205
+    left = 215
     right = 205
-    height = top + len(MODELS_16K) * row_h + bottom
+    height = top + len(rows) * row_h + bottom
     plot_w = width - left - right
 
-    vals = []
-    for m in MODELS_16K:
-        if metric == "prefill":
-            vals.extend([m.old_prefill, m.new_prefill])
-        else:
-            vals.extend([m.old_decode, m.new_decode])
+    vals = [r["old"][metric] for r in rows] + [r["new"][metric] for r in rows]
     max_val = max(vals)
     step = 2000.0 if metric == "prefill" else 50.0
     x_max = (int(max_val // step) + 1) * step
@@ -349,27 +224,26 @@ def build_grouped_bar_16k(
         tx = x_pos(tv)
         lines.append(
             f'  <line x1="{tx:.1f}" y1="{top - 6}" x2="{tx:.1f}" '
-            f'y2="{top + len(MODELS_16K) * row_h}" stroke="{C_GRID}" stroke-width="1"/>'
+            f'y2="{top + len(rows) * row_h}" stroke="{C_GRID}" stroke-width="1"/>'
         )
-        lbl = f"{int(tv):,}"
         lines.append(
-            f'  <text x="{tx:.1f}" y="{top + len(MODELS_16K) * row_h + 18}" text-anchor="middle" class="axis">{lbl}</text>'
+            f'  <text x="{tx:.1f}" y="{top + len(rows) * row_h + 18}" text-anchor="middle" class="axis">{int(tv):,}</text>'
         )
 
-    for i, m in enumerate(MODELS_16K):
+    for i, m in enumerate(rows):
         y0 = top + i * row_h
         if i % 2 == 1:
             lines.append(f'  <rect x="20" y="{y0}" width="{width - 40}" height="{row_h}" rx="6" fill="#f8fafc"/>')
-        lines.append(f'  <text x="28" y="{y0 + 22}" class="label">{escape(m.name)}</text>')
-        lines.append(f'  <text x="28" y="{y0 + 38}" class="label-sub">{escape(m.subtitle)}</text>')
+        lines.append(f'  <text x="28" y="{y0 + 22}" class="label">{escape(m["name"])}</text>')
+        lines.append(f'  <text x="28" y="{y0 + 38}" class="label-sub">{escape(m["subtitle"])}</text>')
 
-        old_v = m.old_prefill if metric == "prefill" else m.old_decode
-        new_v = m.new_prefill if metric == "prefill" else m.new_decode
+        old_v = m["old"][metric]
+        new_v = m["new"][metric]
         fmt = (lambda v: f"{v:,.1f}") if metric == "prefill" else (lambda v: f"{v:,.2f}")
 
         ow = max(2.0, x_pos(old_v) - left)
         nw = max(2.0, x_pos(new_v) - left)
-        new_col = C_NEW if m.tuned else C_UNTUNED
+        new_col = C_NEW if m["tuned"] else C_UNTUNED
 
         lines.append(f'  <rect x="{left}" y="{y0 + 9}" width="{ow:.1f}" height="14" rx="3" fill="{C_OLD}"/>')
         lines.append(f'  <text x="{left + ow + 8:.1f}" y="{y0 + 20}" class="axis">{fmt(old_v)} {unit}</text>')
@@ -384,57 +258,62 @@ def build_grouped_bar_16k(
 
     lines.append(
         f'  <text x="28" y="{height - 14}" class="foot">'
-        'Apple M5 Ultra (512 GB, macOS 27.2), cold prefill, greedy. '
+        f'{escape(data["hardware"])}, cold prefill, greedy. '
         'Untuned models show faster prefill and less memory with slightly slower decode.</text>'
     )
     lines.append("</svg>")
     return "\n".join(lines) + "\n"
 
 
-def build_long_context_memory() -> str:
-    """Horizontal grouped Old vs New peak memory (GiB) at 64K-1M context."""
+def build_long_context_memory(data: dict) -> str:
+    """Horizontal grouped Old vs New peak memory (phys_footprint GiB) at 64K-1M context."""
+    rows = [sw for sw in data["sweeps"] if sw["context"] != "16K"]
     width = 940
     row_h = 50
     top = 96
     bottom = 54
-    left = 205
+    left = 215
     right = 195
-    height = top + len(LONG_CTX_MEM) * row_h + bottom
+    height = top + len(rows) * row_h + bottom
     plot_w = width - left - right
     x_max = 240.0
 
     def x_pos(v: float) -> float:
         return left + (v / x_max) * plot_w
 
-    lines = svg_header(width, height, "Long-Context Peak Memory (GiB): Old vs New")
-    lines.append('  <text x="28" y="34" class="title">Long-Context Peak Memory Savings (64K to 1M Context, GiB)</text>')
+    lines = svg_header(width, height, "Long-Context Peak Memory (phys_footprint GiB): Old vs New")
+    lines.append('  <text x="28" y="34" class="title">Long-Context Peak Memory Footprint (64K to 1M Context, GiB)</text>')
     lines.append(
         '  <text x="28" y="54" class="sub">'
-        'Lower is better · Apple M5 Ultra (512 GB, macOS 27.2) · Cold prefill, greedy, identical text verified at every point</text>'
+        'Lower is better · Both arms measured via /usr/bin/time -l peak memory footprint (phys_footprint, bytes / 1024^3)</text>'
     )
 
     ly = 76
     lines.append(f'  <rect x="28" y="{ly - 9}" width="12" height="10" rx="2" fill="{C_OLD}"/>')
     lines.append(f'  <text x="45" y="{ly}" class="legend">Old: Stock oMLX + Apple MLX 0.33.0 + native _ext</text>')
     lines.append(f'  <rect x="370" y="{ly - 9}" width="12" height="10" rx="2" fill="{C_NEW_MEM}"/>')
-    lines.append(f'  <text x="387" y="{ly}" class="legend">New: 0MLX on Quicksilver (libquicksilver.dylib)</text>')
+    lines.append(f'  <text x="387" y="{ly}" class="legend">New: 0MLX on Quicksilver (16 GiB bounded MemPool)</text>')
 
     for tick in range(0, 241, 40):
         tx = x_pos(tick)
         lines.append(
             f'  <line x1="{tx:.1f}" y1="{top - 6}" x2="{tx:.1f}" '
-            f'y2="{top + len(LONG_CTX_MEM) * row_h}" stroke="{C_GRID}" stroke-width="1"/>'
+            f'y2="{top + len(rows) * row_h}" stroke="{C_GRID}" stroke-width="1"/>'
         )
         lines.append(
-            f'  <text x="{tx:.1f}" y="{top + len(LONG_CTX_MEM) * row_h + 18}" text-anchor="middle" class="axis">{tick} GiB</text>'
+            f'  <text x="{tx:.1f}" y="{top + len(rows) * row_h + 18}" text-anchor="middle" class="axis">{tick} GiB</text>'
         )
 
-    for i, (lbl, old_m, new_m) in enumerate(LONG_CTX_MEM):
+    for i, sw in enumerate(rows):
         y0 = top + i * row_h
         if i % 2 == 1:
             lines.append(f'  <rect x="20" y="{y0}" width="{width - 40}" height="{row_h}" rx="6" fill="#f8fafc"/>')
-        lines.append(f'  <text x="28" y="{y0 + 29}" class="label">{escape(lbl)}</text>')
+        lbl = f'{sw["model"]} · {sw["context"]}'
+        lines.append(f'  <text x="28" y="{y0 + 22}" class="label">{escape(lbl)}</text>')
+        lines.append(f'  <text x="28" y="{y0 + 37}" class="label-sub">out: {escape(sw["out_tokens"])} tok</text>')
 
+        old_m = sw["old"]["peak_gib"]
+        new_m = sw["new"]["peak_gib"]
         ow = max(2.0, x_pos(old_m) - left)
         nw = max(2.0, x_pos(new_m) - left)
         saved = old_m - new_m
@@ -451,7 +330,7 @@ def build_long_context_memory() -> str:
 
     lines.append(
         f'  <text x="28" y="{height - 14}" class="foot">'
-        'Peak savings reach -150.78 GiB (-68.7%) on Qwen4 35B at 1M and -128.06 GiB (-71.0%) at 512K.</text>'
+        'Stock MLX retains large Metal buffer caches on 512 GB Macs; Quicksilver MemPool caps pool slabs at 16 GiB (src/pool.zig).</text>'
     )
     lines.append("</svg>")
     return "\n".join(lines) + "\n"
@@ -461,7 +340,7 @@ def build_model_scaling_chart(
     title: str,
     subtitle: str,
     footnote: str,
-    series: list[tuple[str, float, float, float, float, float | None, float | None]],
+    series: list[tuple[str, float, float, float, float, float, float]],
 ) -> str:
     """Three-panel horizontal card chart (Prefill, Decode, Peak Memory) across contexts."""
     width = 940
@@ -503,8 +382,7 @@ def build_model_scaling_chart(
             elif kind == "decode":
                 pts.append((lbl, row[3], row[4]))
             else:
-                if row[5] is not None and row[6] is not None:
-                    pts.append((lbl, row[5], row[6]))
+                pts.append((lbl, row[5], row[6]))
 
         max_v = max(max(a, b) for _, a, b in pts) * 1.22
         inner_x = px + 12
@@ -520,7 +398,7 @@ def build_model_scaling_chart(
 
         for idx, (lbl, ov, nv) in enumerate(pts):
             cx = inner_x + idx * slot_w + slot_w / 2.0
-            bw = min(18.0, slot_w * 0.34)
+            bw = min(20.0, slot_w * 0.34)
             oh = ov / max_v * bar_h_avail
             nh = nv / max_v * bar_h_avail
 
@@ -533,10 +411,7 @@ def build_model_scaling_chart(
             lines.append(f'  <rect x="{nx:.1f}" y="{ny:.1f}" width="{bw:.1f}" height="{nh:.1f}" rx="2" fill="{new_col}"/>')
 
             d_txt = fmt_pct(ov, nv)
-            if kind == "mem":
-                cls = "delta-pos" if nv < ov else "delta-neg"
-            else:
-                cls = "delta-pos" if nv >= ov else "delta-neg"
+            cls = ("delta-pos" if nv < ov else "delta-neg") if kind == "mem" else ("delta-pos" if nv >= ov else "delta-neg")
             top_y = min(oy, ny) - 6
             lines.append(f'  <text x="{cx:.1f}" y="{top_y:.1f}" text-anchor="middle" class="{cls}">{d_txt}</text>')
             lines.append(
@@ -548,41 +423,132 @@ def build_model_scaling_chart(
     return "\n".join(lines) + "\n"
 
 
-def main() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    charts = {
-        "overview-indexed-delta.svg": build_overview_indexed(),
+def render_all(data: dict) -> dict[str, str]:
+    qwen4_series = []
+    for r in data["abba_16k_1024"]:
+        if r["slug"] == "qwen4-35b-a3b":
+            lbl = "16K*" if not r["tuned"] else "16K"
+            qwen4_series.append(
+                (
+                    lbl,
+                    r["old"]["prefill"],
+                    r["new"]["prefill"],
+                    r["old"]["decode"],
+                    r["new"]["decode"],
+                    r["old"]["peak_gib"],
+                    r["new"]["peak_gib"],
+                )
+            )
+    for sw in data["sweeps"]:
+        if sw["slug"] == "qwen4-35b-a3b":
+            qwen4_series.append(
+                (
+                    sw["context"],
+                    sw["old"]["prefill"],
+                    sw["new"]["prefill"],
+                    sw["old"]["decode"],
+                    sw["new"]["decode"],
+                    sw["old"]["peak_gib"],
+                    sw["new"]["peak_gib"],
+                )
+            )
+
+    inkling_series = [
+        (
+            sw["context"],
+            sw["old"]["prefill"],
+            sw["new"]["prefill"],
+            sw["old"]["decode"],
+            sw["new"]["decode"],
+            sw["old"]["peak_gib"],
+            sw["new"]["peak_gib"],
+        )
+        for sw in data["sweeps"]
+        if sw["slug"] == "inkling-2-mini"
+    ]
+
+    return {
+        "overview-indexed-delta.svg": build_overview_indexed(data),
         "prefill-16k-old-vs-new.svg": build_grouped_bar_16k(
+            data,
             "16K Prefill Throughput (tok/s): Old vs New",
-            "Higher is better · Cold prefill, greedy (temperature=0), Apple M5 Ultra (512 GB, macOS 27.2)",
+            f"Higher is better · Cold prefill, greedy (temperature=0), {data['hardware']}",
             "tok/s",
             "prefill",
         ),
         "decode-16k-old-vs-new.svg": build_grouped_bar_16k(
+            data,
             "16K Decode Throughput (tok/s): Old vs New",
-            "Higher is better · Decode window only, greedy (temperature=0), Apple M5 Ultra (512 GB, macOS 27.2)",
+            f"Higher is better · Decode window only, greedy (temperature=0), {data['hardware']}",
             "tok/s",
             "decode",
         ),
-        "long-context-memory-savings.svg": build_long_context_memory(),
+        "long-context-memory-savings.svg": build_long_context_memory(data),
         "model-qwen4-35b-a3b.svg": build_model_scaling_chart(
-            "Qwen4 35B A3B (oQ4e-mtp): Context Scaling 16K to 1M",
-            "Old (Stock oMLX + native _ext) vs New (0MLX on Quicksilver) across 16K untuned/tuned, 256K, 512K, and 1M",
-            "Apple M5 Ultra (512 GB, macOS 27.2), cold prefill, greedy. 16K* marks the untuned baseline before decode-order tuning.",
-            QWEN4_SERIES,
+            "Qwen4 35B A3B (oQ4e-mtp): Context Scaling 16K* to 1M",
+            "Old (Stock oMLX + native _ext) vs New (0MLX on Quicksilver) across 16K* untuned, 256K, 512K, and 1M",
+            f"{data['hardware']}, cold prefill, greedy. 16K* is the untuned baseline before decode-order tuning.",
+            qwen4_series,
         ),
         "model-inkling-2-mini.svg": build_model_scaling_chart(
             "Inkling 2 Mini (MLX-8bit): Context Scaling 16K to 1M",
-            "Old (Stock oMLX + native _ext) vs New (0MLX on Quicksilver) across 16K, 64K, 256K, 512K, and 1M",
-            "Apple M5 Ultra (512 GB, macOS 27.2), cold prefill, greedy. 16K decode shown pre-tuning (-0.9%); tuned 16K decode reaches +1.3%.",
-            INKLING_SERIES,
+            "Old (Stock oMLX + native _ext) vs New (0MLX on Quicksilver) across 16K, 64K, 256K, 512K, and 1M sweeps",
+            f"{data['hardware']}, cold prefill, greedy. 16K sweep decode shown pre-tuning (-0.9%); tuned decode reaches +1.3%.",
+            inkling_series,
         ),
     }
+
+
+def verify_markdown_matches_data(data: dict) -> list[str]:
+    """Verify every Old/New prefill, decode, and peak_gib value in data.json appears in README.md."""
+    md = (BASE_DIR / "README.md").read_text(encoding="utf-8")
+    missing: list[str] = []
+
+    def check_val(label: str, val: float, decimals: int) -> None:
+        s1 = f"{val:,.{decimals}f}"
+        s2 = f"{val:.{decimals}f}"
+        s3 = f"{int(val):,}" if val == int(val) else s1
+        if s1 not in md and s2 not in md and s3 not in md:
+            missing.append(f"{label}: expected {s1} in docs/benchmarks/README.md")
+
+    for r in data["abba_16k_1024"]:
+        for side in ("old", "new"):
+            check_val(f"{r['name']} {side} prefill", r[side]["prefill"], 1)
+            check_val(f"{r['name']} {side} decode", r[side]["decode"], 2 if r[side]["decode"] != round(r[side]["decode"], 1) else 1)
+            check_val(f"{r['name']} {side} peak_gib", r[side]["peak_gib"], 2 if r[side]["peak_gib"] != round(r[side]["peak_gib"], 1) else 1)
+    for sw in data["sweeps"]:
+        for side in ("old", "new"):
+            check_val(f"{sw['model']} {sw['context']} {side} prefill", sw[side]["prefill"], 1)
+            check_val(f"{sw['model']} {sw['context']} {side} decode", sw[side]["decode"], 2)
+            check_val(f"{sw['model']} {sw['context']} {side} peak_gib", sw[side]["peak_gib"], 2)
+    return missing
+
+
+def main() -> int:
+    check_mode = "--check" in sys.argv[1:]
+    data = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+    charts = render_all(data)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    drifted = []
     for name, content in charts.items():
         path = OUT_DIR / name
-        path.write_text(content, encoding="utf-8")
-        print(f"wrote {path} ({len(content):,} bytes)")
+        if check_mode:
+            if not path.is_file() or path.read_text(encoding="utf-8") != content:
+                drifted.append(name)
+        else:
+            path.write_text(content, encoding="utf-8")
+            print(f"wrote {path} ({len(content):,} bytes)")
+    if check_mode:
+        md_missing = verify_markdown_matches_data(data)
+        if drifted:
+            sys.stderr.write(f"SVG drift detected vs data.json: {', '.join(drifted)}\n")
+            return 1
+        if md_missing:
+            sys.stderr.write("Markdown drift detected vs data.json:\n  " + "\n  ".join(md_missing) + "\n")
+            return 1
+        print(f"OK: all {len(charts)} SVGs and docs/benchmarks/README.md match data.json")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

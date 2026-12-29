@@ -4,21 +4,21 @@
 
 - **Quantization:** `oQ4e-mtp` (4-bit with MTP speculative decoding head)
 - **Tuning Status:** Tuned
-- **Output Parity:** **0-ULP bit-exact** against stock Apple MLX `0.33.0` across `T=128`, `T=2,560`, `T=16,795`, decode steps `M=1` and `M=4`, layers 0–3 sub-steps, and all 34 single ops
-- **Highlight:** **+13.1%** faster prefill (`5,101` vs `4,511 tok/s`, 3/3 prompts), **+3.6%** faster decode (`135.4` vs `130.7 tok/s`), and **-1.2 GiB (-2.0%)** lower peak memory (`58.4` vs `59.6 GiB`)
+- **Output Parity:** **0-ULP bit-exact** against stock Apple MLX `0.33.0` in isolated forward verification across `T=128`, `T=2,560`, `T=16,795`, decode steps `M=1` and `M=4`, layers 0–3 sub-steps, and all 34 single ops
+- **Highlight:** **+13.1%** faster prefill (`5,101` vs `4,511 tok/s`, 3/3 prompts), **+3.6%** faster decode (`135.4` vs `130.7 tok/s`), and **-1.2 GiB (-2.0%)** lower peak `phys_footprint` (`58.4` vs `59.6 GiB`)
 
 ---
 
 ## Old vs New Benchmarks (Apple M5 Ultra, 512 GB, macOS 27.2)
 
-### 16K / 1024 Coding Workload (Cold Prefill, Greedy, MTP, 6/6 Valid Runs)
+### 16K / 1024 Coding Workload (Cold Prefill, Greedy, MTP, 6/6 Valid Runs, 1,024 Out)
 
-| Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) |
-|---|---:|---:|---:|---:|---:|---:|
-| Old (Stock oMLX + Apple MLX 0.33.0 + native `_ext`) | 4,511 | 130.7 | n/r | n/r | n/r *(2.19 tok/rnd)* | 59.6 |
-| **New (0MLX on Quicksilver, zero native `_ext`)** | **5,101 (+13.1%)** | **135.4 (+3.6%)** | n/r | n/r | n/r *(2.00 tok/rnd)* | **58.4 (-2.0%)** |
+| Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Notes |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Old (Stock oMLX + Apple MLX 0.33.0 + native `_ext`) | 4,511 | 130.7 | n/r | n/r | n/r | 59.6 | `2.19 tok/rnd` under adaptive `dspark` |
+| **New (0MLX on Quicksilver, zero native `_ext`)** | **5,101 (+13.1%)** | **135.4 (+3.6%)** | n/r | n/r | n/r | **58.4 (-2.0%)** | `2.00 tok/rnd` under adaptive `dspark` |
 
-*(Note: `n/r` indicates TTFT, wall time, and acceptance percentage were not printed in the summary line for this run; tokens per round are shown directly from the run log.)*
+*Provenance: `omlx@ec591097` / `quicksilver@f5a732c0` vs `omlx@ec591097` + native + stock MLX `0.33.0`; isolated 0-ULP bit-exact verification confirmed on `quicksilver@d430a27c` and `f5a732c0`. Peak memory is macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`) in both arms. `n/r` indicates fields omitted from the summary line; tokens per round (`2.00` vs `2.19 tok/rnd`) is reported in Notes rather than the hit-rate column.*
 
 ---
 

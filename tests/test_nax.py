@@ -64,8 +64,8 @@ def test_stock_mlx_probe_scans_metallib(tmp_path):
     without_nax.write_bytes(b"\x00" * 100 + b"affine_qmm_t_classic" + b"\x00" * 100)
     assert fast._stock_mlx_has_nax(without_nax) is False
 
-    # Absent metallib fails closed (False) on stock MLX instead of assuming NAX.
-    assert fast._stock_mlx_has_nax(tmp_path / "missing.metallib") is False
+    # Absent metallib (stock JIT build) falls back to the hardware-only gate.
+    assert fast._stock_mlx_has_nax(tmp_path / "missing.metallib") is True
 
 
 def test_stock_mlx_probe_returns_true_for_quicksilver_without_metallib(

@@ -5,18 +5,20 @@
 - **Quantization:** `oQ4e-mtp` (4-bit with MTP speculative decoding head)
 - **Tuning Status:** Tuned
 - **Output Parity:** `3/3` identical greedy text on the 16K/1024 coding workload
-- **Highlight:** **+16.6%** faster prefill (`5,385.7` vs `4,617.0 tok/s`), **+2.2%** faster decode (`131.09` vs `128.31 tok/s`), **-0.55 s** TTFT, slightly lower peak memory (`-0.19 GiB`)
+- **Highlight:** **+16.6%** faster prefill (`5,385.7` vs `4,617.0 tok/s`), **+2.2%** faster decode (`131.09` vs `128.31 tok/s`), **-0.55 s** TTFT, slightly lower peak `phys_footprint` (`-0.19 GiB`)
 
 ---
 
 ## Old vs New Benchmarks (Apple M5 Ultra, 512 GB, macOS 27.2)
 
-### 16K / 1024 Coding Workload (Cold Prefill, Greedy, MTP, 3 Prompts `A B B A A B`)
+### 16K / 1024 Coding Workload (Cold Prefill, Greedy, MTP, 3 Prompts `A B B A A B`, 1,024 Out)
 
 | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Text |
 |---|---:|---:|---:|---:|---:|---:|---|
 | Old (Stock oMLX + Apple MLX 0.33.0 + native `_ext`) | 4,617.0 | 128.31 | 3.85 | 11.84 | 69.8 | 107.86 | baseline |
 | **New (0MLX on Quicksilver, zero native `_ext`)** | **5,385.7 (+16.6%)** | **131.09 (+2.2%)** | **3.30 (-14.3%)** | **11.12 (-6.1%)** | 69.7 | **107.67 (-0.2%)** | **3/3 identical** |
+
+*Provenance: `omlx@bd4138ad` / `quicksilver@c7bf6b3b` vs `omlx@bd4138ad` + native + stock MLX `0.33.0`. Peak memory is macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`) in both arms.*
 
 ---
 

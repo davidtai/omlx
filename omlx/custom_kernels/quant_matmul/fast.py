@@ -270,9 +270,9 @@ def _stock_mlx_has_nax(lib_path: Path | None = None) -> bool:
     ``libquicksilver.dylib`` directly. Stock MLX wheels built for macOS < 26.2
     are compiled with MLX_METAL_NO_NAX (e.g. the macosx_15 wheel in the sequoia
     app bundle): on those installs stock stays on the classic kernels even on
-    M5 hardware, so route-to-stock decisions must not fire. Absent or unreadable
-    ``mlx.metallib`` files fail closed (``False``) on stock MLX rather than
-    assuming NAX kernels are present.
+    M5 hardware, so route-to-stock decisions must not fire. Unreadable/absent
+    metallibs (stock JIT builds) fall back to True, reducing to the
+    hardware-only gate.
     """
     global _stock_nax_cache
     if lib_path is None and _stock_nax_cache is not None:
@@ -287,13 +287,14 @@ def _stock_mlx_has_nax(lib_path: Path | None = None) -> bool:
     if path is None:
         core_file = getattr(mx, "__file__", None)
         if core_file is None:
-            return False
+            return True
         path = Path(core_file).parent / "lib" / "mlx.metallib"
-    found = False
+    found = True
     try:
         if path.is_file():
             overlap = len(_NAX_KERNEL_NEEDLE) - 1
             tail = b""
+            found = False
             with open(path, "rb") as f:
                 while chunk := f.read(1 << 23):
                     if _NAX_KERNEL_NEEDLE in tail + chunk:
@@ -301,7 +302,7 @@ def _stock_mlx_has_nax(lib_path: Path | None = None) -> bool:
                         break
                     tail = chunk[-overlap:]
     except OSError:
-        found = False
+        found = True
     if lib_path is None:
         _stock_nax_cache = found
     return found

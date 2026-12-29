@@ -7,7 +7,7 @@
 </p>
 
 <h1 align="center">0MLX (<code>quicksilver-ai/omlx</code>)</h1>
-<p align="center"><b>Quicksilver's fork of oMLX — LLM inference on Apple Silicon with continuous batching and tiered KV caching</b><br>Runs on <a href="https://github.com/quicksilver-ai/quicksilver">Quicksilver</a> (<code>libquicksilver.dylib</code> via signed prebuilt <code>mlx-0.33.0+quicksilver.1</code> wheels) out of the box through <code>qpk</code> or Homebrew — no Zig or Xcode build required.</p>
+<p align="center"><b>Quicksilver's fork of oMLX — LLM inference on Apple Silicon with continuous batching and tiered KV caching</b><br>Runs on <a href="https://github.com/quicksilver-ai/quicksilver">Quicksilver</a> (<code>libquicksilver.dylib</code> via hash-pinned prebuilt <code>mlx-0.33.0+quicksilver.1</code> wheels) through <code>qpk</code> without Zig or full Xcode builds.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License">
@@ -24,7 +24,7 @@
   <a href="#cli-configuration">CLI Configuration</a>
 </p>
 
-> **About 0MLX (`quicksilver-ai/omlx`):** 0MLX is Quicksilver's fork of upstream [oMLX](https://github.com/jundot/omlx). Custom Metal kernels are ported to `mx.fast.metal_kernel` so 0MLX runs without full Xcode C++ extension builds, and both `qpk` and Homebrew installs ship Quicksilver's drop-in `mlx` runtime (`libquicksilver.dylib`, `0.33.0+quicksilver.1`) by default. 0MLX fails closed if stock Apple MLX is detected unless you explicitly pass `--allow-stock-mlx` or set `ZEROMLX_ALLOW_STOCK_MLX=1`. The primary CLI command is **`0mlx`** (`omlx` remains installed as a compatibility alias in Python/pip installs).
+> **About 0MLX (`quicksilver-ai/omlx`):** 0MLX is Quicksilver's fork of upstream [oMLX](https://github.com/jundot/omlx). Custom Metal kernels are ported to `mx.fast.metal_kernel` so 0MLX runs without full Xcode C++ extension builds, and 0MLX runs against Quicksilver's drop-in `mlx` runtime (`libquicksilver.dylib`, `0.33.0+quicksilver.1`) by default. 0MLX fails closed if stock Apple MLX or `mlx-metal` is detected unless you explicitly opt into stock MLX with `--allow-stock-mlx` or `ZEROMLX_ALLOW_STOCK_MLX=1`. The primary CLI command is **`0mlx`** (`omlx` remains installed as a compatibility alias in Python/pip installs).
 
 <p align="center">
   <b>English</b> ·
@@ -52,14 +52,14 @@ brew install quicksilver-ai/tap/qpk
 # Or via the signed installer script:
 # curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
 
-# 2. Install 0MLX (provisions hash-verified Python dependencies + signed Quicksilver MLX wheels)
+# 2. Install 0MLX (provisions hash-pinned Python dependencies + prebuilt Quicksilver MLX wheel)
 qpk install -g github:quicksilver-ai/omlx//packages/omlx
 
 # 3. Serve any supported model directory on Quicksilver (libquicksilver.dylib)
 0mlx serve --model-dir ~/models
 ```
 
-Requires Apple Silicon on **macOS 27.2+** and Python 3.11–3.13 (`python@3.12` recommended). No Zig toolchain or full Xcode install is required.
+Requires Apple Silicon on **macOS 27.2+** and Python 3.11–3.13 (`python@3.12` recommended). Dependencies are SHA-256 hash-pinned in `packages/omlx/qpk-requirements.txt` (and release wheel checksums are published with `SHA256SUMS.sig` on `quicksilver-ai/quicksilver`). No Zig toolchain or full Xcode install is required.
 
 ### 2. Install 0MLX via Homebrew
 
@@ -78,16 +78,16 @@ brew update && brew upgrade zeromlx
 0mlx serve --model-dir ~/models
 ```
 
-The Homebrew install ships the signed Quicksilver MLX wheel (`0.33.0+quicksilver.1`, backed by `libquicksilver.dylib`) and 0MLX's ported `mx.fast.metal_kernel` kernels out of the box (no Zig or full Xcode needed). Optional flags:
-- `--with-grammar`: install `xgrammar` for grammar-constrained structured output (requires PyTorch, ~2 GB).
-- `--with-custom-kernel`: compile legacy native C++ extensions (requires full Xcode with the Metal toolchain).
-- Optional MCP support: `$(brew --prefix zeromlx)/libexec/bin/pip install mcp && 0mlx restart`.
-
+> **Note:** Until `quicksilver-ai/homebrew-tap`'s `Formula/zeromlx.rb` is updated to install the prebuilt Quicksilver MLX wheel in place of `mlx` / `mlx-metal`, use `qpk` (above) for out-of-the-box Quicksilver MLX execution. Homebrew optional flags:
+> - `--with-grammar`: install `xgrammar` for grammar-constrained structured output (requires PyTorch, ~2 GB).
+> - `--with-custom-kernel`: compile legacy native C++ extensions (requires full Xcode with the Metal toolchain).
+> - Optional MCP support: `$(brew --prefix zeromlx)/libexec/bin/pip install mcp && 0mlx restart`.
+>
 > Homebrew formula names cannot start with a digit in Ruby, so the formula is named `zeromlx` (`Formula/zeromlx.rb`) and installs the `0mlx` command.
 
 ### 3. Build Quicksilver MLX from Source (Advanced)
 
-If you want to build `libquicksilver.dylib` and the Python binding yourself instead of using the signed prebuilt wheels:
+If you want to build `libquicksilver.dylib` and the Python binding yourself instead of using the hash-pinned prebuilt wheels:
 
 **Requirements:** Apple Silicon Mac (macOS 27.2+ for M5 Metal 4 NAX), Python 3.11–3.13, Zig 0.17.1, and Clang (`xcode-select --install`).
 
@@ -162,35 +162,31 @@ pip install -e .
 
 ## Benchmarks & Tested Models
 
-Measured on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** comparing **Old** (stock oMLX + Apple MLX `0.33.0` + compiled native `_ext`) vs **New** (`0mlx` on Quicksilver `libquicksilver.dylib`, zero native `_ext`).
+Measured on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** comparing **Old** (stock oMLX + Apple MLX `0.33.0` + compiled native `_ext`) vs **New** (`0mlx` on Quicksilver `libquicksilver.dylib`, zero native `_ext`). Both arms measure peak memory with the same OS metric: macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`).
 
 > **Note on untuned models & where 0MLX is slower:**
-> Models running out of the box on 0MLX / Quicksilver without per-model custom tuning are typically **faster on prefill** and **use less memory** (up to **-18% to -71%** peak memory at long context), with **slightly slower decode** until model-specific decode tuning is applied. Plainly, 0MLX is currently slower than stock oMLX + native `_ext` in these measured cases:
-> - **Untuned decode:** Qwen4 35B untuned baseline (`-10.0%` decode, `202.66` vs `225.10 tok/s`, flipped to `+7.0%` after tuning), Inkling 2 Mini 16K pre-tuning (`-0.9%`, `+1.3%` after tuning) and 512K/1M tail (`-0.6%` / `-0.7%`), and Muse Glimmer 1.5 30B at 16K (`-0.4%`).
-> - **Muse Glimmer 1.5 30B @ 256K prefill:** `-1.2%` (`1,454.8` vs `1,472.0 tok/s`), while saving `-18.0%` peak memory.
+> Models running out of the box on 0MLX / Quicksilver without per-model custom tuning are typically **faster on prefill** and **use less memory** (especially at long context, where Quicksilver's `16 GiB` bounded `MemPool` keeps OS `phys_footprint` below stock MLX's large default Metal buffer cache), with **slightly slower decode** until model-specific decode tuning is applied. Plainly, 0MLX is slower than stock oMLX + native `_ext` in these measured cases:
+> - **Untuned decode:** Qwen4 35B untuned baseline (`-10.0%` decode, `202.66` vs `225.10 tok/s`, `+6.4%` wall time), Inkling 2 Mini 16K pre-tuning sweep (`-0.9%`, improved to `+1.3%` after decode-step tuning) and 512K/1M tail (`-0.6%` / `-0.7%`), and Muse Glimmer 1.5 30B at 16K (`-0.4%`).
+> - **Muse Glimmer 1.5 30B @ 256K prefill:** `-1.2%` (`1,454.8` vs `1,472.0 tok/s`), while lowering peak memory by `-18.0%`.
 > - **DeepSeek-V4.1-Flash (pre-PR #4 prefill):** `-9.1%` (`2,083` vs `2,291 tok/s`) prior to merging the zero-ext `packed_sparse_attention` Metal port (post-port re-run pending).
 > - **GLM-5.3 Flash 16K peak memory:** `+0.4%` to `+0.5%` (`+0.52` to `+0.58 GiB`).
 
 <p align="center">
-  <img src="docs/benchmarks/charts/overview-indexed-delta.svg" alt="Old vs New Indexed Comparison (Stock oMLX = 100)" width="880">
+  <img src="docs/benchmarks/charts/overview-indexed-delta.svg" alt="Old vs New 16K Indexed Comparison (Stock oMLX = 100)" width="880">
 </p>
 
-### 16K / 1024 Coding Workload Summary (New vs Old — Click Any Model for Full Report)
+### 16K / 1024 Interleaved A/B Summary (New vs Old — Click Any Model for Full Report)
 
-| Model | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) |
-|---|---|---:|---:|---:|---:|---:|---:|
-| [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md) *(tuned)* | New / Old | **10,346.0** / 9,031.0 (+14.6%) | **240.75** / 225.10 (+7.0%) | — / 1.97 | **5.97** / 6.51 | — / 78.3 | *(see 256K–1M: -41.8% to -71.0%)* |
-| [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md#untuned-baseline-vs-tuned-decode) *(untuned)* | New / Old | **9,447.2** / 9,031.0 (+4.6%) | 202.66 / 225.10 (-10.0%) | **1.88** / 1.97 | 6.93 / 6.51 | 78.3 / 78.3 | **36.88** / 37.44 (-1.5%) |
-| [**Qwen 3.8 Flash**](docs/benchmarks/models/qwen38-flash.md) | New / Old | **5,385.7** / 4,617.0 (+16.6%) | **131.09** / 128.31 (+2.2%) | **3.30** / 3.85 | **11.12** / 11.84 | 69.7 / 69.8 | **107.67** / 107.86 (-0.2%) |
-| [**NemoChonk Nano 95B**](docs/benchmarks/models/nemochonk-nano-95b.md) | New / Old | **5,101** / 4,511 (+13.1%) | **135.4** / 130.7 (+3.6%) | n/r | n/r | n/r *(2.00 / 2.19 tok/rnd)* | **58.4** / 59.6 (-2.0%) |
-| [**Inkling 2 Mini**](docs/benchmarks/models/inkling-2-mini.md) *(16K sweep)* | New / Old | **5,828.2** / 5,157.8 (+13.0%) | 148.65 / 150.00 (-0.9%)* | **2.81** / 3.18 | 46.64 / 46.64 | 73.4 / 73.4 | **21.14** / 23.84 (-11.3%) |
-| [**GLM-5.3 Flash**](docs/benchmarks/models/glm-53-flash.md) *(spec off)* | New / Old | **2,060.9** / 1,938.8 (+6.3%) | **54.37** / 54.27 (+0.2%) | **7.99** / 8.49 | **26.80** / 27.34 | - / - | 119.74 / 119.16 (+0.5%) |
-| [**Muse Glimmer 1.5 30B**](docs/benchmarks/models/muse-glimmer-15-30b.md) *(untuned)* | New / Old | **2,121.2** / 2,109.6 (+0.5%) | 47.39 / 47.57 (-0.4%) | **7.88** / 7.92 | 29.47 / 29.43 | - / - | **23.00** / 23.60 (-2.5%) |
-| [**DeepSeek-V4.1-Flash**](docs/benchmarks/models/deepseek-v41-flash.md) *(pre-PR #4)* | New / Old | 2,083 / 2,291 (-9.1%) | **83.4** / 81.4 (+2.5%) | n/r | n/r | 82.6 / 83.8 | 331 / 331 (0.0%) |
+| Model | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Notes |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md) *(untuned)* | New / Old | **9,447.2** / 9,031.0 (+4.6%) | 202.66 / 225.10 (-10.0%) | **1.88** / 1.97 | 6.93 / 6.51 | 78.3 / 78.3 | **36.88** / 37.44 (-1.5%) | Pre-tuning baseline; tuned shipped-wheel cell pending |
+| [**Qwen 3.8 Flash**](docs/benchmarks/models/qwen38-flash.md) | New / Old | **5,385.7** / 4,617.0 (+16.6%) | **131.09** / 128.31 (+2.2%) | **3.30** / 3.85 | **11.12** / 11.84 | 69.7 / 69.8 | **107.67** / 107.86 (-0.2%) | 3/3 identical text |
+| [**NemoChonk Nano 95B**](docs/benchmarks/models/nemochonk-nano-95b.md) | New / Old | **5,101** / 4,511 (+13.1%) | **135.4** / 130.7 (+3.6%) | n/r | n/r | n/r | **58.4** / 59.6 (-2.0%) | `2.00` vs `2.19 tok/rnd`; 0-ULP bit-exact isolated |
+| [**GLM-5.3 Flash**](docs/benchmarks/models/glm-53-flash.md) *(spec off)* | New / Old | **2,060.9** / 1,938.8 (+6.3%) | **54.37** / 54.27 (+0.2%) | **7.99** / 8.49 | **26.80** / 27.34 | - / - | 119.74 / 119.16 (+0.5%) | 3/3 identical text |
+| [**Muse Glimmer 1.5 30B**](docs/benchmarks/models/muse-glimmer-15-30b.md) *(untuned)* | New / Old | **2,121.2** / 2,109.6 (+0.5%) | 47.39 / 47.57 (-0.4%) | **7.88** / 7.92 | 29.47 / 29.43 | - / - | **21.42** / 21.98 (-2.5%) | 3/3 identical text (`23.0` / `23.6 GB`) |
+| [**DeepSeek-V4.1-Flash**](docs/benchmarks/models/deepseek-v41-flash.md) *(pre-PR #4)* | New / Old | 2,083 / 2,291 (-9.1%) | **83.4** / 81.4 (+2.5%) | n/r | n/r | 82.6 / 83.8 | 331 / 331 (0.0%) | `packed_sparse_attention` port merged; re-run pending |
 
-*\*Inkling 2 Mini 16K sweep was recorded before decode-step tuning (`-0.9%` decode); after tuning, 16K decode reaches `+1.3%` over stock.*
-
-See the [**full benchmark index, 64K–1M scaling tables, and charts →**](docs/benchmarks/README.md)
+*Source commits and full context sweeps (including [**Inkling 2 Mini**](docs/benchmarks/models/inkling-2-mini.md) 16K–1M, Qwen4 256K–1M, and Muse Glimmer 256K with exact completion token counts): see the [**full benchmark index and charts →**](docs/benchmarks/README.md).*
 
 ### macOS App (Upstream oMLX)
 
