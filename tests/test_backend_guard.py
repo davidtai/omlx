@@ -96,6 +96,49 @@ def test_explicit_flag_opt_in_allows_stock_mlx(caplog):
     assert "explicit opt-in" in caplog.text
 
 
+def test_cli_serve_flushes_backend_banner_to_piped_stdout(tmp_path):
+    """When stdout is redirected to a pipe/file (block-buffered), `0mlx serve`
+    must flush the Backend banner line immediately before uvicorn starts."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    stub = tmp_path / "stub_site"
+    (stub / "mlx").mkdir(parents=True)
+    (stub / "mlx" / "__init__.py").write_text("", encoding="utf-8")
+    (stub / "mlx" / "core.py").write_text(
+        '__version__ = "0.33.0+quicksilver.1"\n', encoding="utf-8"
+    )
+    repo_root = str(Path(__file__).resolve().parents[1])
+    driver = (
+        "import os, sys, types\n"
+        f"sys.path.insert(0, {repo_root!r})\n"
+        f"sys.path.insert(0, {str(stub)!r})\n"
+        "from omlx import backend_guard, cli, process_title, settings\n"
+        "backend_guard.check_macos_version = lambda macos_version=None: None\n"
+        "process_title.set_process_title = lambda: None\n"
+        "def _stop_after_banner(*a, **kw):\n"
+        "    # Exit abruptly via os._exit so Python does NOT flush stdio buffers on shutdown!\n"
+        "    os._exit(0)\n"
+        "settings.init_settings = _stop_after_banner\n"
+        "args = types.SimpleNamespace(allow_stock_mlx=False, base_path=None)\n"
+        "cli.serve_command(args)\n"
+    )
+    env = os.environ.copy()
+    env.pop("PYTHONUNBUFFERED", None)
+    proc = subprocess.run(
+        [sys.executable, "-c", driver],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=15,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "Backend: Quicksilver (mlx 0.33.0+quicksilver.1)" in proc.stdout
+
+
 def test_cli_serve_command_fails_closed_on_stock_mlx(monkeypatch, capsys):
     monkeypatch.delenv(ALLOW_STOCK_MLX_ENV, raising=False)
     monkeypatch.setattr(backend_guard, "probe_mlx_runtime", lambda: ("0.33.0", None))

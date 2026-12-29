@@ -295,7 +295,7 @@ def serve_command(args):
         else f"stock MLX ({mlx_ver or 'unknown'}, explicit opt-in)"
     )
 
-    # Print version banner
+    # Print version banner (flush so redirected/piped logs show the backend line immediately)
     print("\033[33moMLX - LLM inference, optimized for your Mac\033[0m")
     print("\033[33m├─ https://github.com/quicksilver-ai/omlx\033[0m")
     print(f"\033[33m├─ Backend: {backend_label}\033[0m")
@@ -304,7 +304,7 @@ def serve_command(args):
         print(f"\033[33m└─ Build: {build_number}\033[0m")
     else:
         print(f"\033[33m└─ Version: {__version__}\033[0m")
-    print()
+    print(flush=True)
 
     # Initialize global settings first (to get log_level from file if not specified)
     settings = init_settings(base_path=args.base_path, cli_args=args)
