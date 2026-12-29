@@ -164,24 +164,33 @@ pip install -e .
 
 Measured on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** comparing **Old** (stock oMLX + Apple MLX `0.33.0` + compiled native `_ext`) vs **New** (`0mlx` on Quicksilver `libquicksilver.dylib`, zero native `_ext`).
 
-> **Note on untuned models:** Models running out of the box on 0MLX / Quicksilver without per-model custom tuning are typically **faster on prefill** and **use less memory** (up to **-18% to -71%** peak memory at long context), with **slightly slower decode** until model-specific decode tuning is applied.
+> **Note on untuned models & where 0MLX is slower:**
+> Models running out of the box on 0MLX / Quicksilver without per-model custom tuning are typically **faster on prefill** and **use less memory** (up to **-18% to -71%** peak memory at long context), with **slightly slower decode** until model-specific decode tuning is applied. Plainly, 0MLX is currently slower than stock oMLX + native `_ext` in these measured cases:
+> - **Untuned decode:** Qwen4 35B untuned baseline (`-10.0%` decode, `202.66` vs `225.10 tok/s`, flipped to `+7.0%` after tuning), Inkling 2 Mini 16K pre-tuning (`-0.9%`, `+1.3%` after tuning) and 512K/1M tail (`-0.6%` / `-0.7%`), and Muse Glimmer 1.5 30B at 16K (`-0.4%`).
+> - **Muse Glimmer 1.5 30B @ 256K prefill:** `-1.2%` (`1,454.8` vs `1,472.0 tok/s`), while saving `-18.0%` peak memory.
+> - **DeepSeek-V4.1-Flash (pre-PR #4 prefill):** `-9.1%` (`2,083` vs `2,291 tok/s`) prior to merging the zero-ext `packed_sparse_attention` Metal port (post-port re-run pending).
+> - **GLM-5.3 Flash 16K peak memory:** `+0.4%` to `+0.5%` (`+0.52` to `+0.58 GiB`).
 
 <p align="center">
   <img src="docs/benchmarks/charts/overview-indexed-delta.svg" alt="Old vs New Indexed Comparison (Stock oMLX = 100)" width="880">
 </p>
 
-| Model (Click for Full Report) | Quantization | Tuning | 16K Prefill Δ | 16K Decode Δ | Peak Memory Δ |
-|---|---|---|---:|---:|---:|
-| [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md) | `oQ4e-mtp` | Tuned | **+14.6%** | **+7.0%** | **-41.8% to -71.0%** (256K–1M) |
-| [**Qwen4 35B A3B** *(untuned)*](docs/benchmarks/models/qwen4-35b-a3b.md#untuned-baseline-vs-tuned-decode) | `oQ4e-mtp` | Untuned | **+4.6%** | -10.0% | **-1.5%** (16K) |
-| [**Qwen 3.8 Flash**](docs/benchmarks/models/qwen38-flash.md) | `oQ4e-mtp` | Tuned | **+16.6%** | **+2.2%** | **-0.2%** (16K) |
-| [**NemoChonk Nano 95B A7B**](docs/benchmarks/models/nemochonk-nano-95b.md) | `oQ4e-mtp` | Tuned | **+13.1%** | **+3.6%** | **-2.0%** (16K) |
-| [**Inkling 2 Mini**](docs/benchmarks/models/inkling-2-mini.md) | `MLX-8bit` | Tuned (16K–256K) | **+13.0%** | -0.9% *(+1.3% tuned)* | **-11.3% to -43.9%** (16K–512K) |
-| [**GLM-5.3 Flash**](docs/benchmarks/models/glm-53-flash.md) | `oQ2.5e-mtp` | Tuned | **+6.3%** (`spec off`) | **+0.2%** (`spec off`) | +0.5% (16K) |
-| [**Muse Glimmer 1.5 30B**](docs/benchmarks/models/muse-glimmer-15-30b.md) | `oQ4e` | Untuned | **+0.5%** | -0.4% | **-2.5% to -18.0%** (16K–256K) |
-| [**DeepSeek-V4.1-Flash**](docs/benchmarks/models/deepseek-v41-flash.md) | `oQ2.5e-mtp` | Pre-PR #4 *(port merged)* | -9.1% *(pre-port)* | **+2.5%** | 0.0% (16K) |
+### 16K / 1024 Coding Workload Summary (New vs Old — Click Any Model for Full Report)
 
-See the [**full benchmark index, 6-column tables, and charts →**](docs/benchmarks/README.md)
+| Model | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md) *(tuned)* | New / Old | **10,346.0** / 9,031.0 (+14.6%) | **240.75** / 225.10 (+7.0%) | — / 1.97 | **5.97** / 6.51 | — / 78.3 | *(see 256K–1M: -41.8% to -71.0%)* |
+| [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md#untuned-baseline-vs-tuned-decode) *(untuned)* | New / Old | **9,447.2** / 9,031.0 (+4.6%) | 202.66 / 225.10 (-10.0%) | **1.88** / 1.97 | 6.93 / 6.51 | 78.3 / 78.3 | **36.88** / 37.44 (-1.5%) |
+| [**Qwen 3.8 Flash**](docs/benchmarks/models/qwen38-flash.md) | New / Old | **5,385.7** / 4,617.0 (+16.6%) | **131.09** / 128.31 (+2.2%) | **3.30** / 3.85 | **11.12** / 11.84 | 69.7 / 69.8 | **107.67** / 107.86 (-0.2%) |
+| [**NemoChonk Nano 95B**](docs/benchmarks/models/nemochonk-nano-95b.md) | New / Old | **5,101** / 4,511 (+13.1%) | **135.4** / 130.7 (+3.6%) | n/r | n/r | n/r *(2.00 / 2.19 tok/rnd)* | **58.4** / 59.6 (-2.0%) |
+| [**Inkling 2 Mini**](docs/benchmarks/models/inkling-2-mini.md) *(16K sweep)* | New / Old | **5,828.2** / 5,157.8 (+13.0%) | 148.65 / 150.00 (-0.9%)* | **2.81** / 3.18 | 46.64 / 46.64 | 73.4 / 73.4 | **21.14** / 23.84 (-11.3%) |
+| [**GLM-5.3 Flash**](docs/benchmarks/models/glm-53-flash.md) *(spec off)* | New / Old | **2,060.9** / 1,938.8 (+6.3%) | **54.37** / 54.27 (+0.2%) | **7.99** / 8.49 | **26.80** / 27.34 | - / - | 119.74 / 119.16 (+0.5%) |
+| [**Muse Glimmer 1.5 30B**](docs/benchmarks/models/muse-glimmer-15-30b.md) *(untuned)* | New / Old | **2,121.2** / 2,109.6 (+0.5%) | 47.39 / 47.57 (-0.4%) | **7.88** / 7.92 | 29.47 / 29.43 | - / - | **23.00** / 23.60 (-2.5%) |
+| [**DeepSeek-V4.1-Flash**](docs/benchmarks/models/deepseek-v41-flash.md) *(pre-PR #4)* | New / Old | 2,083 / 2,291 (-9.1%) | **83.4** / 81.4 (+2.5%) | n/r | n/r | 82.6 / 83.8 | 331 / 331 (0.0%) |
+
+*\*Inkling 2 Mini 16K sweep was recorded before decode-step tuning (`-0.9%` decode); after tuning, 16K decode reaches `+1.3%` over stock.*
+
+See the [**full benchmark index, 64K–1M scaling tables, and charts →**](docs/benchmarks/README.md)
 
 ### macOS App (Upstream oMLX)
 

@@ -6,8 +6,14 @@ Measured comparisons on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** c
 - **New:** **0MLX (`quicksilver-ai/omlx`)** installed via Quickpack (`qpk`) or Homebrew (`zeromlx`) on Quicksilver's `libquicksilver.dylib` drop-in `mlx` runtime (`0.33.0+quicksilver.1`), with **zero native `_ext` C++ builds** (all custom kernels ported to `mx.fast.metal_kernel`)
 
 > [!IMPORTANT]
-> **What to expect on models without per-model tuning:**
-> Models running out of the box on 0MLX / Quicksilver without per-model decode tuning are typically **faster on prefill** and **use less memory** (especially at long context, where peak memory drops by **15–71%**), with **slightly slower decode** (`~0.4%` to `~10%` slower before decode-order or kernel tuning — see [Muse Glimmer 1.5 30B](models/muse-glimmer-15-30b.md), [Inkling 2 Mini](models/inkling-2-mini.md) at 512K–1M / pre-tuning 16K, and [Qwen4 35B A3B](models/qwen4-35b-a3b.md) untuned vs tuned). Once a model gets targeted decode scheduling or kernel tuning, decode matches or exceeds stock oMLX + native `_ext` as well.
+> **What to expect on models without per-model tuning (and where 0MLX is slower):**
+> Models running out of the box on 0MLX / Quicksilver without per-model decode tuning are typically **faster on prefill** and **use less memory** (especially at long context, where peak memory drops by **15–71%**), with **slightly slower decode** (`~0.4%` to `~10%` slower before decode-order or kernel tuning).
+>
+> **Measured cases where 0MLX is slower (or uses slightly more memory) than Stock oMLX + native `_ext`:**
+> - **Untuned decode:** [Qwen4 35B A3B](models/qwen4-35b-a3b.md#untuned-baseline-vs-tuned-decode) before decode-order tuning (`-10.0%` decode, `202.66` vs `225.10 tok/s`, `+6.4%` wall time; flipped to `+7.0%` decode after tuning), [Inkling 2 Mini](models/inkling-2-mini.md) at 16K pre-tuning (`-0.9%`, improved to `+1.3%` after tuning) and at 512K/1M (`-0.6%` / `-0.7%` decode), and [Muse Glimmer 1.5 30B](models/muse-glimmer-15-30b.md) at 16K (`-0.4%` decode, `47.39` vs `47.57 tok/s`).
+> - **Muse Glimmer 1.5 30B @ 256K prefill:** `-1.2%` slower prefill (`1,454.8` vs `1,472.0 tok/s`, TTFT `166.56 s` vs `164.62 s`), while using `-18.0%` less memory and `+0.5%` faster decode.
+> - **DeepSeek-V4.1-Flash pre-PR #4 prefill:** `-9.1%` slower prefill (`2,083` vs `2,291 tok/s`) prior to merging the zero-ext `packed_sparse_attention` Metal kernel port (post-port A/B re-run pending).
+> - **GLM-5.3 Flash 16K peak memory:** `+0.5%` (`+0.58 GiB`, `119.74` vs `119.16 GiB`) with `spec off` and `+0.4%` (`+0.52 GiB`, `123.74` vs `123.22 GiB`) with `dspark`.
 
 ---
 
