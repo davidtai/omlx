@@ -598,7 +598,10 @@ def test_missing_calibration_corpus_names_file_and_source(monkeypatch):
 
 def test_release_omlx_workflow_and_scripts_contract():
     """Verify release-omlx.yml is check/rehearse-only (no signing key in CI) and pins actions."""
-    pinned_key = "7b1855a75b5fce05ee98f6effcc7746973a9a70f287806249dbd0a70ec69d97f"
+    pinned_ed25519_key = (
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzOYXa9xiLVIIrMg7TVTrf6qOQjgP+sOxoWqZ8Ovc/u"
+    )
+    legacy_rsa_sha256 = "7b1855a75b5fce05ee98f6effcc7746973a9a70f287806249dbd0a70ec69d97f"
     install_script = REPO_ROOT / "scripts" / "ci" / "install-pinned-qpk.sh"
     workflow_path = REPO_ROOT / ".github" / "workflows" / "release-omlx.yml"
 
@@ -607,9 +610,15 @@ def test_release_omlx_workflow_and_scripts_contract():
     assert (st.st_mode & 0o111) != 0, f"{install_script} must be executable"
 
     install_text = install_script.read_text(encoding="utf-8")
-    assert pinned_key in install_text
+    assert pinned_ed25519_key in install_text
+    assert 'PINNED_PRINCIPAL="quicksilver-ai"' in install_text
+    assert 'PINNED_NAMESPACE="qpk-release"' in install_text
+    assert "ssh-keygen -Y verify" in install_text
     assert 'DEFAULT_QPK_VERSION="0.7.0"' in install_text
     assert "[test-key]" in install_text
+    assert legacy_rsa_sha256 not in install_text
+    assert "openssl " not in install_text
+    assert "release.pub" not in install_text.replace("never trusts\n#      release.pub", "")
 
     wf_text = workflow_path.read_text(encoding="utf-8")
     wf = yaml.safe_load(wf_text)
