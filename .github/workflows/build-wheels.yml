@@ -19,6 +19,9 @@ concurrency:
 
 jobs:
   build-wheels:
+    # Upstream PyPI/stock-MLX wheel builder; quicksilver-ai/omlx publishes signed
+    # Quickpack closures via release-omlx.yml instead.
+    if: github.repository == 'jundot/omlx'
     runs-on: macos-26
     env:
       # Compile the separate NAX library with SDK 26.5; ordinary kernels
@@ -109,7 +112,7 @@ jobs:
           if-no-files-found: error
 
   attach-to-release:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && github.repository == 'jundot/omlx'
     needs: build-wheels
     runs-on: ubuntu-latest
     permissions:
