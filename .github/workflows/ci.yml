@@ -78,7 +78,7 @@ jobs:
           test "$(code -H 'Authorization: Bearer ci-smoke-key' http://127.0.0.1:18765/v1/models)" = 200
           test "$(code http://127.0.0.1:18765/admin)" = 404
           test "$(code -H 'Accept: text/html' http://127.0.0.1:18765/admin/api/global-settings)" = 401
-          grep -q "omlx_web is not installed" "$RUNNER_TEMP/serve.log"
+          grep -q "Web UI: not included in this API-only install" "$RUNNER_TEMP/serve.log"
           kill "$server_pid"
 
       - name: Upload test results

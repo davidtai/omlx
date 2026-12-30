@@ -896,7 +896,10 @@ def _load_web_ui():
         logger.info("Headless mode: serving the API without the web UI")
         return None
     if importlib.util.find_spec("omlx_web") is None:
-        logger.warning("Web UI package omlx_web is not installed; serving the API only")
+        logger.info(
+            "Web UI: not included in this API-only install "
+            "(install via Homebrew quicksilver-ai/tap/zeromlx for the /admin web UI)"
+        )
         return None
     return importlib.import_module("omlx_web")
 
