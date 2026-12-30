@@ -324,11 +324,31 @@ def test_package_script_includes_omlx_web_and_excludes_non_serving_trees(tmp_pat
         "packages/omlx/bin/0mlx",
         "omlx/_version.py",
         "apps/omlx-web/omlx_web/__init__.py",
+        "apps/omlx-web/omlx_web/THIRD-PARTY-LICENSES.txt",
         "apps/omlx-web/omlx_web/templates/dashboard.html",
         "apps/omlx-web/omlx_web/static/css/tailwind.css",
         "apps/omlx-web/omlx_web/static/js/highlight.min.js",
     ):
         assert required in names, f"missing {required} from Quickpack archive"
+    with tarfile.open(out, "r:gz") as tf:
+        lic_fh = tf.extractfile("apps/omlx-web/omlx_web/THIRD-PARTY-LICENSES.txt")
+        assert lic_fh is not None
+        lic_text = lic_fh.read().decode("utf-8")
+    for comp in (
+        "Alpine.js",
+        "Lucide",
+        "Marked",
+        "marked-highlight",
+        "Highlight.js",
+        "KaTeX",
+        "Gridstack",
+        "DOMPurify",
+        "Tailwind CSS",
+        "Inter Font",
+        "Noto Sans",
+        "SIL OPEN FONT LICENSE",
+    ):
+        assert comp in lic_text, f"missing {comp} in THIRD-PARTY-LICENSES.txt"
     assert not any(n.startswith("apps/omlx-web/tests/") for n in names)
     assert not any(n.startswith("apps/omlx-mac/") for n in names)
     assert not any(n.startswith("tests/") for n in names)
