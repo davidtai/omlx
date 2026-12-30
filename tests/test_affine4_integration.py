@@ -93,8 +93,10 @@ def _append_zeros(inputs, cache):
 
 
 def _three_row_batch(model, length, leavers, steps):
+    # The shared padding that a leave cuts off is a multiple of 32 keys. The attention
+    # kernel splits the keys over 32 simdgroups, so each key stays in its simdgroup.
     lengths = [
-        length if row == leavers[0] else length - 16 - 8 * row for row in range(3)
+        length if row == leavers[0] else length - 32 - 32 * row for row in range(3)
     ]
     layers = [
         BatchAffine8KVCache.merge(
@@ -180,7 +182,7 @@ def test_a_row_leaving_a_packed_batch_changes_no_row(scheduler, leaver):
         rows = [[r for r in responses if r.uid == uid] for uid in range(3)]
         return batch, rows
 
-    with mx.stream(mx.cpu):
+    with mx.stream(mx.gpu):
         whole, expected = decode(100)
         batch, rows = decode(3)
         expected[leaver] = expected[leaver][:3]

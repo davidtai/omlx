@@ -12042,6 +12042,16 @@ class TestLayerFisherReferences:
         )
         assert out.shape == (1, 1, 64)
 
+    @pytest.mark.parametrize("package", ["attention", "quant_matmul"])
+    def test_ported_kernels_are_off_only_while_measuring(self, package):
+        kernels = importlib.import_module(f"omlx.custom_kernels.{package}.fast")
+        ported = kernels.ported_kernels()
+        available = {name for name in ported if kernels.has_kernel(name)}
+        assert available
+        with oq_sensitivity._differentiable(nn.Linear(4, 4)):
+            assert not any(kernels.has_kernel(name) for name in ported)
+        assert {name for name in ported if kernels.has_kernel(name)} == available
+
     def test_recorded_layer_inputs_do_not_see_later_appends(self):
         blocks = ResidualBlocks(1e-6)
         args, _ = oq_sensitivity._copied((blocks,), {})
