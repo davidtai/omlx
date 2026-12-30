@@ -378,7 +378,11 @@ if not purelib or not os.path.isdir(purelib):
     raise SystemExit(1)
 
 pth_path = os.path.join(purelib, "_omlx_qpk_tree.pth")
-want = pkg_root + "\n"
+entries = [pkg_root]
+web_root = os.path.join(pkg_root, "apps", "omlx-web")
+if os.path.isdir(os.path.join(web_root, "omlx_web")):
+    entries.append(web_root)
+want = "\n".join(entries) + "\n"
 current = None
 if os.path.isfile(pth_path):
     try:

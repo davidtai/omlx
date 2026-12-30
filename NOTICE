@@ -18,3 +18,13 @@ This product includes tokenizer and processor modules vendored from:
   omlx/patches/_pinned_tokenizers/{encoding_ernie,decoding_ernie,tokenization_ernie}.py
   (tokenization_ernie.py modified to preserve tokenizer_file without setting
   trust_remote_code).
+
+This product bundles offline web UI assets under apps/omlx-web/omlx_web/static/
+under their respective permissive licenses:
+- Alpine.js v3.14.8 (MIT License)
+- Lucide v0.453.0 (ISC License)
+- Marked v12.0.0 & marked-highlight v2.0.6 (MIT License)
+- Highlight.js v11.9.0 & GitHub themes (BSD-3-Clause License)
+- KaTeX v0.16.9 & KaTeX fonts (MIT License)
+- Gridstack v13.3.0 (MIT License)
+- Inter & Noto Sans (JP, KR, SC, TC) web fonts (SIL Open Font License 1.1)

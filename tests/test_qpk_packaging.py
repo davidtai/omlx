@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import stat
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -66,9 +68,24 @@ def test_quickpack_manifest_contract():
     assert pkg["version"] == m.group(1)
 
     assert data["bin"] == {"0mlx": "bin/0mlx"}
-    # Zero waivers policy: no security.waive or licenses.waive entries.
-    assert "security" not in data
-    assert "waive" not in raw_text
+    # Zero license waivers; security waivers are strictly limited to exact
+    # SHA-256-pinned offline web UI JS files verified against files on disk.
+    assert "licenses" not in data
+    waivers = data.get("security", {}).get("waive", [])
+    expected_waived_paths = {
+        "apps/omlx-web/omlx_web/static/js/cluster.js",
+        "apps/omlx-web/omlx_web/static/js/dashboard.js",
+        "apps/omlx-web/omlx_web/static/js/highlight.min.js",
+        "apps/omlx-web/omlx_web/static/js/hljs-bash.min.js",
+    }
+    assert {w["path"] for w in waivers} == expected_waived_paths
+    assert len(waivers) == len(expected_waived_paths)
+    for w in waivers:
+        target = REPO_ROOT / w["path"]
+        assert target.is_file(), f"waived file missing: {target}"
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        assert w["sha256"] == digest, f"waiver sha256 mismatch for {w['path']}"
+        assert isinstance(w.get("reason"), str) and w["reason"].strip()
 
 
 def test_launcher_is_regular_executable_file():
@@ -287,6 +304,59 @@ def test_package_script_fails_closed_on_bad_ref(tmp_path):
     )
     assert r.returncode != 0
     assert not out.exists()
+
+
+def test_package_script_includes_omlx_web_and_excludes_non_serving_trees(tmp_path):
+    out = tmp_path / "omlx-test-source.tar.gz"
+    r = subprocess.run(
+        [str(PACKAGE_SCRIPT_PATH), str(out), "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    with tarfile.open(out, "r:gz") as tf:
+        names = set(tf.getnames())
+    for required in (
+        "LICENSE",
+        "NOTICE",
+        "packages/omlx/quickpack.yaml",
+        "packages/omlx/bin/0mlx",
+        "omlx/_version.py",
+        "apps/omlx-web/omlx_web/__init__.py",
+        "apps/omlx-web/omlx_web/templates/dashboard.html",
+        "apps/omlx-web/omlx_web/static/css/tailwind.css",
+        "apps/omlx-web/omlx_web/static/js/highlight.min.js",
+    ):
+        assert required in names, f"missing {required} from Quickpack archive"
+    assert not any(n.startswith("apps/omlx-web/tests/") for n in names)
+    assert not any(n.startswith("apps/omlx-mac/") for n in names)
+    assert not any(n.startswith("tests/") for n in names)
+
+
+def test_launcher_registers_omlx_web_in_pth_when_present(tmp_path):
+    pkg_root, launcher, venv_dir, _ = _make_staged_launcher_tree(
+        tmp_path,
+        (
+            "import subprocess, sys, omlx_web\n"
+            "def main():\n"
+            "    child = subprocess.check_output(\n"
+            "        [sys.executable, '-c', 'import omlx_web; print(omlx_web.MARKER)'],\n"
+            "        text=True,\n"
+            "    ).strip()\n"
+            "    print(f'WEB:{omlx_web.MARKER}:{child}')\n"
+        ),
+    )
+    web_pkg = pkg_root / "apps" / "omlx-web" / "omlx_web"
+    web_pkg.mkdir(parents=True)
+    (web_pkg / "__init__.py").write_text("MARKER = 'OMLX_WEB_OK'\n", encoding="utf-8")
+
+    env = os.environ.copy()
+    env["ZEROMLX_PYTHON"] = os.path.realpath(str(venv_dir / "bin" / "python"))
+    env["ZEROMLX_VENV_DIR"] = str(venv_dir)
+    r = subprocess.run([str(launcher)], env=env, capture_output=True, text=True, timeout=15)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "WEB:OMLX_WEB_OK:OMLX_WEB_OK"
 
 
 def test_launcher_writes_nothing_into_readonly_pkg_root(tmp_path):
