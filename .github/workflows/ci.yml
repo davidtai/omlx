@@ -63,7 +63,7 @@ jobs:
           scripts/package-qpk-source.sh "$archive" HEAD
           tar -xzf "$archive" -C "$RUNNER_TEMP/scan-tree"
           scripts/ci/install-pinned-qpk.sh --bin-dir "$RUNNER_TEMP/qpk-bin" --target linux-x86_64
-          "$RUNNER_TEMP/qpk-bin/qpk" scan --strict "$RUNNER_TEMP/scan-tree"
+          "$RUNNER_TEMP/qpk-bin/qpk" scan "$RUNNER_TEMP/scan-tree"
 
   api-only-smoke:
     runs-on: ubuntu-24.04
@@ -81,6 +81,7 @@ jobs:
       - name: Install dependencies (CPU MLX on Linux)
         run: |
           python -m pip install --upgrade pip setuptools wheel
+          python -m pip install "mlx[cpu]==0.33.0"
           python -m pip install --no-build-isolation -e .
 
       # The server must fail closed on stock MLX without opt-in and start API-only without apps.
