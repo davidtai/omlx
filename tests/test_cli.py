@@ -144,6 +144,10 @@ class TestCLIHelp:
 class TestLifecycleCommand:
     """Tests for managed background server lifecycle commands."""
 
+    @pytest.fixture(autouse=True)
+    def _allow_stock_mlx_in_unit_tests(self, monkeypatch):
+        monkeypatch.setenv("ZEROMLX_ALLOW_STOCK_MLX", "1")
+
     @staticmethod
     def _args(command, **overrides):
         values = {"command": command, "timeout": 1.0, "no_wait": False}
@@ -1206,6 +1210,10 @@ class TestLaunchArgvParsing:
 class TestServeCommandFunctions:
     """Tests for serve command function."""
 
+    @pytest.fixture(autouse=True)
+    def _allow_stock_mlx_in_unit_tests(self, monkeypatch):
+        monkeypatch.setenv("ZEROMLX_ALLOW_STOCK_MLX", "1")
+
     @staticmethod
     def _make_serve_args(tmp_path, host="127.0.0.1", port=8000, **overrides):
         defaults = {
@@ -1559,6 +1567,7 @@ class TestServeCommandFunctions:
 
         fake_mlx = ModuleType("mlx")
         fake_mlx_core = ModuleType("mlx.core")
+        fake_mlx_core.__version__ = "0.33.0+quicksilver"
         fake_mlx_core.device_info = lambda: {"memory_size": 0}
         fake_mlx_core.set_cache_limit = MagicMock()
         fake_mlx.core = fake_mlx_core
@@ -1641,6 +1650,7 @@ class TestServeCommandFunctions:
         monkeypatch.setattr(omlx, "server", fake_server, raising=False)
         fake_mlx = ModuleType("mlx")
         fake_mlx_core = ModuleType("mlx.core")
+        fake_mlx_core.__version__ = "0.33.0+quicksilver"
         fake_mlx_core.device_info = lambda: {"memory_size": 0}
         fake_mlx_core.set_cache_limit = MagicMock()
         fake_mlx.core = fake_mlx_core

@@ -255,6 +255,11 @@ def serve_command(args):
 
     from ._version import __version__
     from . import process_title
+    from .backend_guard import (
+        QuicksilverBackendRequiredError,
+        is_quicksilver_mlx,
+        require_quicksilver_backend,
+    )
     from .integrations.base import bracket_host
     from .settings import (
         GRACEFUL_SHUTDOWN_TIMEOUT_S,
@@ -269,6 +274,14 @@ def serve_command(args):
         is_console_handler,
     )
 
+    try:
+        mlx_ver = require_quicksilver_backend(
+            allow_stock_mlx=bool(getattr(args, "allow_stock_mlx", False))
+        )
+    except QuicksilverBackendRequiredError as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
+
     process_title.set_process_title()
 
     try:
@@ -276,15 +289,22 @@ def serve_command(args):
     except ImportError:
         build_number = None
 
-    # Print version banner
+    backend_label = (
+        f"Quicksilver (mlx {mlx_ver})"
+        if is_quicksilver_mlx(mlx_ver)
+        else f"stock MLX ({mlx_ver or 'unknown'}, explicit opt-in)"
+    )
+
+    # Print version banner (flush so redirected/piped logs show the backend line immediately)
     print("\033[33moMLX - LLM inference, optimized for your Mac\033[0m")
-    print("\033[33m├─ https://github.com/jundot/omlx\033[0m")
+    print("\033[33m├─ https://github.com/quicksilver-ai/omlx\033[0m")
+    print(f"\033[33m├─ Backend: {backend_label}\033[0m")
     if build_number:
         print(f"\033[33m├─ Version: {__version__}\033[0m")
         print(f"\033[33m└─ Build: {build_number}\033[0m")
     else:
         print(f"\033[33m└─ Version: {__version__}\033[0m")
-    print()
+    print(flush=True)
 
     # Initialize global settings first (to get log_level from file if not specified)
     settings = init_settings(base_path=args.base_path, cli_args=args)
@@ -983,9 +1003,19 @@ def _run_brew_services(command: str) -> int:
 
 def lifecycle_command(args) -> int:
     """Run background lifecycle commands for the current installation."""
+    from .backend_guard import (
+        QuicksilverBackendRequiredError,
+        require_quicksilver_backend,
+    )
     from .utils.install import is_app_bundle, is_homebrew
 
     command = args.command
+    if command in {"start", "restart"}:
+        try:
+            require_quicksilver_backend(allow_stock_mlx=False)
+        except QuicksilverBackendRequiredError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     timeout = getattr(args, "timeout", 60.0)
     no_wait = getattr(args, "no_wait", False)
 
@@ -1581,6 +1611,11 @@ Example directory structure:
         action="store_true",
         help="Serve the inference and admin APIs without the web UI. "
         "Not saved to settings; same as OMLX_HEADLESS=1",
+    )
+    serve_parser.add_argument(
+        "--allow-stock-mlx",
+        action="store_true",
+        help="Explicitly allow running on stock Apple MLX instead of Quicksilver",
     )
 
     # Launch command

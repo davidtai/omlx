@@ -1929,6 +1929,16 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--ring-connections-per-ip cannot exceed 32")
     if not args.tuning_reason or len(args.tuning_reason) > 1000:
         raise SystemExit("--tuning-reason is invalid")
+    from omlx.backend_guard import (
+        QuicksilverBackendRequiredError,
+        require_quicksilver_backend,
+    )
+
+    try:
+        require_quicksilver_backend()
+    except QuicksilverBackendRequiredError as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return 1
     try:
         return run_worker(args)
     except Exception as exc:

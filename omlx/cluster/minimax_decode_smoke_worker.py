@@ -80,6 +80,9 @@ class _DecodeBatch:
 
 def main() -> int:
     try:
+        from omlx.backend_guard import require_quicksilver_backend
+
+        require_quicksilver_backend()
         import mlx.core as mx
         from mlx_lm.utils import _get_classes
 

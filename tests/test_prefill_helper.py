@@ -997,6 +997,7 @@ class _FakeLauncher:
     def remote_info(self, target, host=None):
         return {
             "version": self.version,
+            "mlx_version": "0.33.0+quicksilver.1",
             "budget": self.budget,
             "device": "Apple M5 Max",
         }
@@ -1306,7 +1307,11 @@ def test_manager_retries_a_helper_without_its_gpus_for_now(
 ):
     monkeypatch.setattr(manager_module, "_RETRY_DELAYS_S", (0.05,))
     fake = _FakeLauncher(None)
-    info = {"version": launcher_version(), **busy}
+    info = {
+        "version": launcher_version(),
+        "mlx_version": "0.33.0+quicksilver.1",
+        **busy,
+    }
     monkeypatch.setattr(fake, "remote_info", lambda target, host=None: info)
     manager = _manager(fake, [], tmp_path / "speeds.json")
     manager.configure("node-1", 2)

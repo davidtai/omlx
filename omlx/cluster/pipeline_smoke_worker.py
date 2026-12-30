@@ -33,6 +33,9 @@ def _smoke_assignments(world_size: int) -> tuple[PipelineAssignment, ...]:
 
 def main() -> int:
     try:
+        from omlx.backend_guard import require_quicksilver_backend
+
+        require_quicksilver_backend()
         from omlx._torch_stub import install as install_torch_stub
 
         install_torch_stub()

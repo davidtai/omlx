@@ -95,6 +95,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--rank must be non-negative")
     if not args.stdio:
         parser.error("no worker transport selected")
+    from omlx.backend_guard import (
+        QuicksilverBackendRequiredError,
+        require_quicksilver_backend,
+    )
+
+    try:
+        require_quicksilver_backend()
+    except QuicksilverBackendRequiredError as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return 1
     return run_stdio_worker(rank=args.rank, plan_hash=args.plan_hash)
 
 
