@@ -7,11 +7,13 @@
 #
 # Packs ONLY the serving runtime closure required by packages/omlx/quickpack.yaml
 # (subdir: packages/omlx):
-#   LICENSE, NOTICE, pyproject.toml, setup.py, packages/omlx/, and omlx/
-# Excludes non-serving trees (tests/, apps/, docs/, README*.md, Formula/, .github/)
-# and large offline eval/benchmark/quantization data files (omlx/eval/data/,
-# omlx/admin/bench_corpora/, omlx/oq*_calibration_data.json), which remain intact
-# in the full repository and Homebrew distributions.
+#   LICENSE, NOTICE, pyproject.toml, setup.py, packages/omlx/, omlx/, and
+#   apps/omlx-web/omlx_web/ (offline /admin web UI, fonts, and JS/CSS assets).
+# Excludes non-serving trees (tests/, apps/omlx-mac/, apps/omlx-web/tests/, docs/,
+# README*.md, Formula/, .github/) and large offline eval/benchmark/quantization
+# data files (omlx/eval/data/, omlx/admin/bench_corpora/,
+# omlx/oq*_calibration_data.json), which remain intact in the full repository and
+# Homebrew distributions.
 set -euo pipefail
 
 REPO_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)"
@@ -45,6 +47,7 @@ git -C "$REPO_ROOT" archive \
     setup.py \
     packages/omlx \
     omlx \
+    apps/omlx-web/omlx_web \
     ':(exclude)omlx/eval/data' \
     ':(exclude)omlx/admin/bench_corpora' \
     ':(exclude)omlx/oq_calibration_data.json' \

@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import stat
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -66,9 +68,24 @@ def test_quickpack_manifest_contract():
     assert pkg["version"] == m.group(1)
 
     assert data["bin"] == {"0mlx": "bin/0mlx"}
-    # Zero waivers policy: no security.waive or licenses.waive entries.
-    assert "security" not in data
-    assert "waive" not in raw_text
+    # Zero license waivers; security waivers are strictly limited to exact
+    # SHA-256-pinned offline web UI JS files verified against files on disk.
+    assert "licenses" not in data
+    waivers = data.get("security", {}).get("waive", [])
+    expected_waived_paths = {
+        "apps/omlx-web/omlx_web/static/js/cluster.js",
+        "apps/omlx-web/omlx_web/static/js/dashboard.js",
+        "apps/omlx-web/omlx_web/static/js/highlight.min.js",
+        "apps/omlx-web/omlx_web/static/js/hljs-bash.min.js",
+    }
+    assert {w["path"] for w in waivers} == expected_waived_paths
+    assert len(waivers) == len(expected_waived_paths)
+    for w in waivers:
+        target = REPO_ROOT / w["path"]
+        assert target.is_file(), f"waived file missing: {target}"
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        assert w["sha256"] == digest, f"waiver sha256 mismatch for {w['path']}"
+        assert isinstance(w.get("reason"), str) and w["reason"].strip()
 
 
 def test_launcher_is_regular_executable_file():
@@ -287,6 +304,79 @@ def test_package_script_fails_closed_on_bad_ref(tmp_path):
     )
     assert r.returncode != 0
     assert not out.exists()
+
+
+def test_package_script_includes_omlx_web_and_excludes_non_serving_trees(tmp_path):
+    out = tmp_path / "omlx-test-source.tar.gz"
+    r = subprocess.run(
+        [str(PACKAGE_SCRIPT_PATH), str(out), "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    with tarfile.open(out, "r:gz") as tf:
+        names = set(tf.getnames())
+    for required in (
+        "LICENSE",
+        "NOTICE",
+        "packages/omlx/quickpack.yaml",
+        "packages/omlx/bin/0mlx",
+        "omlx/_version.py",
+        "apps/omlx-web/omlx_web/__init__.py",
+        "apps/omlx-web/omlx_web/THIRD-PARTY-LICENSES.txt",
+        "apps/omlx-web/omlx_web/templates/dashboard.html",
+        "apps/omlx-web/omlx_web/static/css/tailwind.css",
+        "apps/omlx-web/omlx_web/static/js/highlight.min.js",
+    ):
+        assert required in names, f"missing {required} from Quickpack archive"
+    with tarfile.open(out, "r:gz") as tf:
+        lic_fh = tf.extractfile("apps/omlx-web/omlx_web/THIRD-PARTY-LICENSES.txt")
+        assert lic_fh is not None
+        lic_text = lic_fh.read().decode("utf-8")
+    for comp in (
+        "Alpine.js",
+        "Lucide",
+        "Marked",
+        "marked-highlight",
+        "Highlight.js",
+        "KaTeX",
+        "Gridstack",
+        "DOMPurify",
+        "Tailwind CSS",
+        "Inter Font",
+        "Noto Sans",
+        "SIL OPEN FONT LICENSE",
+    ):
+        assert comp in lic_text, f"missing {comp} in THIRD-PARTY-LICENSES.txt"
+    assert not any(n.startswith("apps/omlx-web/tests/") for n in names)
+    assert not any(n.startswith("apps/omlx-mac/") for n in names)
+    assert not any(n.startswith("tests/") for n in names)
+
+
+def test_launcher_registers_omlx_web_in_pth_when_present(tmp_path):
+    pkg_root, launcher, venv_dir, _ = _make_staged_launcher_tree(
+        tmp_path,
+        (
+            "import subprocess, sys, omlx_web\n"
+            "def main():\n"
+            "    child = subprocess.check_output(\n"
+            "        [sys.executable, '-c', 'import omlx_web; print(omlx_web.MARKER)'],\n"
+            "        text=True,\n"
+            "    ).strip()\n"
+            "    print(f'WEB:{omlx_web.MARKER}:{child}')\n"
+        ),
+    )
+    web_pkg = pkg_root / "apps" / "omlx-web" / "omlx_web"
+    web_pkg.mkdir(parents=True)
+    (web_pkg / "__init__.py").write_text("MARKER = 'OMLX_WEB_OK'\n", encoding="utf-8")
+
+    env = os.environ.copy()
+    env["ZEROMLX_PYTHON"] = os.path.realpath(str(venv_dir / "bin" / "python"))
+    env["ZEROMLX_VENV_DIR"] = str(venv_dir)
+    r = subprocess.run([str(launcher)], env=env, capture_output=True, text=True, timeout=15)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "WEB:OMLX_WEB_OK:OMLX_WEB_OK"
 
 
 def test_launcher_writes_nothing_into_readonly_pkg_root(tmp_path):
@@ -597,52 +687,53 @@ def test_missing_calibration_corpus_names_file_and_source(monkeypatch):
 
 
 def test_release_omlx_workflow_and_scripts_contract():
-    """Verify the signed Quickpack release workflow and helpers match release-qpk.yml invariants."""
-    pinned_key = "7b1855a75b5fce05ee98f6effcc7746973a9a70f287806249dbd0a70ec69d97f"
-    fetch_script = REPO_ROOT / "scripts" / "ci" / "fetch-release-tag.sh"
+    """Verify release-omlx.yml is check/rehearse-only (no signing key in CI) and pins actions."""
+    pinned_ed25519_key = (
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzOYXa9xiLVIIrMg7TVTrf6qOQjgP+sOxoWqZ8Ovc/u"
+    )
+    legacy_rsa_sha256 = "7b1855a75b5fce05ee98f6effcc7746973a9a70f287806249dbd0a70ec69d97f"
     install_script = REPO_ROOT / "scripts" / "ci" / "install-pinned-qpk.sh"
     workflow_path = REPO_ROOT / ".github" / "workflows" / "release-omlx.yml"
 
-    for script in (fetch_script, install_script):
-        st = os.lstat(script)
-        assert stat.S_ISREG(st.st_mode), f"{script} must be a regular file"
-        assert (st.st_mode & 0o111) != 0, f"{script} must be executable"
+    st = os.lstat(install_script)
+    assert stat.S_ISREG(st.st_mode), f"{install_script} must be a regular file"
+    assert (st.st_mode & 0o111) != 0, f"{install_script} must be executable"
 
     install_text = install_script.read_text(encoding="utf-8")
-    assert pinned_key in install_text
+    assert pinned_ed25519_key in install_text
+    assert 'PINNED_PRINCIPAL="quicksilver-ai"' in install_text
+    assert 'PINNED_NAMESPACE="qpk-release"' in install_text
+    assert "ssh-keygen -Y verify" in install_text
     assert 'DEFAULT_QPK_VERSION="0.7.0"' in install_text
     assert "[test-key]" in install_text
-
-    fetch_text = fetch_script.read_text(encoding="utf-8")
-    assert "-----BEGIN SSH SIGNATURE-----" in fetch_text
-    assert ".verification.verified" in fetch_text
+    assert legacy_rsa_sha256 not in install_text
+    assert "openssl " not in install_text
+    assert "release.pub" not in install_text.replace("never trusts\n#      release.pub", "")
 
     wf_text = workflow_path.read_text(encoding="utf-8")
     wf = yaml.safe_load(wf_text)
     assert wf["on"]["push"]["tags"] == ["omlx-v*"]
     assert wf["on"]["workflow_dispatch"] == {}
+    assert wf["permissions"] == {"contents": "read"}
+
+    # No private signing keys, no qpk-release environment, and no publish job in CI.
+    assert set(wf["jobs"].keys()) == {"stage"}
+    assert "QPK_SIGNING_KEY_PEM" not in wf_text
+    assert "qpk-release" not in wf_text
+    assert "contents: write" not in wf_text
 
     stage_runs = "\n".join(s.get("run", "") for s in wf["jobs"]["stage"]["steps"])
     assert "--noconftest" in stage_runs
     assert "pytest==" in stage_runs and "PyYAML==" in stage_runs
+    assert 'qpk" publish --check --no-sign' in stage_runs
+    assert 'qpk" publish --apply' not in stage_runs
+    assert "--package omlx" in stage_runs
 
     # Every third-party action in release-omlx.yml must be pinned to a 40-hex commit SHA.
     uses_refs = re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)", wf_text, re.MULTILINE)
     assert uses_refs, "expected action references in release-omlx.yml"
     for ref in uses_refs:
         assert re.search(r"@[0-9a-f]{40}$", ref), f"action not SHA-pinned: {ref}"
-
-    publish_job = wf["jobs"]["publish"]
-    assert publish_job["environment"] == "qpk-release"
-    assert "quicksilver-ai/omlx" in publish_job["if"]
-    assert "refs/tags/omlx-v" in publish_job["if"]
-    assert publish_job["permissions"] == {"contents": "write"}
-
-    publish_runs = "\n".join(s.get("run", "") for s in publish_job["steps"])
-    assert "scripts/ci/fetch-release-tag.sh" in publish_runs
-    assert 'qpk" publish --apply --yes' in publish_runs
-    assert "--package omlx" in publish_runs
-    assert pinned_key in publish_runs
 
 
 def test_upstream_release_workflows_do_not_run_on_quicksilver_fork():

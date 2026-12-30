@@ -256,7 +256,7 @@ include = ["omlx*"]
     "oqe_refine_calibration_data.json",
 ]
 "omlx.admin" = ["bench_corpora/*"]
-"omlx_web" = ["templates/**/*.html", "static/**/*", "i18n/*.json"]
+"omlx_web" = ["THIRD-PARTY-LICENSES.txt", "templates/**/*.html", "static/**/*", "i18n/*.json"]
 "omlx.eval" = ["data/*.jsonl"]
 "omlx.patches.deepseek_v41" = ["LICENSE"]
 "omlx.patches.minicpm5_moe" = ["vendor/LICENSE"]
