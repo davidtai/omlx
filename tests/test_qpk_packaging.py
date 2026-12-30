@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import stat
@@ -68,24 +67,11 @@ def test_quickpack_manifest_contract():
     assert pkg["version"] == m.group(1)
 
     assert data["bin"] == {"0mlx": "bin/0mlx"}
-    # Zero license waivers; security waivers are strictly limited to exact
-    # SHA-256-pinned offline web UI JS files verified against files on disk.
+    # Zero waivers policy: no security.waive or licenses.waive entries so clean-HOME
+    # consumer installs pass qpk's paranoid scanner without any consumer waivers.
+    assert "security" not in data
     assert "licenses" not in data
-    waivers = data.get("security", {}).get("waive", [])
-    expected_waived_paths = {
-        "apps/omlx-web/omlx_web/static/js/cluster.js",
-        "apps/omlx-web/omlx_web/static/js/dashboard.js",
-        "apps/omlx-web/omlx_web/static/js/highlight.min.js",
-        "apps/omlx-web/omlx_web/static/js/hljs-bash.min.js",
-    }
-    assert {w["path"] for w in waivers} == expected_waived_paths
-    assert len(waivers) == len(expected_waived_paths)
-    for w in waivers:
-        target = REPO_ROOT / w["path"]
-        assert target.is_file(), f"waived file missing: {target}"
-        digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        assert w["sha256"] == digest, f"waiver sha256 mismatch for {w['path']}"
-        assert isinstance(w.get("reason"), str) and w["reason"].strip()
+    assert "waive" not in raw_text
 
 
 def test_launcher_is_regular_executable_file():
@@ -306,7 +292,7 @@ def test_package_script_fails_closed_on_bad_ref(tmp_path):
     assert not out.exists()
 
 
-def test_package_script_includes_omlx_web_and_excludes_non_serving_trees(tmp_path):
+def test_package_script_builds_api_only_closure_and_preserves_web_licenses(tmp_path):
     out = tmp_path / "omlx-test-source.tar.gz"
     r = subprocess.run(
         [str(PACKAGE_SCRIPT_PATH), str(out), "HEAD"],
@@ -323,17 +309,16 @@ def test_package_script_includes_omlx_web_and_excludes_non_serving_trees(tmp_pat
         "packages/omlx/quickpack.yaml",
         "packages/omlx/bin/0mlx",
         "omlx/_version.py",
-        "apps/omlx-web/omlx_web/__init__.py",
-        "apps/omlx-web/omlx_web/THIRD-PARTY-LICENSES.txt",
-        "apps/omlx-web/omlx_web/templates/dashboard.html",
-        "apps/omlx-web/omlx_web/static/css/tailwind.css",
-        "apps/omlx-web/omlx_web/static/js/highlight.min.js",
     ):
         assert required in names, f"missing {required} from Quickpack archive"
-    with tarfile.open(out, "r:gz") as tf:
-        lic_fh = tf.extractfile("apps/omlx-web/omlx_web/THIRD-PARTY-LICENSES.txt")
-        assert lic_fh is not None
-        lic_text = lic_fh.read().decode("utf-8")
+    # Quickpack package is API-only (zero scan waivers); apps/ stays in the repo for Homebrew.
+    assert not any(n.startswith("apps/") for n in names)
+    assert not any(n.startswith("tests/") for n in names)
+
+    # Full third-party web UI licenses remain intact in the repository for Homebrew.
+    web_lic = REPO_ROOT / "apps" / "omlx-web" / "omlx_web" / "THIRD-PARTY-LICENSES.txt"
+    assert web_lic.is_file()
+    lic_text = web_lic.read_text(encoding="utf-8")
     for comp in (
         "Alpine.js",
         "Lucide",
@@ -349,9 +334,13 @@ def test_package_script_includes_omlx_web_and_excludes_non_serving_trees(tmp_pat
         "SIL OPEN FONT LICENSE",
     ):
         assert comp in lic_text, f"missing {comp} in THIRD-PARTY-LICENSES.txt"
-    assert not any(n.startswith("apps/omlx-web/tests/") for n in names)
-    assert not any(n.startswith("apps/omlx-mac/") for n in names)
-    assert not any(n.startswith("tests/") for n in names)
+
+
+def test_api_only_web_ui_message_explains_homebrew_option():
+    server_src = (OMLX_DIR / "server.py").read_text(encoding="utf-8")
+    assert "Web UI: not included in this API-only install" in server_src
+    assert "quicksilver-ai/tap/zeromlx" in server_src
+    assert "omlx_web is not installed" not in server_src
 
 
 def test_launcher_registers_omlx_web_in_pth_when_present(tmp_path):

@@ -53,14 +53,14 @@ brew install quicksilver-ai/tap/qpk
 # curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
 
 # 2. Install 0MLX (provisions hash-pinned Python dependencies + prebuilt Quicksilver MLX wheel;
-#    resolves the scoped `omlx-v0.8.9` tag; omit `@^0.8.9` to install directly from `main`)
-qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.9
+#    resolves the signed `omlx-v0.8.10` Quickpack release)
+qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.10
 
 # 3. Serve any supported model directory on Quicksilver (libquicksilver.dylib)
 0mlx serve --model-dir ~/models
 ```
 
-Requires **qpk 0.7.0+**, Apple Silicon on **macOS 27.2+**, and Python 3.11–3.13 (`python@3.12` recommended). Dependencies are SHA-256 hash-pinned in `packages/omlx/qpk-requirements.txt` (and release wheel checksums are published with `SHA256SUMS.sig` on `quicksilver-ai/quicksilver`). No Zig toolchain or full Xcode install is required. On macOS older than 27.2, `ZEROMLX_ALLOW_STOCK_MLX=1` (the env var only, not `--allow-stock-mlx`) only helps with a user-installed stock Apple MLX, not with the shipped Quicksilver wheel (which refuses `<27.2` unconditionally). The core hash-pinned closure covers LLM/VLM serving and does not bundle optional `[audio]` (`spacy`, `misaki`, `en_core_web_sm` for Kokoro English TTS) or `[cluster]` (`zeroconf`) extras.
+Requires **qpk 0.7.0+**, Apple Silicon on **macOS 27.2+**, and Python 3.11–3.13 (`python@3.12` recommended). Dependencies are SHA-256 hash-pinned in `packages/omlx/qpk-requirements.txt` (and release wheel checksums are published with `SHA256SUMS.sig` on `quicksilver-ai/quicksilver`). No Zig toolchain or full Xcode install is required. The `qpk` package is **API-only** (`/v1/*`, `/health`, no `/admin` web UI); install via Homebrew (`quicksilver-ai/tap/zeromlx`) if you want the offline `/admin` and `/admin/chat` web UI. On macOS older than 27.2, `ZEROMLX_ALLOW_STOCK_MLX=1` (the env var only, not `--allow-stock-mlx`) only helps with a user-installed stock Apple MLX, not with the shipped Quicksilver wheel (which refuses `<27.2` unconditionally). The core hash-pinned closure covers LLM/VLM serving and does not bundle optional `[audio]` (`spacy`, `misaki`, `en_core_web_sm` for Kokoro English TTS) or `[cluster]` (`zeroconf`) extras.
 
 ### 2. Install 0MLX via Homebrew
 

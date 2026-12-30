@@ -1,25 +1,10 @@
 package:
   name: omlx
-  version: 0.8.9
+  version: 0.8.10
   publish: true
   kind: lib
   license: Apache-2.0
   description: "0MLX: LLM inference server for Apple Silicon, powered by Quicksilver"
-
-security:
-  waive:
-    - path: apps/omlx-web/omlx_web/static/js/cluster.js
-      sha256: "e34ba57758c51ffb27ac65c1284de13637a8e4120939e54f2aa1f5972004d2d9"
-      reason: "browser UI cudaGuideSteps() copy-paste Linux/Docker setup strings, never executed (6 text finding(s))"
-    - path: apps/omlx-web/omlx_web/static/js/dashboard.js
-      sha256: "192718483d13e48aaf244974cb57b0f2aee9f23e61a9f4a06105e98f29274b71"
-      reason: "browser UI memoryGuardWiredLimitCommand/recWiredCommand copy-paste sysctl strings, never executed (2 text finding(s))"
-    - path: apps/omlx-web/omlx_web/static/js/highlight.min.js
-      sha256: "837a6fa5b0c736b52bbde2b2b6190f305da3fc9ed41681db5321507057b5c846"
-      reason: "vendored Highlight.js v11.9.0 (BSD-3-Clause) shell shebang syntax-highlighting regex (1 text finding(s))"
-    - path: apps/omlx-web/omlx_web/static/js/hljs-bash.min.js
-      sha256: "fd9edcf3c6b2223b8987115f7799b1d1eec3000d045599cf4877c0f938ad8744"
-      reason: "vendored Highlight.js v11.9.0 (BSD-3-Clause) bash grammar shebang syntax-highlighting regex (1 text finding(s))"
 
 bin:
   0mlx: bin/0mlx
