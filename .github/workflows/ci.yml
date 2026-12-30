@@ -55,16 +55,15 @@ jobs:
         working-directory: apps/omlx-web/tests
         run: node --test
 
-      - name: Build Quickpack closure archive and run qpk publish --check
+      - name: Build Quickpack closure archive and run qpk security scan
         run: |
           pkg_ver=$(awk '/^  version: / {print $2; exit}' packages/omlx/quickpack.yaml)
-          mkdir -p "$RUNNER_TEMP/dist"
+          mkdir -p "$RUNNER_TEMP/dist" "$RUNNER_TEMP/scan-tree"
           archive="$RUNNER_TEMP/dist/omlx-${pkg_ver}-source.tar.gz"
           scripts/package-qpk-source.sh "$archive" HEAD
+          tar -xzf "$archive" -C "$RUNNER_TEMP/scan-tree"
           scripts/ci/install-pinned-qpk.sh --bin-dir "$RUNNER_TEMP/qpk-bin" --target linux-x86_64
-          "$RUNNER_TEMP/qpk-bin/qpk" publish --check --no-sign \
-            --package omlx \
-            --source-archive "$archive"
+          "$RUNNER_TEMP/qpk-bin/qpk" scan --strict "$RUNNER_TEMP/scan-tree"
 
   api-only-smoke:
     runs-on: ubuntu-24.04
@@ -96,7 +95,11 @@ jobs:
             cat "$RUNNER_TEMP/refuse.log" >&2
             exit 1
           fi
-          grep -q "ZEROMLX_ALLOW_STOCK_MLX" "$RUNNER_TEMP/refuse.log"
+          if ! grep -q "ZEROMLX_ALLOW_STOCK_MLX" "$RUNNER_TEMP/refuse.log"; then
+            echo "unexpected refusal output:" >&2
+            cat "$RUNNER_TEMP/refuse.log" >&2
+            exit 1
+          fi
 
           ZEROMLX_ALLOW_STOCK_MLX=1 OMLX_BASE_PATH="$RUNNER_TEMP/omlx" omlx serve \
             --model-dir "$RUNNER_TEMP/models" --port 18765 --api-key ci-smoke-key \
