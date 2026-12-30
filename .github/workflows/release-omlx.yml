@@ -1,7 +1,7 @@
 name: Release 0MLX (Quickpack Check)
 # Builds, tests, and rehearses the deterministic Quickpack closure for packages/omlx.
-# Releases are signed and published locally with `qpk publish --apply` using the publisher's
-# qpk-managed Ed25519 signing key — no private signing key is stored in GitHub Actions.
+# Releases are signed and published locally by the publisher with `qpk publish --apply` —
+# no private signing key is stored in GitHub Actions.
 "on":
   pull_request:
     paths:
