@@ -20,6 +20,8 @@ position.
 from contextlib import contextmanager
 from functools import lru_cache
 
+from .mlx_lm_mtp.prompt_priming import _host_candidates
+
 _PLAIN_OR_ROTATING_KV = frozenset(
     {
         ("mlx_lm.models.cache", "KVCache"),
@@ -73,9 +75,7 @@ def _model_needs_post_cache_work(model) -> bool:
     # the underlying language model when wrapped.
     if getattr(lm if lm is not None else model, "prefetch_engram", None) is not None:
         return True
-    for host in (model, lm):
-        if host is None:
-            continue
+    for host in _host_candidates(model):
         if getattr(host, "_omlx_mtp_decode_enabled", False):
             return True
         if getattr(host, "_omlx_mtp_prime_ctx", None) is not None:
@@ -119,15 +119,19 @@ def _stop_target_packed(caches):
 @contextmanager
 def last_logits_only(model):
     """Hold for one cache-only forward of ``model``, on the thread that runs it."""
-    lm = getattr(model, "_language_model", model)
-    embed = getattr(getattr(lm, "model", None), "embed_tokens", None)
     swapped = []
+    seen = set()
     try:
-        for module, method in ((getattr(lm, "lm_head", None), "__call__"), (embed, "as_linear")):
-            cls = type(module)
-            if module is not None and hasattr(cls, method):
-                module.__class__ = _last_position(cls, method)
-                swapped.append((module, cls))
+        for host in _host_candidates(model):
+            embed = getattr(getattr(host, "model", None), "embed_tokens", None)
+            for module, method in ((getattr(host, "lm_head", None), "__call__"), (embed, "as_linear")):
+                if module is None or id(module) in seen:
+                    continue
+                cls = type(module)
+                if hasattr(cls, method):
+                    module.__class__ = _last_position(cls, method)
+                    swapped.append((module, cls))
+                    seen.add(id(module))
         yield
     finally:
         for module, cls in swapped:
