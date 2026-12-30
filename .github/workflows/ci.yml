@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
@@ -65,7 +65,16 @@ jobs:
           rm -rf apps
           python -m pytest tests/ --collect-only -q > /dev/null
           mkdir -p "$RUNNER_TEMP/models"
-          OMLX_BASE_PATH="$RUNNER_TEMP/omlx" omlx serve \
+          # Stock MLX must fail closed unless explicitly opted in.
+          if OMLX_BASE_PATH="$RUNNER_TEMP/omlx" omlx serve \
+            --model-dir "$RUNNER_TEMP/models" --port 18765 \
+            > "$RUNNER_TEMP/refuse.log" 2>&1; then
+            echo "expected fail-closed refusal on stock MLX" >&2
+            cat "$RUNNER_TEMP/refuse.log" >&2
+            exit 1
+          fi
+          grep -q "ZEROMLX_ALLOW_STOCK_MLX" "$RUNNER_TEMP/refuse.log"
+          ZEROMLX_ALLOW_STOCK_MLX=1 OMLX_BASE_PATH="$RUNNER_TEMP/omlx" omlx serve \
             --model-dir "$RUNNER_TEMP/models" --port 18765 --api-key ci-smoke-key \
             > "$RUNNER_TEMP/serve.log" 2>&1 &
           server_pid=$!
@@ -90,9 +99,7 @@ jobs:
           retention-days: 14
 
   mac-app-build:
-    runs-on: macos-26
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
