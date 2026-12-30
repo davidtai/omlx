@@ -196,6 +196,43 @@ def test_non_kv_and_opt_out_cases_fall_back_to_last_logits_only():
     assert out.shape == (1, 1, 16)
     assert model.post_kv_calls == [0, 1, "lm_head"]
 
+    # Outer mlx-lm wrapper with `.language_model` (e.g. Qwen3.5/3.6 TextModel):
+    # stops early when plain, and opts out (falling back to last_logits_only)
+    # when the inner model carries `_omlx_mtp_decode_enabled` or `_omlx_mtp_prime_ctx`.
+    class _LanguageModelWrapper:
+        def __init__(self, lm):
+            self.language_model = lm
+
+        def __call__(self, *args, **kwargs):
+            return self.language_model(*args, **kwargs)
+
+    lm_outer_plain = _TwoLayerModel()
+    outer_plain = _LanguageModelWrapper(lm_outer_plain)
+    outer_plain_cache = [_FakeArraysCache(), _FakeKVCache()]
+    with cache_only_prefill(outer_plain, outer_plain_cache):
+        outer_plain(ids, cache=outer_plain_cache)
+    assert lm_outer_plain.post_kv_calls == [0]
+
+    lm_outer_mtp = _TwoLayerModel()
+    lm_outer_mtp._omlx_mtp_decode_enabled = True
+    outer_mtp = _LanguageModelWrapper(lm_outer_mtp)
+    outer_mtp_cache = [_FakeKVCache(), _FakeKVCache()]
+    out = None
+    with cache_only_prefill(outer_mtp, outer_mtp_cache):
+        out = outer_mtp(ids, cache=outer_mtp_cache)
+    assert out is not None and out.shape == (1, 1, 16)
+    assert lm_outer_mtp.post_kv_calls == [0, 1, "lm_head"]
+
+    lm_outer_prime = _TwoLayerModel()
+    lm_outer_prime._omlx_mtp_prime_ctx = object()
+    outer_prime = _LanguageModelWrapper(lm_outer_prime)
+    outer_prime_cache = [_FakeKVCache(), _FakeKVCache()]
+    out = None
+    with cache_only_prefill(outer_prime, outer_prime_cache):
+        out = outer_prime(ids, cache=outer_prime_cache)
+    assert out is not None and out.shape == (1, 1, 16)
+    assert lm_outer_prime.post_kv_calls == [0, 1, "lm_head"]
+
     # VLMModelAdapter always defines a forwarding prefetch_engram shim: must
     # still stop early when _language_model has no prefetch_engram, and opt out
     # only when _language_model itself defines prefetch_engram.

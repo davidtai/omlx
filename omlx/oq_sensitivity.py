@@ -257,10 +257,18 @@ _OPS_INSTEAD_OF_KERNELS: tuple[tuple[str, str, Callable], ...] = (
         "fits",
         lambda m: _while_measuring(lambda x: False, m.fits),
     ),
-    (
-        "omlx.custom_kernels.quant_matmul.fast",
-        "has_symbol",
-        lambda m: _while_measuring(lambda name: False, m.has_symbol),
+    # has_symbol answers for the native kernels, has_kernel also for their
+    # metal_kernel ports. Neither kind has a backward pass.
+    *(
+        (
+            f"omlx.custom_kernels.{package}.fast",
+            query,
+            lambda m, query=query: _while_measuring(
+                lambda name: False, getattr(m, query)
+            ),
+        )
+        for package in ("attention", "quant_matmul")
+        for query in ("has_symbol", "has_kernel")
     ),
     (
         "mlx_lm.models.deepseek_v4",
@@ -294,11 +302,6 @@ _OPS_INSTEAD_OF_KERNELS: tuple[tuple[str, str, Callable], ...] = (
     ),
     (_V41 + "language", "pack_activation", _v41_float_kv),
     (_V41 + "language", "packed_sparse_attention", _v41_float_attention),
-    (
-        "omlx.custom_kernels.attention.fast",
-        "has_symbol",
-        lambda m: _while_measuring(lambda name: False, m.has_symbol),
-    ),
     *(
         (
             module,

@@ -2,21 +2,16 @@
 # Known oMLX pytest failures when running on Quicksilver's mlx-c ABI compat runtime.
 # Any failure NOT listed here fails the batch verification run.
 test_id	reason
-tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers0]	allocator peak-memory accounting difference on Quicksilver runtime
-tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers1]	allocator peak-memory accounting difference on Quicksilver runtime
-tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers2]	allocator peak-memory accounting difference on Quicksilver runtime
-tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers3]	allocator peak-memory accounting difference on Quicksilver runtime
-tests/test_affine4_integration.py::test_a_row_leaving_a_packed_batch_changes_no_row[0]	packed-batch eviction cache physical-end difference on Quicksilver runtime
-tests/test_affine4_integration.py::test_a_row_leaving_a_packed_batch_changes_no_row[1]	packed-batch eviction cache physical-end difference on Quicksilver runtime
-tests/test_affine4_integration.py::test_a_row_leaving_a_packed_batch_changes_no_row[2]	packed-batch eviction cache physical-end difference on Quicksilver runtime
+tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers0]	eager runtime materializes all layers' extracted rows before per-layer filter + axis-2-before-axis-0 slice copy (5.42 MB vs 4.18 MB limit)
+tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers1]	eager runtime materializes all layers' extracted rows before per-layer filter + axis-2-before-axis-0 slice copy (5.55 MB vs 4.18 MB limit)
+tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers2]	eager runtime materializes all layers' extracted rows before per-layer filter + axis-2-before-axis-0 slice copy (5.55 MB vs 4.18 MB limit)
+tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers3]	eager runtime materializes all layers' extracted rows before per-layer filter + axis-2-before-axis-0 slice copy (7.00 MB vs 4.18 MB limit)
 tests/test_cluster_telemetry.py::test_sequential_distributed_cancellation_exits_all_ranks_without_upstream_error	distributed communication has no route through the mlx-c ABI
 tests/test_deepseek_v41.py::test_sensitivity_backward_runs_through_the_v41_kernels	calibration sensitivity backward uses autograd / empty-kv sparse-attention path
 tests/test_hy_v4.py::test_bf16_sensitivity_at_release_head_widths[flash]	value_and_grad autograd transform has no route through the mlx-c ABI
 tests/test_hy_v4.py::test_bf16_sensitivity_at_release_head_widths[hy4]	value_and_grad autograd transform has no route through the mlx-c ABI
 tests/test_hy_v4.py::test_streamed_sensitivity_matches_resident[flash]	value_and_grad autograd transform has no route through the mlx-c ABI
 tests/test_hy_v4.py::test_streamed_sensitivity_matches_resident[hy4]	value_and_grad autograd transform has no route through the mlx-c ABI
-tests/test_inkling_vlm_mtp.py::test_inkling2_loop_projection_slices_match_the_stacked_call[affine4]	bf16 accumulation rounding diff (0.00195312 vs 1e-5 tol) on Quicksilver runtime
-tests/test_inkling_vlm_mtp.py::test_inkling2_loop_projection_slices_match_the_stacked_call[affine8]	bf16 accumulation rounding diff (0.00195312 vs 1e-5 tol) on Quicksilver runtime
 tests/test_m5_gather_qmm_nax.py::test_deepseek_v4_switch_glu_row_map	export_to_dot graph export has no route through the mlx-c ABI
 tests/test_m5_gather_qmm_nax.py::test_glm_dsa_switch_glu_row_map[quant0]	export_to_dot graph export has no route through the mlx-c ABI
 tests/test_m5_gather_qmm_nax.py::test_glm_dsa_switch_glu_row_map[quant1]	export_to_dot graph export has no route through the mlx-c ABI
