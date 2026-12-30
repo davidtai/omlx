@@ -116,6 +116,7 @@ def test_cli_serve_flushes_backend_banner_to_piped_stdout(tmp_path):
         f"sys.path.insert(0, {repo_root!r})\n"
         f"sys.path.insert(0, {str(stub)!r})\n"
         "from omlx import backend_guard, cli, process_title, settings\n"
+        "backend_guard.detect_mlx_metal_version = lambda: None\n"
         "backend_guard.check_macos_version = lambda macos_version=None: None\n"
         "process_title.set_process_title = lambda: None\n"
         "def _stop_after_banner(*a, **kw):\n"
@@ -350,6 +351,36 @@ def test_prefill_helper_worker_main_fails_closed_before_load_first(monkeypatch, 
     assert "libquicksilver.dylib" in capsys.readouterr().err
     assert not called["replace"]
     assert not called["load_first"]
+
+
+def test_mixed_mlx_metal_alongside_quicksilver_fails_closed(monkeypatch):
+    with pytest.raises(QuicksilverBackendRequiredError) as exc_info:
+        require_quicksilver_backend(
+            version="0.33.0+quicksilver.1",
+            macos_version="27.2",
+            mlx_metal_version="0.33.0",
+            env={},
+        )
+    msg = str(exc_info.value)
+    assert "mlx-metal" in msg
+    assert "0.33.0" in msg
+    assert "pip uninstall -y mlx mlx-metal" in msg
+
+    # Runtime auto-probe path (version=None) also fails closed when mlx-metal is installed.
+    monkeypatch.setattr(
+        backend_guard, "probe_mlx_runtime", lambda: ("0.33.0+quicksilver.1", None)
+    )
+    monkeypatch.setattr(backend_guard, "detect_mlx_metal_version", lambda: "0.33.0")
+    with pytest.raises(QuicksilverBackendRequiredError) as exc_info:
+        require_quicksilver_backend(macos_version="27.2", env={})
+    assert "mlx-metal" in str(exc_info.value)
+
+    # Clean Quicksilver install (no mlx-metal distribution) passes.
+    monkeypatch.setattr(backend_guard, "detect_mlx_metal_version", lambda: None)
+    assert (
+        require_quicksilver_backend(macos_version="27.2", env={})
+        == "0.33.0+quicksilver.1"
+    )
 
 
 def test_prefill_helper_launcher_incompatible_checks_quicksilver_mlx(monkeypatch):

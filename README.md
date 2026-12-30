@@ -7,24 +7,24 @@
 </p>
 
 <h1 align="center">0MLX (<code>quicksilver-ai/omlx</code>)</h1>
-<p align="center"><b>Quicksilver's fork of oMLX — LLM inference on Apple Silicon with continuous batching and tiered KV caching</b><br>Runs on <a href="https://github.com/quicksilver-ai/quicksilver">Quicksilver</a> (where <code>mlx.core</code> loads <code>libquicksilver</code> instead of <code>libmlx</code>), or on stock MLX 0.33.0 with ported <code>mx.fast.metal_kernel</code> kernels.</p>
+<p align="center"><b>Quicksilver's fork of oMLX — LLM inference on Apple Silicon with continuous batching and tiered KV caching</b><br>Runs on <a href="https://github.com/quicksilver-ai/quicksilver">Quicksilver</a> (<code>libquicksilver.dylib</code> via hash-pinned prebuilt <code>mlx-0.33.0+quicksilver.1</code> wheels) through <code>qpk</code> without Zig or full Xcode builds.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License">
   <img src="https://img.shields.io/badge/python-3.11--3.13-green" alt="Python 3.11-3.13">
-  <img src="https://img.shields.io/badge/platform-Apple%20Silicon-black?logo=apple" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/platform-Apple%20Silicon%20macOS%2027.2%2B-black?logo=apple" alt="Apple Silicon">
 </p>
 
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="#run-0mlx-on-quicksilver">Run on Quicksilver</a> ·
+  <a href="#benchmarks--tested-models">Benchmarks</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#features">Features</a> ·
   <a href="#models">Models</a> ·
   <a href="#cli-configuration">CLI Configuration</a>
 </p>
 
-> **About 0MLX (`quicksilver-ai/omlx`):** 0MLX is Quicksilver's fork of upstream [oMLX](https://github.com/jundot/omlx). Custom Metal kernels are ported to `mx.fast.metal_kernel` so 0MLX runs without full Xcode C++ extension builds. On Quicksilver, `mlx.core` loads `libquicksilver.dylib` instead of Apple's `libmlx` (Apple's `mlx==0.33.0` wheel remains a `pip` dependency in `pyproject.toml`, shadowed via `PYTHONPATH`); the Homebrew install runs on stock MLX 0.33.0 with the ported kernels. The primary CLI command is **`0mlx`** (`omlx` remains installed as a compatibility alias in Python/pip installs).
+> **About 0MLX (`quicksilver-ai/omlx`):** 0MLX is Quicksilver's fork of upstream [oMLX](https://github.com/jundot/omlx). Custom Metal kernels are ported to `mx.fast.metal_kernel` so 0MLX runs without full Xcode C++ extension builds, and 0MLX runs against Quicksilver's drop-in `mlx` runtime (`libquicksilver.dylib`, `0.33.0+quicksilver.1`) by default. 0MLX fails closed if stock Apple MLX or `mlx-metal` is detected unless you explicitly opt into stock MLX with `--allow-stock-mlx` or `ZEROMLX_ALLOW_STOCK_MLX=1`. The primary CLI command is **`0mlx`** (`omlx` remains installed as a compatibility alias in Python/pip installs).
 
 <p align="center">
   <b>English</b> ·
@@ -42,7 +42,27 @@
 
 ## Install
 
-### 1. Install 0MLX via Homebrew (Recommended)
+### 1. Install 0MLX via `qpk` (Recommended)
+
+Install `qpk` (Quicksilver's package manager) and then install `0mlx` directly from GitHub:
+
+```bash
+# 1. Install or upgrade qpk to 0.7.0 or newer (if not already installed)
+brew install quicksilver-ai/tap/qpk
+# Or via the signed installer script:
+# curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
+
+# 2. Install 0MLX (provisions hash-pinned Python dependencies + prebuilt Quicksilver MLX wheel;
+#    resolves the scoped `omlx-v0.8.9` tag; omit `@^0.8.9` to install directly from `main`)
+qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.9
+
+# 3. Serve any supported model directory on Quicksilver (libquicksilver.dylib)
+0mlx serve --model-dir ~/models
+```
+
+Requires **qpk 0.7.0+**, Apple Silicon on **macOS 27.2+**, and Python 3.11–3.13 (`python@3.12` recommended). Dependencies are SHA-256 hash-pinned in `packages/omlx/qpk-requirements.txt` (and release wheel checksums are published with `SHA256SUMS.sig` on `quicksilver-ai/quicksilver`). No Zig toolchain or full Xcode install is required. On macOS older than 27.2, `ZEROMLX_ALLOW_STOCK_MLX=1` (the env var only, not `--allow-stock-mlx`) only helps with a user-installed stock Apple MLX, not with the shipped Quicksilver wheel (which refuses `<27.2` unconditionally). The core hash-pinned closure covers LLM/VLM serving and does not bundle optional `[audio]` (`spacy`, `misaki`, `en_core_web_sm` for Kokoro English TTS) or `[cluster]` (`zeroconf`) extras.
+
+### 2. Install 0MLX via Homebrew
 
 Install `zeromlx` from Quicksilver's Homebrew tap (`quicksilver-ai/homebrew-tap`):
 
@@ -52,44 +72,24 @@ brew install quicksilver-ai/tap/zeromlx
 # Upgrade to the latest version
 brew update && brew upgrade zeromlx
 
-# Run as a managed background service (auto-restarts on crash)
+# Run as a managed background service (auto-restarts on crash; serves ~/.omlx/models until `0mlx serve --model-dir ~/models` has run once)
 0mlx start
 
 # Or run in the foreground
 0mlx serve --model-dir ~/models
 ```
 
-The Homebrew install runs on stock MLX 0.33.0 with 0MLX's ported `mx.fast.metal_kernel` kernels out of the box (no full Xcode needed). Optional flags:
-- `--with-grammar`: install `xgrammar` for grammar-constrained structured output (requires PyTorch, ~2 GB).
-- `--with-custom-kernel`: compile legacy native C++ extensions (requires full Xcode with the Metal toolchain).
-- Optional MCP support: `$(brew --prefix zeromlx)/libexec/bin/pip install mcp && 0mlx restart`.
-
+> **Note:** Until `quicksilver-ai/homebrew-tap`'s `Formula/zeromlx.rb` is updated to install the prebuilt Quicksilver MLX wheel in place of `mlx` / `mlx-metal`, use `qpk` (above) for out-of-the-box Quicksilver MLX execution. The updated Homebrew formula shares the same hash-pinned core lock as `qpk` (omitting optional `[audio]` Kokoro English TTS packages `spacy`/`misaki`/`en_core_web_sm` and `[cluster]` `zeroconf`). Optional Homebrew flags:
+> - `--with-grammar`: install `xgrammar` for grammar-constrained structured output (resolves `xgrammar`, `apache-tvm-ffi`, and `torch` ~2 GB from PyPI outside the hash-pinned core lock).
+> - Optional MCP support: `$(brew --prefix zeromlx)/libexec/bin/pip install mcp && 0mlx restart`.
+>
 > Homebrew formula names cannot start with a digit in Ruby, so the formula is named `zeromlx` (`Formula/zeromlx.rb`) and installs the `0mlx` command.
 
-### 2. Install `qpk` (Quicksilver)
+### 3. Build Quicksilver MLX from Source (Advanced)
 
-Install `qpk` 0.6.0 (which also installs `quickdevice`) using Homebrew or the signed installer script:
+If you want to build `libquicksilver.dylib` and the Python binding yourself instead of using the hash-pinned prebuilt wheels:
 
-```bash
-# Option A: Homebrew (macOS arm64 and Linux)
-brew install quicksilver-ai/tap/qpk
-
-# Option B: Signed installer script (verifies SHA256SUMS.sig against the pinned publisher key)
-curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
-```
-
-Verify the install:
-
-```bash
-qpk --version
-quickdevice probe
-```
-
-> See [Quicksilver's Quickpack support guide](https://github.com/quicksilver-ai/quicksilver/blob/main/docs/QUICKPACK-SUPPORT.md#publisher-key-verification) to verify the publisher key manually. To get Quicksilver's native model server (`qsrv`) today, build it from source as described in the [quickserve README](https://github.com/quicksilver-ai/quicksilver/blob/main/packages/quickserve/README.md#build-from-source).
-
-### 3. Run 0MLX on Quicksilver (`libquicksilver`)
-
-**Requirements:** Apple Silicon Mac (macOS 15.0+, or macOS 27.2+ for M5 Metal 4 NAX), Python 3.11–3.13, Zig 0.17.1, and Clang (`xcode-select --install`).
+**Requirements:** Apple Silicon Mac (macOS 27.2+ for M5 Metal 4 NAX), Python 3.11–3.13, Zig 0.17.1, and Clang (`xcode-select --install`).
 
 #### Step 1 — Clone and install 0MLX
 
@@ -99,6 +99,8 @@ cd omlx
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
+# Remove stock mlx and mlx-metal before installing a Quicksilver MLX wheel
+pip uninstall -y mlx mlx-metal
 ```
 
 #### Step 2 — Build `libquicksilver.dylib` and the Quicksilver MLX Python binding
@@ -126,8 +128,6 @@ bindings/mlx/build.sh \
 
 #### Step 3 — Verify and launch `0mlx` on Quicksilver
 
-Put `bindings/mlx/build/qs` on `PYTHONPATH` so `import mlx.core` loads Quicksilver's `libquicksilver.dylib` instead of Apple's `libmlx` (the `mlx==0.33.0` wheel installed by `pip install -e .` stays in the venv as a package dependency and is shadowed on `PYTHONPATH`):
-
 ```bash
 export PYTHONPATH="$PWD/bindings/mlx/build/qs"
 
@@ -146,17 +146,47 @@ curl http://localhost:8000/v1/models
 
 The OpenAI-compatible API listens on `http://localhost:8000/v1`, and the built-in web UI is at `http://localhost:8000/admin`.
 
-### 4. Install from Source (Stock MLX)
+### 4. Opt-In Stock MLX (Foreground Only)
+
+0MLX refuses to silently fall back to stock Apple MLX. If you want to compare against stock Apple MLX `0.33.0` from a source checkout, opt in explicitly:
 
 ```bash
 git clone https://github.com/quicksilver-ai/omlx.git
 cd omlx
-pip install -e .            # Editable install with web UI and mx.fast.metal_kernel ports (no full Xcode needed)
-# Optional: make install compiles legacy native C++ extensions (requires full Xcode Metal toolchain)
-# Optional: make mcp adds MCP support (restart `0mlx serve` to load it)
+pip install -e .
+0mlx serve --allow-stock-mlx --model-dir ~/models
+# Or: ZEROMLX_ALLOW_STOCK_MLX=1 0mlx serve --model-dir ~/models
 ```
 
-Requires macOS 15.0+ (Sequoia), Python 3.11–3.13, and Apple Silicon (M1/M2/M3/M4/M5).
+---
+
+## Benchmarks & Tested Models
+
+Measured on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** comparing **Old** (stock oMLX + Apple MLX `0.33.0` + compiled native `_ext`) vs **New** (`0mlx` on Quicksilver `libquicksilver.dylib`, zero native `_ext`). Both arms measure peak memory with the same OS metric: macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`).
+
+> **Note on tuned vs untuned models & where 0MLX is slower:**
+> On tuned models with the shipped `mlx-0.33.0+quicksilver.1` wheel (such as Qwen4 35B A3B as installed by `qpk`: **+12.4%** prefill, **+2.4%** decode, **-0.6%** peak memory, `3/3` identical text, faster on every prompt), 0MLX beats stock MLX `0.33.0` with oMLX's native kernels on both prefill and decode. Models running out of the box on 0MLX / Quicksilver **without** per-model custom tuning are typically **faster on prefill** and **use less memory** (especially at long context, where Quicksilver's `16 GiB` bounded `MemPool` keeps OS `phys_footprint` below stock MLX's large default Metal buffer cache), with **slightly slower decode** until model-specific decode tuning is applied. Plainly, 0MLX is slower than stock MLX `0.33.0` with oMLX's native kernels in these measured cases:
+> - **Untuned decode:** Qwen4 35B untuned baseline (`-10.0%` decode, `202.66` vs `225.10 tok/s`, `+6.4%` wall time; flipped to `+2.4%` on the shipped `qpk` wheel), and Inkling 2 Mini 16K pre-tuning sweep (`-0.9%`) and 512K/1M tail (`-0.6%` / `-0.7%`).
+> - **Muse Glimmer 1.5 30B @ 256K prefill:** `-1.2%` (`1,454.8` vs `1,472.0 tok/s`), while lowering peak memory by `-18.0%`.
+> - **DeepSeek-V4.1-Flash (pre-PR #4 prefill):** `-9.1%` (`2,083` vs `2,291 tok/s`) prior to merging the zero-ext `packed_sparse_attention` Metal port (post-port re-run pending).
+> - **GLM-5.3 Flash 16K peak memory:** `+0.4%` to `+0.5%` (`+0.52` to `+0.58 GiB`).
+
+<p align="center">
+  <img src="docs/benchmarks/charts/overview-indexed-delta.svg" alt="Old vs New 16K Indexed Comparison (Stock oMLX = 100)" width="880">
+</p>
+
+### 16K / 1024 Interleaved A/B Summary (New vs Old — Click Any Model for Full Report)
+
+| Model | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Notes |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md) *(qpk wheel)* | New / Old | **10,306.0** / 9,171.5 (+12.4%) | **239.15** / 233.56 (+2.4%) | **1.72** / 1.94 | **6.01** / 6.32 | **76.6** / 76.6 | **37.66** / 37.87 (-0.6%) | `0MLX as installed by qpk` vs `stock MLX 0.33.0 with oMLX's native kernels`; 3/3 identical text |
+| [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md) *(untuned)* | New / Old | **9,447.2** / 9,031.0 (+4.6%) | 202.66 / 225.10 (-10.0%) | **1.88** / 1.97 | 6.93 / 6.51 | 78.3 / 78.3 | **36.88** / 37.44 (-1.5%) | Pre-tuning baseline (`oMLX 0.8.5`) |
+| [**Qwen 3.8 Flash**](docs/benchmarks/models/qwen38-flash.md) | New / Old | **5,385.7** / 4,617.0 (+16.6%) | **131.09** / 128.31 (+2.2%) | **3.30** / 3.85 | **11.12** / 11.84 | 69.7 / 69.8 | **107.67** / 107.86 (-0.2%) | 3/3 identical text |
+| [**NemoChonk Nano 95B**](docs/benchmarks/models/nemochonk-nano-95b.md) | New / Old | **5,101** / 4,511 (+13.1%) | **135.4** / 130.7 (+3.6%) | n/r | n/r | n/r | **58.4** / 59.6 (-2.0%) | `2.00` vs `2.19 tok/rnd` under adaptive `dspark` |
+| [**GLM-5.3 Flash**](docs/benchmarks/models/glm-53-flash.md) *(spec off)* | New / Old | **2,060.9** / 1,938.8 (+6.3%) | **54.37** / 54.27 (+0.2%) | **7.99** / 8.49 | **26.80** / 27.34 | - / - | 119.74 / 119.16 (+0.5%) | 3/3 identical text |
+| [**DeepSeek-V4.1-Flash**](docs/benchmarks/models/deepseek-v41-flash.md) *(pre-PR #4)* | New / Old | 2,083 / 2,291 (-9.1%) | **83.4** / 81.4 (+2.5%) | n/r | n/r | 82.6 / 83.8 | 331 / 331 (0.0%) | `packed_sparse_attention` port merged; re-run pending |
+
+*Source commits and full context sweeps (including [**Inkling 2 Mini**](docs/benchmarks/models/inkling-2-mini.md) 16K–1M, Qwen4 256K–1M, and [**Muse Glimmer 1.5 30B**](docs/benchmarks/models/muse-glimmer-15-30b.md) 256K): see the [**full benchmark index and charts →**](docs/benchmarks/README.md).*
 
 ### macOS App (Upstream oMLX)
 

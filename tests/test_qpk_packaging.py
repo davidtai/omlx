@@ -98,6 +98,37 @@ def test_requirements_are_fully_hash_pinned(reqs_path: Path):
         )
 
 
+def test_runtime_requirements_pins_quicksilver_mlx_wheels_and_forbids_mlx_metal():
+    """qpk-requirements.txt must pin Quicksilver MLX wheels for all 3 Python ABIs
+    (3.11, 3.12, 3.13) with SHA-256 hashes and must never include stock mlx or mlx-metal."""
+    entries = _parse_logical_requirement_lines(RUNTIME_REQS_PATH)
+    req_names = [re.split(r"[\s=;@<>!~]", e, maxsplit=1)[0].lower() for e in entries]
+    assert "mlx-metal" not in req_names, (
+        "qpk-requirements.txt must not install stock mlx-metal beside Quicksilver MLX"
+    )
+    assert "mlx_metal" not in req_names
+
+    mlx_entries = [e for e, name in zip(entries, req_names) if name == "mlx"]
+    assert len(mlx_entries) == 3, f"expected 3 ABI-pinned Quicksilver mlx wheels, got {mlx_entries}"
+
+    seen_abis: set[str] = set()
+    for entry in mlx_entries:
+        assert not entry.startswith("mlx=="), f"stock PyPI mlx== pin is forbidden: {entry}"
+        assert "https://github.com/quicksilver-ai/quicksilver/releases/download/mlx-v0.33.0-qs.1/" in entry
+        assert "%2Bquicksilver.1-" in entry
+        assert _SHA256_RE.findall(entry), f"missing SHA-256 hash on {entry}"
+        m = re.search(r'python_version\s*==\s*"(3\.1[123])"', entry)
+        assert m is not None, f"missing python_version marker on {entry}"
+        py_ver = m.group(1)
+        cp_tag = "cp" + py_ver.replace(".", "")
+        assert f"-{cp_tag}-{cp_tag}-macosx_27_0_arm64.whl" in entry, (
+            f"wheel ABI tag mismatch for {py_ver}: {entry}"
+        )
+        seen_abis.add(py_ver)
+
+    assert seen_abis == {"3.11", "3.12", "3.13"}
+
+
 def test_github_archive_pins_match_pyproject_commits():
     pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     # Inspect only [project] dependencies block (before [project.optional-dependencies]).
