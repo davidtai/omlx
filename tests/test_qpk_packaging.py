@@ -597,52 +597,44 @@ def test_missing_calibration_corpus_names_file_and_source(monkeypatch):
 
 
 def test_release_omlx_workflow_and_scripts_contract():
-    """Verify the signed Quickpack release workflow and helpers match release-qpk.yml invariants."""
+    """Verify release-omlx.yml is check/rehearse-only (no signing key in CI) and pins actions."""
     pinned_key = "7b1855a75b5fce05ee98f6effcc7746973a9a70f287806249dbd0a70ec69d97f"
-    fetch_script = REPO_ROOT / "scripts" / "ci" / "fetch-release-tag.sh"
     install_script = REPO_ROOT / "scripts" / "ci" / "install-pinned-qpk.sh"
     workflow_path = REPO_ROOT / ".github" / "workflows" / "release-omlx.yml"
 
-    for script in (fetch_script, install_script):
-        st = os.lstat(script)
-        assert stat.S_ISREG(st.st_mode), f"{script} must be a regular file"
-        assert (st.st_mode & 0o111) != 0, f"{script} must be executable"
+    st = os.lstat(install_script)
+    assert stat.S_ISREG(st.st_mode), f"{install_script} must be a regular file"
+    assert (st.st_mode & 0o111) != 0, f"{install_script} must be executable"
 
     install_text = install_script.read_text(encoding="utf-8")
     assert pinned_key in install_text
     assert 'DEFAULT_QPK_VERSION="0.7.0"' in install_text
     assert "[test-key]" in install_text
 
-    fetch_text = fetch_script.read_text(encoding="utf-8")
-    assert "-----BEGIN SSH SIGNATURE-----" in fetch_text
-    assert ".verification.verified" in fetch_text
-
     wf_text = workflow_path.read_text(encoding="utf-8")
     wf = yaml.safe_load(wf_text)
     assert wf["on"]["push"]["tags"] == ["omlx-v*"]
     assert wf["on"]["workflow_dispatch"] == {}
+    assert wf["permissions"] == {"contents": "read"}
+
+    # No private signing keys, no qpk-release environment, and no publish job in CI.
+    assert set(wf["jobs"].keys()) == {"stage"}
+    assert "QPK_SIGNING_KEY_PEM" not in wf_text
+    assert "qpk-release" not in wf_text
+    assert "contents: write" not in wf_text
 
     stage_runs = "\n".join(s.get("run", "") for s in wf["jobs"]["stage"]["steps"])
     assert "--noconftest" in stage_runs
     assert "pytest==" in stage_runs and "PyYAML==" in stage_runs
+    assert 'qpk" publish --check --no-sign' in stage_runs
+    assert 'qpk" publish --apply' not in stage_runs
+    assert "--package omlx" in stage_runs
 
     # Every third-party action in release-omlx.yml must be pinned to a 40-hex commit SHA.
     uses_refs = re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)", wf_text, re.MULTILINE)
     assert uses_refs, "expected action references in release-omlx.yml"
     for ref in uses_refs:
         assert re.search(r"@[0-9a-f]{40}$", ref), f"action not SHA-pinned: {ref}"
-
-    publish_job = wf["jobs"]["publish"]
-    assert publish_job["environment"] == "qpk-release"
-    assert "quicksilver-ai/omlx" in publish_job["if"]
-    assert "refs/tags/omlx-v" in publish_job["if"]
-    assert publish_job["permissions"] == {"contents": "write"}
-
-    publish_runs = "\n".join(s.get("run", "") for s in publish_job["steps"])
-    assert "scripts/ci/fetch-release-tag.sh" in publish_runs
-    assert 'qpk" publish --apply --yes' in publish_runs
-    assert "--package omlx" in publish_runs
-    assert pinned_key in publish_runs
 
 
 def test_upstream_release_workflows_do_not_run_on_quicksilver_fork():
