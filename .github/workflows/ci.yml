@@ -1,12 +1,14 @@
 name: CI
+# Runs Linux-only checks that need no Metal GPU (Quickpack packaging contracts +
+# security scan, benchmark chart integrity, web UI Node.js tests, and API-only
+# server smoke). Full Apple Silicon Metal/Quicksilver pytest runs on macOS 27.2+
+# hardware before merge; GitHub macOS runners are reserved for release workflows.
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-  schedule:
-    - cron: "0 9 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -16,56 +18,77 @@ concurrency:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+
 jobs:
-  test:
-    runs-on: xcode-27
-    strategy:
-      fail-fast: false
-      matrix:
-        # PRs and pushes run only the app bundle runtime; daily and manual runs cover every supported version.
-        python-version: >-
-          ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-          && fromJSON('["3.11", "3.12", "3.13"]')
-          || fromJSON('["3.11"]') }}
-
+  linux-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
+          python-version: "3.12"
 
-      - name: Install dependencies
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Run Quickpack packaging contract tests
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[mcp]"
-          # pytest 9.2 ignores xdist 3.8's loadgroup node id suffix, so the gpu group runs in parallel.
-          python -m pip install "pytest<9.2" pytest-asyncio pytest-xdist
+          python -m pip install --quiet pytest==9.1.1 PyYAML==6.0.5
+          python -m pytest -c /dev/null --noconftest -v tests/test_qpk_packaging.py \
+            -k "test_quickpack_manifest_contract or test_launcher_is_regular_executable_file or test_requirements_are_fully_hash_pinned or test_runtime_requirements_pins_quicksilver_mlx_wheels_and_forbids_mlx_metal or test_github_archive_pins_match_pyproject_commits or test_package_script_fails_closed_on_bad_ref or test_package_script_builds_api_only_closure_and_preserves_web_licenses or test_api_only_web_ui_message_explains_homebrew_option or test_release_omlx_workflow_and_scripts_contract or test_upstream_release_workflows_do_not_run_on_quicksilver_fork"
 
-      # xdist workers share one Harmony vocab cache file. Parallel cold downloads can read it half written.
-      - name: Warm the Harmony vocab cache
-        run: python -c "from openai_harmony import load_harmony_encoding; load_harmony_encoding('HarmonyGptOss')"
-
-      - name: Run unit tests
-        run: >-
-          python -m pytest
-          -m "not slow and not integration"
-          -n 3 --dist loadgroup --no-loadscope-reorder
-          --durations=50 --junitxml=test-results.xml
+      - name: Verify benchmark charts match data.json
+        run: python docs/benchmarks/generate_charts.py --check
 
       - name: Run web UI script tests
         working-directory: apps/omlx-web/tests
         run: node --test
 
-      # The server must import and start without the apps.
-      - name: Check the API-only server without apps
+      - name: Build Quickpack closure archive and run qpk publish --check
+        run: |
+          pkg_ver=$(awk '/^  version: / {print $2; exit}' packages/omlx/quickpack.yaml)
+          mkdir -p "$RUNNER_TEMP/dist"
+          archive="$RUNNER_TEMP/dist/omlx-${pkg_ver}-source.tar.gz"
+          scripts/package-qpk-source.sh "$archive" HEAD
+          scripts/ci/install-pinned-qpk.sh --bin-dir "$RUNNER_TEMP/qpk-bin" --target linux-x86_64
+          "$RUNNER_TEMP/qpk-bin/qpk" publish --check --no-sign \
+            --package omlx \
+            --source-archive "$archive"
+
+  api-only-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies (CPU MLX on Linux)
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install --no-build-isolation -e .
+
+      # The server must fail closed on stock MLX without opt-in and start API-only without apps.
+      - name: Check fail-closed guard and API-only server without apps
         run: |
           rm -rf apps
-          python -m pytest tests/ --collect-only -q > /dev/null
           mkdir -p "$RUNNER_TEMP/models"
-          # Stock MLX must fail closed unless explicitly opted in.
           if OMLX_BASE_PATH="$RUNNER_TEMP/omlx" omlx serve \
             --model-dir "$RUNNER_TEMP/models" --port 18765 \
             > "$RUNNER_TEMP/refuse.log" 2>&1; then
@@ -74,44 +97,27 @@ jobs:
             exit 1
           fi
           grep -q "ZEROMLX_ALLOW_STOCK_MLX" "$RUNNER_TEMP/refuse.log"
+
           ZEROMLX_ALLOW_STOCK_MLX=1 OMLX_BASE_PATH="$RUNNER_TEMP/omlx" omlx serve \
             --model-dir "$RUNNER_TEMP/models" --port 18765 --api-key ci-smoke-key \
             > "$RUNNER_TEMP/serve.log" 2>&1 &
           server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          ready=0
           for _ in $(seq 1 60); do
-            curl -sf http://127.0.0.1:18765/health > /dev/null && break
+            if curl -sf http://127.0.0.1:18765/health > /dev/null; then
+              ready=1
+              break
+            fi
             sleep 1
           done
+          if [ "$ready" -ne 1 ]; then
+            cat "$RUNNER_TEMP/serve.log" >&2
+            exit 1
+          fi
           code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
           test "$(code http://127.0.0.1:18765/health)" = 200
           test "$(code -H 'Authorization: Bearer ci-smoke-key' http://127.0.0.1:18765/v1/models)" = 200
           test "$(code http://127.0.0.1:18765/admin)" = 404
           test "$(code -H 'Accept: text/html' http://127.0.0.1:18765/admin/api/global-settings)" = 401
           grep -q "Web UI: not included in this API-only install" "$RUNNER_TEMP/serve.log"
-          kill "$server_pid"
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: test-results-py${{ matrix.python-version }}
-          path: test-results.xml
-          retention-days: 14
-
-  mac-app-build:
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-
-      - name: Build and test the macOS app
-        # The percentage-label assertions expect US formatting.
-        run: >-
-          xcodebuild
-          -project apps/omlx-mac/oMLX.xcodeproj
-          -scheme oMLX
-          -configuration Debug
-          -destination 'platform=macOS,arch=arm64'
-          -testLanguage en
-          -testRegion US
-          CODE_SIGNING_ALLOWED=NO
-          test
