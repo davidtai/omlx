@@ -31,7 +31,7 @@ When adaptive `dspark` speculative decoding is enabled (`depth_fixed=False`), oM
 ## Run with `qpk`
 
 ```bash
-qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.9
+qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.10
 0mlx serve --model-dir ~/models
 ```
 

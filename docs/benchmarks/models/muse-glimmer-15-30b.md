@@ -33,7 +33,7 @@ Muse Glimmer 1.5 30B runs on 0MLX via Quicksilver's drop-in `mlx` compatibility 
 ## Run with `qpk`
 
 ```bash
-qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.9
+qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.10
 0mlx serve --model-dir ~/models
 ```
 
