@@ -78,7 +78,7 @@ All rows use **1,024 completion tokens**, cold prefill (`--no-cache`, 0 cached t
 | [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) *(pre-PR #4)* | New (0MLX, pre-PR #4) | 2,083 (-9.1%) | **83.4 (+2.5%)** | n/r | n/r | 82.6 | 331 (0.0%) | `packed_sparse_attention` port merged; re-run pending |
 
 **Row provenance (oMLX commit / Quicksilver commit or wheel SHA-256):**
-- Qwen4 35B A3B (shipped wheel): `omlx@563529f2` (`0MLX as installed by qpk`, clean-HOME zero-Zig/zero-Xcode, `mlx-0.33.0+quicksilver.1` `cp312` wheel measured at `quicksilver@a0f39988`, `sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`, zero native `_ext`; published `mlx-v0.33.0-qs.1` wheels are built from `quicksilver@540c2f6a` with zero changes under `src/mlx_compat/`, `bindings/mlx/`, `src/pool.zig`, or Metal kernels) vs `omlx@563529f2` (`stock MLX 0.33.0 with oMLX's native kernels`).
+- Qwen4 35B A3B (shipped wheel): `omlx@563529f2` (`0MLX as installed by qpk`, clean-HOME zero-Zig/zero-Xcode, `mlx-0.33.0+quicksilver.1` `cp312` wheel measured at `quicksilver@a0f39988`, `sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`, zero native `_ext`; published `mlx-v0.33.0-qs.1` wheels are built from `quicksilver@0c16a248` with zero changes under `src/mlx_compat/`, `bindings/mlx/`, `src/pool.zig`, or Metal kernels) vs `omlx@563529f2` (`stock MLX 0.33.0 with oMLX's native kernels`).
 - Qwen4 35B A3B (untuned): `oMLX 0.8.5` / `quicksilver@1f44e4dab` vs `oMLX 0.8.5` + stock MLX `0.33.0`.
 - Qwen 3.8 Flash: `omlx@bd4138ad` / `quicksilver@c7bf6b3b` (Old: stock MLX `0.33.0` + native).
 - NemoChonk Nano 95B: `omlx@ec591097` / `quicksilver@f5a732c0` (Old: stock MLX `0.33.0` + native).
