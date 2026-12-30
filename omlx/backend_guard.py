@@ -139,7 +139,7 @@ def require_quicksilver_backend(
         raise QuicksilverBackendRequiredError(
             f"0mlx: failed to load mlx.core{detail}; Quicksilver MLX (libquicksilver.dylib, "
             f"mlx with '{QUICKSILVER_VERSION_MARKER}') is required.\n"
-            "Reinstall 0MLX via Quickpack (`qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.9`) "
+            "Reinstall 0MLX via Quickpack (`qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.10`) "
             "or Homebrew (`brew upgrade quicksilver-ai/tap/zeromlx`)."
         )
 
@@ -154,7 +154,7 @@ def require_quicksilver_backend(
                 f"Quicksilver MLX ({ver}); mixed installs leave stock libmlx.dylib on disk and "
                 f"uninstalling mlx-metal deletes shared mlx/include headers and mlx.metallib.\n"
                 "Run `pip uninstall -y mlx mlx-metal` and reinstall the Quicksilver MLX wheel, or "
-                "reinstall 0MLX via Quickpack (`qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.9`) "
+                "reinstall 0MLX via Quickpack (`qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.10`) "
                 "or Homebrew (`brew upgrade quicksilver-ai/tap/zeromlx`)."
             )
         return ver
@@ -171,7 +171,7 @@ def require_quicksilver_backend(
     raise QuicksilverBackendRequiredError(
         f"0mlx: refusing to start with stock MLX ({ver}); Quicksilver MLX (libquicksilver.dylib, "
         f"mlx with '{QUICKSILVER_VERSION_MARKER}') is required.\n"
-        "Reinstall 0MLX via Quickpack (`qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.9`) "
+        "Reinstall 0MLX via Quickpack (`qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.10`) "
         "or Homebrew (`brew upgrade quicksilver-ai/tap/zeromlx`) to get the Quicksilver MLX wheels.\n"
         f"To explicitly run on stock Apple MLX in foreground mode, pass `0mlx serve --allow-stock-mlx` "
         f"or set `{ALLOW_STOCK_MLX_ENV}=1`."

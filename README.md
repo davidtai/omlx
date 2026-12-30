@@ -79,7 +79,9 @@ brew update && brew upgrade zeromlx
 0mlx serve --model-dir ~/models
 ```
 
-> **Note:** Until `quicksilver-ai/homebrew-tap`'s `Formula/zeromlx.rb` is updated to install the prebuilt Quicksilver MLX wheel in place of `mlx` / `mlx-metal`, use `qpk` (above) for out-of-the-box Quicksilver MLX execution. The updated Homebrew formula shares the same hash-pinned core lock as `qpk` (omitting optional `[audio]` Kokoro English TTS packages `spacy`/`misaki`/`en_core_web_sm` and `[cluster]` `zeroconf`). Optional Homebrew flags:
+With the full name, Homebrew trusts only this formula, and it can ask you to confirm. If Homebrew later refuses to load the formula because the tap is not trusted, run `brew trust --formula quicksilver-ai/tap/zeromlx` and try again.
+
+> **Note:** The Homebrew formula installs the prebuilt Quicksilver MLX wheel and uses the same hash-pinned core lock as `qpk`, without the optional `[audio]` packages for Kokoro English TTS (`spacy`, `misaki`, `en_core_web_sm`) and `[cluster]` (`zeroconf`). Unlike the `qpk` package, it includes the offline `/admin` web UI. Optional Homebrew flags:
 > - `--with-grammar`: install `xgrammar` for grammar-constrained structured output (resolves `xgrammar`, `apache-tvm-ffi`, and `torch` ~2 GB from PyPI outside the hash-pinned core lock).
 > - Optional MCP support: `$(brew --prefix zeromlx)/libexec/bin/pip install mcp && 0mlx restart`.
 >
@@ -602,6 +604,16 @@ cd omlx
 make dev
 pytest
 ```
+
+### Full Apple Silicon Test Suite (Maintainers)
+
+GitHub Actions CI runs Linux-only checks that need no Metal GPU (Quickpack packaging contracts and `qpk publish --check` scan, benchmark chart verification, web UI Node.js tests, and the API-only server smoke). Run the full Metal/Quicksilver unit suite on Apple Silicon macOS 27.2+ hardware before merging:
+
+```bash
+python -m pytest -m "not slow and not integration" -n 3 --dist loadgroup --no-loadscope-reorder
+```
+
+Known Quicksilver-specific expected failures (if any) are tracked in `tests/quicksilver_expected_failures.tsv`.
 
 ### Web UI
 
