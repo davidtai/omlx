@@ -12,7 +12,7 @@ Measured comparisons on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** c
 > **Measured cases where 0MLX is slower (or uses slightly more memory) than stock MLX 0.33.0 with oMLX's native kernels:**
 > - **Untuned decode:** [Qwen4 35B A3B](models/qwen4-35b-a3b.md#untuned-baseline-vs-tuned-decode--why-peak-memory-drops) before decode-order tuning (`-10.0%` decode, `202.66` vs `225.10 tok/s`, `+6.4%` wall time; flipped to `+2.4%` at 16K, `+8.1%` at 64K, and `+6.6%`–`+10.0%` at 256K–1M on the shipped `qpk` wheel), [Inkling 2 Mini](models/inkling-2-mini.md) at 16K pre-tuning (`-0.9%`) and at 512K/1M (`-0.6%` / `-0.7%` decode), and [NemoChonk Nano 95B](models/nemochonk-nano-95b.md) at 64K/256K (`-1.2%` / `-3.5%` decode while speeding up prefill `+7.2%` / `+4.3%` and lowering peak memory `-3.4%` / `-3.6%`).
 > - **Muse Glimmer 1.5 30B (untuned):** `-3.5%` / `-0.6%` / `-1.2%` prefill and `-0.4%` / `-0.5%` decode at 16K/64K (improving `+0.5%` decode at 256K), while lowering peak memory `-3.3%` / `-4.5%` / `-18.0%` with identical text at all three contexts.
-> - **DeepSeek-V4.1-Flash pre-PR #4 16K prefill:** `-9.1%` slower prefill (`2,083` vs `2,291 tok/s`) prior to merging the zero-ext `packed_sparse_attention` Metal port; post-PR #4 on `0mlx 0.8.10` wins both prefill and decode at 64K (`+2.9%` / `+3.4%`) and 256K (`+3.8%` / `+2.9%`) with identical text and `-0.7%` lower peak memory.
+> - **DeepSeek-V4.1-Flash pre-PR #4 16K prefill:** `-9.1%` slower prefill (`2,083` vs `2,291 tok/s`) prior to merging the zero-ext `packed_sparse_attention` Metal port; post-PR #4 on `0mlx 0.8.10` speed is **not decided**: a new 16K A/B was run, but every second run was about half as fast in both arms on a nearly full machine, so it is not used, and the 64K/256K rows below are single runs under the same conditions (identical text).
 > - **GLM-5.3 Flash long-context & memory:** `+0.4%` to `+0.9%` peak memory across 16K–256K (`+0.52` to `+1.09 GiB`), and `-2.7%` / `-3.3%` prefill (`-2.3%` decode at 256K) on 64K/256K `spec off`.
 
 ---
@@ -47,7 +47,7 @@ Every row below compares Old and New at the **same 16K context length** (no cros
 | [**Qwen 3.8 Flash**](models/qwen38-flash.md) | 16K / 1024 (interleaved 3-prompt A/B) | Tuned | 3/3 identical | **116.6** (+16.6%) | **102.2** (+2.2%) | **99.8** (-0.2%) |
 | [**NemoChonk Nano 95B A7B**](models/nemochonk-nano-95b.md) | 16K / 1024 (interleaved 3-prompt A/B) | Tuned | Not claimed *(adaptive `dspark`)* | **113.1** (+13.1%) | **103.6** (+3.6%) | **98.0** (-2.0%) |
 | [**GLM-5.3 Flash**](models/glm-53-flash.md) *(spec off)* | 16K / 1024 (interleaved 3-prompt A/B) | Tuned | 3/3 identical | **106.3** (+6.3%) | **100.2** (+0.2%) | 100.5 (+0.5%) |
-| [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) *(pre-PR #4)* | 16K / 1024 (interleaved 3-prompt A/B) | Pre-PR #4 *(post-PR #4 wins 64K/256K)* | Identical at 64K/256K | 90.9 (-9.1%) | **102.5** (+2.5%) | 100.0 (0.0%) |
+| [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) *(pre-PR #4)* | 16K / 1024 (interleaved 3-prompt A/B) | Pre-PR #4 *(post-PR #4 not decided)* | Identical at 64K/256K | 90.9 (-9.1%) | **102.5** (+2.5%) | 100.0 (0.0%) |
 | [**Muse Glimmer 1.5 30B**](models/muse-glimmer-15-30b.md) *(untuned)* | 16K / 1024 (interleaved 3-prompt A/B) | Untuned (`omlx 0.8.10`) | 3/3 identical | 96.5 (-3.5%) | 99.6 (-0.4%) | **96.7** (-3.3%) |
 | [**Inkling 2 Mini**](models/inkling-2-mini.md) *(sweep)* | 16K context sweep (out: n/r) | Pre-decode-tuning sweep | 11/11 identical | **113.0** (+13.0%) | 99.1 (-0.9%) | **88.7** (-11.3%) |
 
@@ -76,7 +76,7 @@ All rows use **1,024 completion tokens**, cold prefill (`--no-cache`, 0 cached t
 | [**GLM-5.3 Flash**](models/glm-53-flash.md) *(`dspark`)* | Old (Stock + native) | 1,905.8 | 79.30 | 8.64 | 21.55 | 74.2 | 123.22 | Non-repeatable text under `dspark` |
 | [**GLM-5.3 Flash**](models/glm-53-flash.md) *(`dspark`)* | **New (0MLX)** | **2,048.1 (+7.5%)** | 83.88 *(n/c)* | **8.04** | **20.25** | 75.1 | 123.74 (+0.4%) | Decode delta not claimed *(see model page)* |
 | [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) *(pre-PR #4)* | Old (Stock + native) | 2,291 | 81.4 | n/r | n/r | 83.8 | 331 | Baseline |
-| [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) *(pre-PR #4)* | New (0MLX, pre-PR #4) | 2,083 (-9.1%) | **83.4 (+2.5%)** | n/r | n/r | 82.6 | 331 (0.0%) | Pre-PR #4 16K; post-PR #4 wins 64K & 256K below |
+| [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) *(pre-PR #4)* | New (0MLX, pre-PR #4) | 2,083 (-9.1%) | **83.4 (+2.5%)** | n/r | n/r | 82.6 | 331 (0.0%) | Pre-PR #4 16K; post-PR #4 speed not decided |
 | [**Muse Glimmer 1.5 30B**](models/muse-glimmer-15-30b.md) *(untuned)* | Old (Stock + native) | 2,101.7 | 47.62 | 7.95 | 29.43 | - | 21.96 | Baseline (`omlx 0.8.10`) |
 | [**Muse Glimmer 1.5 30B**](models/muse-glimmer-15-30b.md) *(untuned)* | **New (0MLX 0.8.10)** | 2,027.4 (-3.5%) | 47.42 (-0.4%) | 8.25 | 29.82 | - | **21.23 (-3.3%)** | 3/3 identical text |
 
@@ -87,7 +87,7 @@ All rows use **1,024 completion tokens**, cold prefill (`--no-cache`, 0 cached t
 - NemoChonk Nano 95B: `omlx@ec591097` / `quicksilver@f5a732c0` (Old: stock MLX `0.33.0` + native).
 - GLM-5.3 Flash (`spec off` & `dspark`): `omlx@8d8a2149` / `quicksilver@d6715cad` (Old: stock MLX `0.33.0` + native).
 - DeepSeek-V4.1-Flash (pre-PR #4): `omlx@ec591097` / `quicksilver@f5a732c0` (Old: stock MLX `0.33.0` + native).
-- Muse Glimmer 1.5 30B (16K): `omlx@fb1a46d6` (`0.8.10`) / shipped `mlx-0.33.0+quicksilver.1` wheel vs `omlx@fb1a46d6` + native + stock MLX `0.33.0`.
+- Muse Glimmer 1.5 30B (16K): `omlx@fb1a46d6` (`0.8.10`) / the same `mlx-0.33.0+quicksilver.1` `cp312` wheel as the Qwen4 row above (`sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`) vs `omlx@fb1a46d6` + native + stock MLX `0.33.0`.
 
 ---
 
@@ -127,7 +127,7 @@ Sweep rows run a single request per context length (`max_tokens=16384`, cold pre
 | [**Qwen 3.8 Flash**](models/qwen38-flash.md) @ 128K | 9,234 | Old | 5,734.3 | 105.48 | 22.86 | 110.40 | 76.1 | 117.63 | baseline | baseline |
 | [**Qwen 3.8 Flash**](models/qwen38-flash.md) @ 128K | 9,234 | **New (0.8.10)** | **5,894.1 (+2.8%)** | 103.50 (-1.9%) | **22.24** | 111.46 | 75.6 | **111.49** | **-6.14 GiB (-5.2%)** | identical |
 | [**NemoChonk Nano 95B**](models/nemochonk-nano-95b.md) @ 64K | 5,678 / 4,826 | Old | 4,978.7 | 150.62 | 12.35 | 50.04 | 72.9 | 60.33 | baseline | baseline |
-| [**NemoChonk Nano 95B**](models/nemochonk-nano-95b.md) @ 64K | 5,678 / 4,826 | **New (0.8.10)** | **5,336.7 (+7.2%)** | 148.75 (-1.2%) | **11.52** | **43.96** | **73.3** | **58.26** | **-2.07 GiB (-3.4%)** | diverged *(near-tie ~tok 149)* |
+| [**NemoChonk Nano 95B**](models/nemochonk-nano-95b.md) @ 64K | 5,678 / 4,826 | **New (0.8.10)** | **5,336.7 (+7.2%)** | 148.75 (-1.2%) | **11.52** | 43.96 | **73.3** | **58.26** | **-2.07 GiB (-3.4%)** | diverged *(near-tie ~tok 149; wall times not comparable: 852 fewer tokens)* |
 | [**NemoChonk Nano 95B**](models/nemochonk-nano-95b.md) @ 256K | 168 | Old | 4,684.8 | 297.08 | 52.68 | 53.24 | 96.6 | 62.71 | baseline | baseline |
 | [**NemoChonk Nano 95B**](models/nemochonk-nano-95b.md) @ 256K | 168 | **New (0.8.10)** | **4,884.5 (+4.3%)** | 286.63 (-3.5%) | **50.53** | **51.11** | **96.6** | **60.43** | **-2.28 GiB (-3.6%)** | identical |
 | [**GLM-5.3 Flash**](models/glm-53-flash.md) @ 64K *(spec off)* | 16,384 | Old | 2,167.5 | 53.21 | 30.24 | 338.12 | - | 119.76 | baseline | baseline |
@@ -139,12 +139,12 @@ Sweep rows run a single request per context length (`max_tokens=16384`, cold pre
 | [**Muse Glimmer 1.5 30B**](models/muse-glimmer-15-30b.md) @ 256K | 4,867 | Old | 1,472.0 | 36.42 | 164.62 | 298.21 | - | 29.52 | baseline | baseline |
 | [**Muse Glimmer 1.5 30B**](models/muse-glimmer-15-30b.md) @ 256K | 4,867 | **New** *(untuned)* | 1,454.8 (-1.2%) | **36.62 (+0.5%)** | 166.56 | 299.44 | - | **24.21** | **-5.31 GiB (-18.0%)** | identical |
 | [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) @ 64K *(post-PR #4)* | 536 | Old | 3,439.9 | 127.56 | 19.05 | 23.25 | 95.1 | 330.78 | baseline | baseline |
-| [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) @ 64K *(post-PR #4)* | 536 | **New (0.8.10)** | **3,540.2 (+2.9%)** | **131.92 (+3.4%)** | **18.51** | **22.57** | **95.1** | **328.36** | **-2.42 GiB (-0.7%)** | identical |
+| [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) @ 64K *(post-PR #4)* | 536 | New (0.8.10) | 3,540.2 *(not decided)* | 131.92 *(not decided)* | 18.51 | 22.57 | 95.1 | 328.36 | -2.42 GiB (-0.7%) | identical |
 | [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) @ 256K *(post-PR #4)* | 613 | Old | 3,510.0 | 116.69 | 74.68 | 79.93 | 94.2 | 331.32 | baseline | baseline |
-| [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) @ 256K *(post-PR #4)* | 613 | **New (0.8.10)** | **3,642.9 (+3.8%)** | **120.05 (+2.9%)** | **71.96** | **77.06** | **94.2** | **328.93** | **-2.39 GiB (-0.7%)** | identical |
+| [**DeepSeek-V4.1-Flash**](models/deepseek-v41-flash.md) @ 256K *(post-PR #4)* | 613 | New (0.8.10) | 3,642.9 *(not decided)* | 120.05 *(not decided)* | 71.96 | 77.06 | 94.2 | 328.93 | -2.39 GiB (-0.7%) | identical |
 
 **Row provenance (oMLX commit / Quicksilver commit):**
-- New 0.8.10 sweep rows (Qwen4 64K, Qwen 3.8 Flash 64K/128K, NemoChonk Nano 64K/256K, GLM-5.3 Flash 64K/256K, Muse Glimmer 64K, DeepSeek-V4.1-Flash post-PR #4 64K/256K): `omlx@fb1a46d6` (`0.8.10`) / shipped `mlx-0.33.0+quicksilver.1` wheel (zero native `_ext`) vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0`.
+- New 0.8.10 sweep rows (Qwen4 64K, Qwen 3.8 Flash 64K/128K, NemoChonk Nano 64K/256K, GLM-5.3 Flash 64K/256K, Muse Glimmer 64K, DeepSeek-V4.1-Flash post-PR #4 64K/256K): `omlx@fb1a46d6` (`0.8.10`) / `mlx-0.33.0+quicksilver.1` `cp312` wheel (`quicksilver@a0f39988`, `sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`, zero native `_ext`; not the published wheel file, see the Qwen4 row of the 16K table) vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0`.
 - Qwen4 35B A3B (256K, 512K, 1M) & Muse Glimmer 1.5 30B (256K): `omlx@01571cef` / `quicksilver@f5a732c0` (Old: `01571cef` + native + stock MLX `0.33.0`).
 - Inkling 2 Mini (16K): `omlx@bd4138ad` / `quicksilver@d6715cad` (pre-decode-tuning sweep).
 - Inkling 2 Mini (64K, 256K): `omlx@01571cef` / `quicksilver@f5a732c0`.

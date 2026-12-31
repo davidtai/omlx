@@ -44,7 +44,7 @@
 | **1M** | 2,927 | Old (Stock + native) | 7,180.6 | 84.81 | 143.75 | 178.25 | 85.9 | 219.51 | baseline | baseline |
 | **1M** | 2,927 | **New (0MLX)** | **7,347.3 (+2.3%)** | **90.42 (+6.6%)** | **140.49** | **172.85** | 86.0 | **68.73** | **-150.78 GiB (-68.7%)** | identical |
 
-*Provenance: `omlx@01571cef` / `quicksilver@f5a732c0` vs `omlx@01571cef` + native + stock MLX `0.33.0`. Both arms report macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`).*
+*Provenance: 64K ran on `omlx@fb1a46d6` (`0.8.10`) / the same wheel as the 16K A/B above (`sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`) vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0`; 256K–1M ran on `omlx@01571cef` / `quicksilver@f5a732c0` vs `omlx@01571cef` + native + stock MLX `0.33.0`. Both arms report macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`).*
 
 ---
 

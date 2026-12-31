@@ -25,11 +25,11 @@
 | Context | Out (tok) | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Peak Mem Δ | Text |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
 | **64K** | 5,678 | Old (Stock + native) | 4,978.7 | 150.62 | 12.35 | 50.04 | 72.9 | 60.33 | baseline | baseline |
-| **64K** | 4,826 | **New (0MLX 0.8.10)** | **5,336.7 (+7.2%)** | 148.75 (-1.2%) | **11.52** | **43.96** | **73.3** | **58.26** | **-2.07 GiB (-3.4%)** | diverged *(near-tie `value`/`item` ~tok 149)* |
+| **64K** | 4,826 | **New (0MLX 0.8.10)** | **5,336.7 (+7.2%)** | 148.75 (-1.2%) | **11.52** | 43.96 | **73.3** | **58.26** | **-2.07 GiB (-3.4%)** | diverged *(near-tie `value`/`item` ~tok 149; wall times not comparable: 852 fewer tokens)* |
 | **256K** | 168 | Old (Stock + native) | 4,684.8 | 297.08 | 52.68 | 53.24 | 96.6 | 62.71 | baseline | baseline |
 | **256K** | 168 | **New (0MLX 0.8.10)** | **4,884.5 (+4.3%)** | 286.63 (-3.5%) | **50.53** | **51.11** | **96.6** | **60.43** | **-2.28 GiB (-3.6%)** | **identical** |
 
-*Provenance: `omlx@fb1a46d6` (`0.8.10`) / shipped `mlx-0.33.0+quicksilver.1` wheel vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0`.*
+*Provenance: `omlx@fb1a46d6` (`0.8.10`) / `mlx-0.33.0+quicksilver.1` `cp312` wheel (`quicksilver@a0f39988`, `sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`) vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0`.*
 
 ---
 

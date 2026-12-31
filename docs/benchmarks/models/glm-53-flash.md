@@ -45,7 +45,7 @@
 | **256K** | 16,384 | Old (Stock + native) | 2,120.1 | 50.64 | 123.65 | 447.16 | - | 123.13 | baseline | baseline |
 | **256K** | 16,384 | **New (0MLX 0.8.10)** | 2,049.8 (-3.3%) | 49.45 (-2.3%) | 127.89 | 459.17 | - | 124.22 | +1.09 GiB (+0.9%) | diverged *(near-tie ~tok 298)* |
 
-*Provenance: 64K & 256K ran on `omlx@fb1a46d6` (`0.8.10`) / shipped `mlx-0.33.0+quicksilver.1` wheel vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0` (both arms hit the 16,384 output cap during reasoning; both divergences are 1-ULP near-tie greedy flips ~300–390 tokens in).*
+*Provenance: 64K & 256K ran on `omlx@fb1a46d6` (`0.8.10`) / `mlx-0.33.0+quicksilver.1` `cp312` wheel (`quicksilver@a0f39988`, `sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`) vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0` (both arms hit the 16,384 output cap during reasoning; both divergences are near-tie greedy flips ~300–390 tokens in).*
 
 ---
 

@@ -29,7 +29,7 @@
 | **128K** | 9,234 | Old (Stock + native) | 5,734.3 | 105.48 | 22.86 | 110.40 | 76.1 | 117.63 | baseline | baseline |
 | **128K** | 9,234 | **New (0MLX 0.8.10)** | **5,894.1 (+2.8%)** | 103.50 (-1.9%) | **22.24** | 111.46 | 75.6 | **111.49** | **-6.14 GiB (-5.2%)** | **identical** |
 
-*Provenance: `omlx@fb1a46d6` (`0.8.10`) / shipped `mlx-0.33.0+quicksilver.1` wheel vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0`.*
+*Provenance: `omlx@fb1a46d6` (`0.8.10`) / `mlx-0.33.0+quicksilver.1` `cp312` wheel (`quicksilver@a0f39988`, `sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`) vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0`.*
 
 ---
 
