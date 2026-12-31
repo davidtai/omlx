@@ -265,6 +265,7 @@ from .exceptions import (
 )
 from .model_settings import (
     ModelSettings,
+    SettingsSaveError,
     forced_ct_keys,
     merge_chat_template_kwargs,
     merge_chat_template_request_kwargs,
@@ -1161,6 +1162,14 @@ async def invalid_request_error_handler(
     )
     content = _error_body_for(request, str(exc), 400, param=exc.field)
     return JSONResponse(status_code=400, content=content)
+
+
+@app.exception_handler(SettingsSaveError)
+async def settings_save_error_handler(request: FastAPIRequest, exc: SettingsSaveError):
+    """Tell the user which file could not be saved."""
+    return await http_exception_handler(
+        request, HTTPException(status_code=500, detail=str(exc))
+    )
 
 
 @app.exception_handler(RequestAbortedError)

@@ -27,12 +27,16 @@ import os
 import shutil
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, fields
-from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from .config import parse_size
-from .utils.json_store import edit_json, file_lock, read_json_object
+from .utils.json_store import (
+    corrupt_backup_path,
+    edit_json,
+    file_lock,
+    read_json_object,
+)
 from .utils.network import (
     is_valid_alias,
     is_valid_bind_host,
@@ -1589,9 +1593,7 @@ class GlobalSettings:
         # A corrupt settings file silently reverting the server to
         # defaults is security-relevant (auth.api_key lives here), so
         # preserve the evidence and be loud instead of a debug-level shrug.
-        backup = path.with_name(
-            f"{path.name}.corrupt-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-        )
+        backup = corrupt_backup_path(path)
         try:
             with file_lock(path):
                 try:

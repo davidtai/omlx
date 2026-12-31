@@ -2,11 +2,13 @@
 """Tests for profile/template CRUD on ModelSettingsManager."""
 
 import json
+import os
 
 import pytest
 
 from omlx.model_profiles import InvalidProfileNameError
 from omlx.model_settings import ModelSettings, ModelSettingsManager
+from omlx.utils.json_store import replace_file
 
 
 @pytest.fixture
@@ -909,7 +911,9 @@ class TestTemplateApplication:
         assert mgr.get_profile("m", "coding") == original
         assert mgr.get_settings("m").temperature == 0.2
 
-    @pytest.mark.parametrize("operation", ["apply", "rename", "delete"])
+    @pytest.mark.parametrize(
+        "operation", ["apply", "rename", "delete", "rename_profile"]
+    )
     def test_second_file_write_failure_rolls_back(
         self, mgr, tmp_path, monkeypatch, operation
     ):
@@ -918,25 +922,35 @@ class TestTemplateApplication:
         mgr.update_template("coding", settings={"temperature": 0.9})
         before = mgr.get_profile("m", "coding")
 
-        def fail():
-            raise OSError("Disk full")
+        uses_settings = operation in ("apply", "rename_profile")
+        second = mgr.settings_file if uses_settings else mgr.templates_file
+        written = []
+        replace = os.replace
 
-        monkeypatch.setattr(
-            mgr, "_save" if operation == "apply" else "_save_templates", fail
-        )
+        def fail(source, target):
+            if target == second:
+                raise OSError("Disk full")
+            written.append(target)
+            replace(source, target)
+
+        monkeypatch.setattr("omlx.utils.json_store.os.replace", fail)
         with pytest.raises(OSError, match="Disk full"):
             if operation == "apply":
                 mgr.apply_template("m", "coding")
             elif operation == "rename":
                 mgr.update_template("coding", new_name="new")
+            elif operation == "rename_profile":
+                mgr.update_profile("m", "coding", new_name="new")
             else:
                 mgr.delete_template("coding")
+        assert written == [mgr.profiles_file, mgr.profiles_file]
         restored = ModelSettingsManager(tmp_path)
         for instance in (mgr, restored):
             assert instance.get_profile("m", "coding") == before
             assert instance.get_template("coding") is not None
             assert instance.get_template("new") is None
             assert instance.get_settings("m").temperature == 0.2
+            assert instance.get_settings("m").active_profile_name == "coding"
 
 
 def _write_legacy_profile_storage(tmp_path):
@@ -1040,26 +1054,23 @@ def test_reference_repair_failure_retains_original_documents(
 ):
     documents = _write_legacy_profile_storage(tmp_path)
     originals = {name: (tmp_path / name).read_bytes() for name in documents}
-    write = ModelSettingsManager._write_profile_repair
+    replace = os.replace
 
-    def fail_write(path, content):
-        in_backup = path.parent != tmp_path
-        if path.name == "model_profiles.json" and in_backup and failure == "backup":
+    def fail_backup(path, content):
+        if path.name == "model_profiles.json" and failure == "backup":
             raise OSError("Backup unavailable")
-        if (
-            path.name == "model_settings.json"
-            and not in_backup
-            and failure == "second_write"
-        ):
-            raise OSError("Settings write unavailable")
-        if in_backup and failure == "corrupt_backup":
+        if failure == "corrupt_backup":
             content = b"corrupt backup"
-        write(path, content)
+        replace_file(path, content)
+
+    def fail_replace(source, target):
+        if target == tmp_path / "model_profiles.json" and failure == "second_write":
+            raise OSError("Profiles write unavailable")
+        replace(source, target)
 
     with monkeypatch.context() as patch:
-        patch.setattr(
-            ModelSettingsManager, "_write_profile_repair", staticmethod(fail_write)
-        )
+        patch.setattr("omlx.model_settings.replace_file", fail_backup)
+        patch.setattr("omlx.utils.json_store.os.replace", fail_replace)
         ModelSettingsManager(tmp_path)
         backup = next(tmp_path.glob("profile-reference-backup-*"))
         first_backup = backup / "model_settings.json"
@@ -1091,22 +1102,28 @@ def test_reference_repair_failure_retains_original_documents(
 def test_reference_repair_rollback_failure_reports_backup(tmp_path, monkeypatch, caplog):
     documents = _write_legacy_profile_storage(tmp_path)
     originals = {name: (tmp_path / name).read_bytes() for name in documents}
-    write = ModelSettingsManager._write_profile_repair
+    settings_file = tmp_path / "model_settings.json"
+    replace = os.replace
+    written = []
 
-    def fail_write(path, content):
-        if path.parent == tmp_path:
-            if path.name == "model_settings.json":
-                raise OSError("Settings write unavailable")
-            if content == originals[path.name]:
-                raise OSError("Rollback unavailable")
-        write(path, content)
+    def fail_replace(source, target):
+        if target == tmp_path / "model_profiles.json":
+            raise OSError("Profiles write unavailable")
+        if target in written:
+            raise OSError("Rollback unavailable")
+        written.append(target)
+        replace(source, target)
 
-    monkeypatch.setattr(
-        ModelSettingsManager, "_write_profile_repair", staticmethod(fail_write)
-    )
-    with pytest.raises(OSError, match="Rollback unavailable"):
+    with monkeypatch.context() as patch:
+        patch.setattr("omlx.utils.json_store.os.replace", fail_replace)
         ModelSettingsManager(tmp_path)
     backup = next(tmp_path.glob("profile-reference-backup-*"))
     assert str(backup) in caplog.text
+    assert f"Could not restore {settings_file}" in caplog.text
+    assert "OSError: Profiles write unavailable" in caplog.text
     for name, content in originals.items():
         assert (backup / name).read_bytes() == content
+
+    ModelSettingsManager(tmp_path)
+    profiles = json.loads((tmp_path / "model_profiles.json").read_bytes())
+    assert profiles["profiles"]["m"]["orphan"]["source_template"] is None
