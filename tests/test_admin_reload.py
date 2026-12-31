@@ -3,6 +3,7 @@
 
 import asyncio
 import json
+import shutil
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,7 +14,11 @@ from fastapi.testclient import TestClient
 import omlx.server  # noqa: F401 — ensure server module is imported first
 import omlx.admin.routes as admin_routes
 from omlx.engine_pool import EnginePool
-from omlx.model_settings import InitialSettingsResult, ModelSettingsManager
+from omlx.model_settings import (
+    InitialSettingsResult,
+    ModelSettings,
+    ModelSettingsManager,
+)
 
 
 def _setup_mocks(
@@ -414,6 +419,95 @@ class TestReloadSettingsPersistence:
         assert body["settings_error"]
         assert pool.get_model_ids() == ["model-a"]
         assert not manager.has_settings("model-a")
+
+
+def _default_model_client(tmp_path, monkeypatch, default, saved=False):
+    """Two models, model-a and model-b, behind a real ServerState."""
+    client, pool, manager = _reload_client(tmp_path, monkeypatch)
+    models = tmp_path / "models"
+    shutil.copytree(models / "model-a", models / "model-b")
+    global_settings = admin_routes._get_global_settings()
+    global_settings.get_effective_model_dirs.return_value = [models]
+    pool.discover_models(str(models))
+    if saved:
+        manager.set_settings(default, ModelSettings(is_default=True))
+    state = omlx.server.ServerState(
+        engine_pool=pool, settings_manager=manager, default_model=default
+    )
+    monkeypatch.setattr(omlx.server, "_server_state", state)
+    return client, state, global_settings
+
+
+class TestDefaultModelFollowsThePool:
+    @pytest.mark.parametrize("saved", [False, True])
+    def test_deleting_the_default_selects_another(self, tmp_path, monkeypatch, saved):
+        client, state, _ = _default_model_client(
+            tmp_path, monkeypatch, "model-a", saved
+        )
+
+        assert client.delete("/admin/api/hf/models/model-a").status_code == 200
+        assert state.default_model == "model-b"
+
+        assert client.delete("/admin/api/hf/models/model-b").status_code == 200
+        assert state.default_model is None
+
+    def test_deleting_another_model_keeps_the_default(self, tmp_path, monkeypatch):
+        client, state, _ = _default_model_client(tmp_path, monkeypatch, "model-b")
+        models = tmp_path / "models"
+        shutil.copytree(models / "model-a", models / "model-c")
+
+        assert client.delete("/admin/api/hf/models/model-c").status_code == 200
+
+        assert state.default_model == "model-b"
+
+    def test_a_default_the_user_turned_off_stays_off(self, tmp_path, monkeypatch):
+        client, state, _ = _default_model_client(
+            tmp_path, monkeypatch, "model-a", saved=True
+        )
+        monkeypatch.setattr(admin_routes, "_get_server_state", lambda: state)
+        settings_url = "/admin/api/models/model-a/settings"
+
+        assert client.put(settings_url, json={"is_default": False}).status_code == 200
+        assert client.delete("/admin/api/hf/models/model-b").status_code == 200
+        assert state.default_model is None
+        assert client.post("/admin/api/reload").status_code == 200
+        assert state.default_model is None
+
+        assert client.put(settings_url, json={"is_default": True}).status_code == 200
+        assert client.post("/admin/api/reload").status_code == 200
+        assert state.default_model == "model-a"
+
+    def test_changed_model_dirs_select_another_until_the_saved_one_is_back(
+        self, tmp_path, monkeypatch
+    ):
+        client, state, global_settings = _default_model_client(
+            tmp_path, monkeypatch, "model-b", saved=True
+        )
+        other = tmp_path / "other"
+        shutil.copytree(tmp_path / "models" / "model-a", other / "model-x")
+
+        global_settings.get_effective_model_dirs.return_value = [other]
+        assert client.post("/admin/api/reload").status_code == 200
+        assert state.default_model == "model-x"
+
+        global_settings.get_effective_model_dirs.return_value = [tmp_path / "models"]
+        assert client.post("/admin/api/reload").status_code == 200
+        assert state.default_model == "model-b"
+
+    def test_a_failed_rescan_leaves_no_stale_default(self, tmp_path, monkeypatch):
+        _, state, _ = _default_model_client(tmp_path, monkeypatch, "model-a")
+
+        def fail(*args, **kwargs):
+            raise OSError("disk gone")
+
+        monkeypatch.setattr(state.engine_pool, "discover_models", fail)
+        success, _, _ = asyncio.run(
+            admin_routes._apply_model_dirs_runtime([str(tmp_path / "models")])
+        )
+
+        assert success is False
+        assert state.engine_pool.get_model_ids() == []
+        assert state.default_model is None
 
 
 def test_global_settings_reports_initial_settings_pending(monkeypatch):
