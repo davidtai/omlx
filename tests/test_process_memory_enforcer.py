@@ -275,10 +275,6 @@ def mock_engine_pool():
     pool._mark_pending_unload_locked = MagicMock(
         side_effect=_mark_pending_unload_locked
     )
-    pool._scheduled_pending_unloads = []
-    pool._schedule_pending_unload_locked = MagicMock(
-        side_effect=pool._scheduled_pending_unloads.append
-    )
     return pool
 
 
@@ -1707,9 +1703,26 @@ class TestSingleModelMemoryPressure:
             )
             await enforcer._check_and_enforce()
 
-        engine.abort_all_requests.assert_awaited_once()
+        engine.abort_all_requests.assert_not_awaited()
         enforcer._engine_pool._unload_engine.assert_awaited_once_with("big-model")
         assert entry.engine is None
+
+    @pytest.mark.asyncio
+    async def test_idle_model_with_scheduler_work_is_queued_not_stopped(self, enforcer):
+        """An idle victim whose aborted request is still in the scheduler."""
+        pool = enforcer._engine_pool
+        entry = _make_entry("big-model", engine=MagicMock())
+        pool._entries = {"big-model": entry}
+        pool._find_lru_victim.return_value = "big-model"
+        pool._unload_pending_if_idle_locked.side_effect = None
+        pool._unload_pending_if_idle_locked.return_value = False
+
+        with patch("omlx.process_memory_enforcer.mx") as mock_mx:
+            mock_mx.get_active_memory.return_value = 15 * 1024**3
+            await asyncio.wait_for(enforcer._check_and_enforce(), timeout=5)
+
+        pool._unload_engine.assert_not_awaited()
+        assert entry.pending_unload_reason == "hard memory pressure"
 
     @pytest.mark.asyncio
     async def test_single_busy_model_aborts_and_keeps_model_at_hard_pressure(
@@ -1841,36 +1854,6 @@ class TestSingleModelMemoryPressure:
         enforcer._engine_pool._unload_engine.assert_awaited_once_with("big-model")
 
     @pytest.mark.asyncio
-    async def test_single_busy_model_schedules_retry_when_still_busy_after_abort(
-        self, enforcer
-    ):
-        """The pending-unload latch must not depend on a later manual drain check.
-
-        _check_and_enforce()'s while loop is not revisited once pressure recovers
-        to "ok" (an earlier branch returns before reaching it), so if the busy
-        victim has not drained by the time this tick's single inline
-        _unload_pending_if_idle_locked call runs, nothing else will ever retry it.
-        """
-        engine = MagicMock()
-        engine.has_active_requests.return_value = False
-        engine.abort_all_requests = AsyncMock(return_value=3)
-        entry = _make_entry("big-model", engine=engine)
-        entry.in_use = 1
-        enforcer._engine_pool._entries = {"big-model": entry}
-        enforcer._engine_pool._find_lru_victim.return_value = None
-
-        with patch("omlx.process_memory_enforcer.mx") as mock_mx:
-            mock_mx.get_active_memory.side_effect = _cycling(
-                [13 * 1024**3, 13 * 1024**3]
-            )
-            await enforcer._check_and_enforce()
-
-        assert entry.pending_unload_reason == "hard memory pressure"
-        enforcer._engine_pool._schedule_pending_unload_locked.assert_called_once_with(
-            "big-model"
-        )
-
-    @pytest.mark.asyncio
     async def test_two_models_one_inferring_evicts_idle(self, enforcer):
         """Scenario 1: Two models, only one inferring. Evict idle LRU."""
         engine_active = MagicMock()
@@ -1902,8 +1885,8 @@ class TestSingleModelMemoryPressure:
             await enforcer._check_and_enforce()
 
         enforcer._engine_pool._unload_engine.assert_awaited_once_with("idle-model")
-        # Idle model's requests aborted before eviction (0 requests)
-        engine_idle.abort_all_requests.assert_awaited_once()
+        # An idle model has nothing to abort
+        engine_idle.abort_all_requests.assert_not_awaited()
         # Active model's requests NOT aborted
         engine_active.abort_all_requests.assert_not_awaited()
         assert entry_active.engine is not None

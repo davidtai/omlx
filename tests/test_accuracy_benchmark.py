@@ -218,7 +218,7 @@ class TestRunAccuracyBenchmark:
         mock_pool = MagicMock()
         mock_pool.get_loaded_model_ids = MagicMock(return_value=[])
         mock_pool.get_engine = AsyncMock(return_value=mock_engine)
-        mock_pool._unload_engine = AsyncMock()
+        mock_pool.unload_or_raise = AsyncMock()
         mock_pool.release_engine = AsyncMock()
 
         # Mock evaluator
@@ -260,7 +260,7 @@ class TestRunAccuracyBenchmark:
         mock_pool = MagicMock()
         mock_pool.get_loaded_model_ids = MagicMock(return_value=[])
         mock_pool.get_engine = AsyncMock(return_value=MagicMock())
-        mock_pool._unload_engine = AsyncMock()
+        mock_pool.unload_or_raise = AsyncMock()
         mock_pool.release_engine = AsyncMock()
 
         mock_evaluator = MagicMock()
@@ -296,8 +296,8 @@ class TestRunAccuracyBenchmark:
         mock_pool.get_loaded_model_ids = MagicMock(return_value=["other", "target"])
         mock_pool._force_lm_replaces_engine = MagicMock(return_value=False)
         mock_pool.get_engine = AsyncMock(return_value=MagicMock())
-        mock_pool._unload_engine = AsyncMock(
-            side_effect=lambda mid: order.append(("unload", mid))
+        mock_pool.unload_or_raise = AsyncMock(
+            side_effect=lambda ids, reason: order.extend(("unload", m) for m in ids)
         )
         mock_pool.release_engine = AsyncMock(
             side_effect=lambda mid: order.append(("release", mid))
@@ -338,7 +338,7 @@ class TestSamplingProfile:
         mock_pool = MagicMock()
         mock_pool.get_loaded_model_ids = MagicMock(return_value=[])
         mock_pool.get_engine = AsyncMock(return_value=mock_engine)
-        mock_pool._unload_engine = AsyncMock()
+        mock_pool.unload_or_raise = AsyncMock()
         mock_pool.release_engine = AsyncMock()
         mock_pool._settings_manager.get_settings = MagicMock(return_value=model_settings)
         return mock_pool
@@ -508,7 +508,7 @@ class TestExternalAccuracyRun:
         assert run.status == "completed"
         mock_pool.get_engine.assert_not_called()
         mock_pool.get_loaded_model_ids.assert_not_called()
-        mock_pool._unload_engine.assert_not_called()
+        mock_pool.unload_or_raise.assert_not_called()
         mock_adapter.preflight.assert_awaited_once()
         adapter_cls.assert_called_once_with(mock_client, "deterministic")
         # Evaluator got the adapter, empty sampling kwargs, thinking off
@@ -676,7 +676,7 @@ class TestLocalTruncation:
         pool = MagicMock()
         pool.get_loaded_model_ids = MagicMock(return_value=[])
         pool.get_engine = AsyncMock(return_value=AsyncMock())
-        pool._unload_engine = AsyncMock()
+        pool.unload_or_raise = AsyncMock()
         pool.release_engine = AsyncMock()
         pool._settings_manager = None
         run = create_run(
@@ -783,9 +783,8 @@ class _StubEnginePool:
     def _force_lm_replaces_engine(self, model_id):
         return False
 
-    async def _unload_engine(self, model_id):
-        if model_id in self.loaded:
-            self.loaded.remove(model_id)
+    async def unload_or_raise(self, model_ids, *, reason):
+        self.loaded = [m for m in self.loaded if m not in model_ids]
 
     async def get_engine(self, model_id, force_lm=False, _lease=False):
         if model_id not in self.loaded:
@@ -1021,7 +1020,7 @@ class TestCommunityUpload:
         pool = MagicMock()
         pool.get_loaded_model_ids = MagicMock(return_value=[])
         pool.get_engine = AsyncMock(return_value=mock_engine)
-        pool._unload_engine = AsyncMock()
+        pool.unload_or_raise = AsyncMock()
         pool.release_engine = AsyncMock()
         pool._settings_manager = None
         return pool

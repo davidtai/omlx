@@ -240,8 +240,8 @@ class _FakePool:
     async def release_engine(self, model_id):
         self.in_use -= 1
 
-    async def _unload_engine(self, model_id):
-        self.unloaded.append(model_id)
+    async def unload_or_raise(self, model_ids, *, reason):
+        self.unloaded.extend(model_ids)
         self.in_use_at_unload.append(self.in_use)
 
     def get_entry(self, model_id):

@@ -15,6 +15,7 @@ from omlx.engine_core import _raise_request_output_error
 from omlx.engine_pool import EngineEntry, EnginePool
 from omlx.exceptions import RequestAbortedError
 from omlx.model_settings import ModelSettings, ModelSettingsManager
+from omlx.process_memory_enforcer import memory_pressure_reason
 from omlx.request import RequestOutput
 
 UNLOAD_ABORT_MESSAGE = "Request aborted because model 'model-a' is being unloaded"
@@ -78,8 +79,19 @@ async def test_idle_model_unload_returns_completed():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reason", ["manual admin unload", "manual unload"])
-async def test_lease_rejected_during_manual_unload_uses_unload_error(reason):
+@pytest.mark.parametrize(
+    "reason, status",
+    [
+        ("manual admin unload", 409),
+        ("manual unload", 409),
+        ("models reloaded", 409),
+        ("model deleted", 409),
+        ("benchmark", 409),
+        (memory_pressure_reason("soft"), 507),
+        (memory_pressure_reason("hard"), 507),
+    ],
+)
+async def test_only_memory_pressure_rejects_a_lease_with_507(reason, status):
     pool = MagicMock()
     pool.get_abort_requested_reason.return_value = reason
     lease = server._LLMEngineLease(model_id="model-a")
@@ -90,10 +102,11 @@ async def test_lease_rejected_during_manual_unload_uses_unload_error(reason):
     ):
         await server._raise_if_llm_lease_abort_requested(lease)
 
-    assert exc_info.value.status_code == 409
-    assert exc_info.value.detail == (
-        "Request aborted because this model is being unloaded."
-    )
+    assert exc_info.value.status_code == status
+    if status == 409:
+        assert exc_info.value.detail == (
+            "Request aborted because this model is being unloaded."
+        )
 
 
 @pytest.mark.asyncio

@@ -342,12 +342,13 @@ def _make_realtime_engine(stub):
     return engine
 
 
-def _ws_client(engine):
+def _ws_client(engine, unload_reason=None):
     app = FastAPI()
     app.include_router(realtime_router)
 
     pool = MagicMock()
     pool.get_engine = AsyncMock(return_value=engine)
+    pool.get_pending_unload_reason.side_effect = lambda _model: unload_reason
     return (
         patch("omlx.api.audio_routes._get_engine_pool", return_value=pool),
         patch("omlx.api.audio_routes._verify_ws_api_key", return_value=True),
@@ -385,6 +386,23 @@ class TestRealtimeWebSocket:
 
         assert stub.released
         assert len(stub.fed) == 3200
+
+    def test_unload_ends_the_session_with_its_text_and_a_reason(self):
+        stub = _StubRealtimeSession(final=["last words"])
+        p1, p2, p3, client = _ws_client(
+            _make_realtime_engine(stub), unload_reason="cache settings changed"
+        )
+        with p1, p2, p3, client, client.websocket_connect(WS_PATH) as ws:
+            ws.send_json({"type": "start", "model": "whisper", "api_key": "k"})
+            assert ws.receive_json() == {"type": "ready"}
+            assert ws.receive_json()["delta"] == "last words"
+            assert ws.receive_json() == {
+                "type": "transcript.done",
+                "text": "last words",
+                "reason": "The model is being unloaded: cache settings changed",
+            }
+            assert ws.receive()["code"] == 1012
+        assert stub.released
 
     def test_invalid_api_key_rejected(self):
         stub = _StubRealtimeSession()
@@ -889,7 +907,7 @@ def _voice_client(engine, key_ok=True):
     pool = MagicMock()
     pool.get_engine = AsyncMock(return_value=engine)
     pool.release_engine = AsyncMock()
-    pool.get_abort_requested_reason = MagicMock(return_value=None)
+    pool.get_pending_unload_reason = MagicMock(return_value=None)
     patches = (
         patch("omlx.api.audio_routes._get_engine_pool", return_value=pool),
         patch("omlx.api.audio_routes._verify_ws_api_key", return_value=key_ok),
@@ -1266,6 +1284,22 @@ class TestRealtimeVoiceWebSocket:
             assert ws.receive_json()["error"]["code"] == "session_locked"
         assert backend.stopped == 1
         assert backend.truncated == [0.5]
+
+    def test_unload_without_abort_closes_the_session(self, monkeypatch):
+        monkeypatch.setattr(
+            "omlx.api.audio_routes.REALTIME_UNLOAD_POLL_SECONDS", 0.01
+        )
+        engine = _voice_engine(_StubVoiceBackend(), self.executor)
+        (p1, p2, p3), pool, client = _voice_client(engine)
+        pool.get_abort_requested_reason.return_value = None
+        with p1, p2, p3, client, client.websocket_connect(VOICE_PATH) as ws:
+            assert ws.receive_json()["type"] == "session.created"
+            pool.get_pending_unload_reason.return_value = "cache settings changed"
+            error = ws.receive_json()["error"]
+            assert error["code"] == "model_unloaded"
+            assert "cache settings changed" in error["message"]
+            assert ws.receive()["code"] == 1012
+        assert _eventually(lambda: pool.release_engine.await_count == 1)
 
     def test_rejected_connections(self):
         engine = _voice_engine(_StubVoiceBackend(), self.executor)

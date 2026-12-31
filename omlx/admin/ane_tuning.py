@@ -2613,8 +2613,9 @@ async def run_tuning(run: ANETuningRun, engine_pool: Any) -> None:
 
         run.phase = "unloading"
         run.message = "Unloading models before tuning…"
-        for model_id in list(engine_pool.get_loaded_model_ids()):
-            await engine_pool._unload_engine(model_id)
+        loaded_ids = engine_pool.get_loaded_model_ids()
+        if loaded_ids:
+            await engine_pool.unload_or_raise(loaded_ids, reason="ANE tuning")
 
         baseline = _Candidate("GPU only", False)
         await _measure_result_slot(
@@ -2921,7 +2922,9 @@ async def run_tuning(run: ANETuningRun, engine_pool: Any) -> None:
         run.message = "Unloading the test model..."
         try:
             if run.request.model_id in engine_pool.get_loaded_model_ids():
-                await engine_pool._unload_engine(run.request.model_id)
+                await engine_pool.unload_or_raise(
+                    [run.request.model_id], reason="ANE tuning"
+                )
         except Exception:
             logger.warning("Failed to unload model after ANE tuning", exc_info=True)
         finally:
@@ -3004,8 +3007,9 @@ async def _run_k2_tuning(run: ANETuningRun, engine_pool: Any) -> None:
         run.results = [_empty_result(candidate) for candidate in candidates]
         steps = 2 + max(3, run.request.repeats)
         run.total = len(candidates) * steps
-        for model_id in list(engine_pool.get_loaded_model_ids()):
-            await engine_pool._unload_engine(model_id)
+        loaded_ids = engine_pool.get_loaded_model_ids()
+        if loaded_ids:
+            await engine_pool.unload_or_raise(loaded_ids, reason="ANE tuning")
         for slot, candidate in enumerate(candidates):
             await _measure_result_slot(run, slot, engine_pool, base, candidate)
         _check_k2_budget(run)
@@ -3049,7 +3053,9 @@ async def _run_k2_tuning(run: ANETuningRun, engine_pool: Any) -> None:
         run.message = "Unloading the test model…"
         try:
             if run.request.model_id in engine_pool.get_loaded_model_ids():
-                await engine_pool._unload_engine(run.request.model_id)
+                await engine_pool.unload_or_raise(
+                    [run.request.model_id], reason="ANE tuning"
+                )
         except Exception as exc:
             logger.warning("Failed to unload model after K2 tuning", exc_info=True)
             terminal = "error", "error", "Test model cleanup failed"

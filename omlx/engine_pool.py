@@ -329,6 +329,9 @@ def _qwen35_cpu_share_estimated_bytes(
 _ADMISSION_CEILING_RECHECKS = 4
 _ADMISSION_CEILING_RECHECK_S = 0.25
 
+# How long delete, reload and benchmarks wait for busy models.
+UNLOAD_WAIT_S = 60.0
+
 
 def _settled_phys_footprint() -> int:
     """phys_footprint minus freed Metal buffers the kernel still charges."""
@@ -2831,9 +2834,10 @@ class EnginePool:
         """Mark a loaded model for unload once it is no longer busy.
 
         Caller must hold ``self._lock``. Returns True when a pending marker was
-        installed. The method deliberately does not unload by itself; call
-        ``_unload_pending_if_idle_locked`` after abort/release state changes.
-        Pinning is respected unless an explicit caller opts out.
+        installed. A task that unloads the model once it is quiet starts with
+        the marker, so a caller that is cancelled later leaves no model behind
+        that refuses every request. Call ``_unload_pending_if_idle_locked`` to
+        unload at once. Pinning is respected unless an explicit caller opts out.
         """
         entry = self._entries.get(model_id)
         if (
@@ -2847,6 +2851,7 @@ class EnginePool:
         entry.pending_unload_allow_pinned = allow_pinned
         if abort_requested:
             entry.abort_requested = True
+        self._schedule_pending_unload_locked(model_id)
         return True
 
     def _find_pending_unload_ready_locked(self) -> str | None:
@@ -2938,6 +2943,10 @@ class EnginePool:
                     return
                 if await self._unload_pending_if_idle_locked(model_id):
                     return
+                if entry.abort_requested:
+                    # A request that held a lease before the first abort can
+                    # enter the scheduler after it.
+                    await self._abort_requests_for_unload(entry, model_id)
             await asyncio.sleep(0.1)
 
     async def request_unload(
@@ -2946,6 +2955,7 @@ class EnginePool:
         *,
         reason: str = "manual unload",
         abort_active: bool = True,
+        wait_s: float = 0.0,
     ) -> bool:
         """Unload now when idle, otherwise abort and unload after quiescence.
 
@@ -2953,6 +2963,8 @@ class EnginePool:
         False when teardown was queued. New acquisitions are rejected while the
         pending marker is installed, so the engine can drain deterministically.
         With ``abort_active=False`` in-flight work and leases finish first.
+        ``wait_s`` bounds how long the call waits for a queued teardown, which
+        stays queued when the time is over.
         """
         async with self._lock:
             entry = self._entries.get(model_id)
@@ -2973,17 +2985,39 @@ class EnginePool:
                 abort_requested=abort_active,
                 allow_pinned=True,
             )
+            teardown = self._pending_unload_tasks[model_id]
             if abort_active:
                 await self._abort_requests_for_unload(entry, model_id)
 
             if await self._unload_pending_if_idle_locked(model_id):
                 return True
-            self._schedule_pending_unload_locked(model_id)
             logger.warning(
                 "Queued unload for model '%s' until active scheduler work drains",
                 model_id,
             )
+
+        if wait_s <= 0:
             return False
+        await asyncio.wait({teardown}, timeout=wait_s)
+        entry = self._entries.get(model_id)
+        return entry is None or (entry.engine is None and not entry.is_loading)
+
+    async def unload_or_raise(self, model_ids: list[str], *, reason: str) -> None:
+        """Abort and unload the models for a caller that needs them gone.
+
+        Raises ``ModelBusyError`` when one still has work after
+        ``UNLOAD_WAIT_S``. Its unload stays queued.
+        """
+        busy = [
+            model_id
+            for model_id in model_ids
+            if not await self.request_unload(model_id, reason=reason)
+        ]
+        deadline = time.monotonic() + UNLOAD_WAIT_S
+        for model_id in busy:
+            wait_s = deadline - time.monotonic()
+            if not await self.request_unload(model_id, reason=reason, wait_s=wait_s):
+                raise ModelBusyError(model_id, "unload")
 
     async def _abort_requests_for_unload(
         self, entry: EngineEntry, model_id: str
@@ -3004,6 +3038,11 @@ class EnginePool:
                 model_id,
                 exc_info=True,
             )
+
+    def get_pending_unload_reason(self, model_id: str) -> str | None:
+        """Why the model unloads as soon as its work ends, or None."""
+        entry = self._entries.get(model_id)
+        return entry.pending_unload_reason if entry is not None else None
 
     def is_abort_requested(self, model_id: str | None) -> bool:
         if model_id is None:
@@ -4188,8 +4227,8 @@ class EnginePool:
         barrier burns its rounds against a gauge that can even read
         negative and logs a bogus timeout (#2312).
         """
-        # Snapshot the items: admin unload routes call _unload_engine without
-        # the pool lock, so discover_models() can mutate _entries mid-iteration.
+        # Snapshot the items: discover_models() runs without the pool lock and
+        # can mutate _entries mid-iteration.
         for mid, e in list(self._entries.items()):
             if mid == model_id:
                 continue

@@ -64,6 +64,7 @@ def _make_mock_pool(tts_engine=None, model_id: str = "qwen3-tts") -> MagicMock:
     # A mock cache dir makes lifespan create MagicMock/ dirs in CWD.
     pool._scheduler_config.paged_ssd_cache_dir = None
     pool.get_engine = AsyncMock(return_value=tts_engine or _make_mock_tts_engine())
+    pool.release_engine = AsyncMock()
     pool.get_entry = MagicMock(
         return_value=MagicMock(
             model_type="audio_tts",
@@ -957,7 +958,7 @@ class TestTTSModelAliasResolution:
                 assert response.status_code == 200
                 # Verify pool.get_engine was called with the resolved ID
                 mock_pool.get_engine.assert_awaited_once_with(
-                    "Qwen3-TTS-12Hz-1.7B-Base-bf16"
+                    "Qwen3-TTS-12Hz-1.7B-Base-bf16", _lease=True
                 )
 
     def test_speech_direct_model_id(self):
@@ -992,7 +993,7 @@ class TestTTSModelAliasResolution:
                 )
                 assert response.status_code == 200
                 mock_pool.get_engine.assert_awaited_once_with(
-                    "Qwen3-TTS-12Hz-1.7B-Base-bf16"
+                    "Qwen3-TTS-12Hz-1.7B-Base-bf16", _lease=True
                 )
 
 

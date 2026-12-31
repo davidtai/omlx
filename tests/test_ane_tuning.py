@@ -1161,7 +1161,7 @@ async def test_cancelled_tuning_stays_active_until_unload_finishes(monkeypatch):
     async def measure(run, pool, settings, candidate):
         return {**ane_tuning._empty_result(candidate), "processing_tps": 100.0}
 
-    async def unload(model_id):
+    async def unload(model_ids, *, reason):
         unloading.set()
         await finish.wait()
 
@@ -1171,7 +1171,7 @@ async def test_cancelled_tuning_stays_active_until_unload_finishes(monkeypatch):
         _settings_manager=SimpleNamespace(get_settings=lambda _: ModelSettings()),
         get_engine=get_engine,
         get_loaded_model_ids=lambda: ["qwen"] if loaded else [],
-        _unload_engine=unload,
+        unload_or_raise=unload,
     )
     run = ane_tuning.create_run(ane_tuning.ANETuningRequest(model_id="qwen"))
     run.task = asyncio.create_task(ane_tuning.run_tuning(run, pool))
@@ -1269,7 +1269,7 @@ async def test_run_tuning_emits_causal_pipeline_recommendation(monkeypatch):
         _settings_manager=SimpleNamespace(get_settings=lambda _: ModelSettings()),
         get_engine=get_engine,
         get_loaded_model_ids=lambda: [],
-        _unload_engine=unload,
+        unload_or_raise=unload,
     )
     run = ane_tuning.create_run(ane_tuning.ANETuningRequest(model_id="qwen27b"))
     await ane_tuning.run_tuning(run, pool)

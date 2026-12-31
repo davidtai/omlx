@@ -416,14 +416,8 @@ async def run_context_benchmark(run: ContextBenchmarkRun, engine_pool: Any) -> N
             await _progress(
                 run, "prepare", 0.1, f"Unloading {len(loaded_ids)} model(s)..."
             )
-            for model_id in loaded_ids:
-                try:
-                    await engine_pool._unload_engine(model_id)
-                    logger.info("Context bench: unloaded %s", model_id)
-                except Exception as exc:
-                    logger.warning(
-                        "Context bench: failed to unload %s: %s", model_id, exc
-                    )
+            await engine_pool.unload_or_raise(loaded_ids, reason="benchmark")
+            logger.info("Context bench: unloaded %s", ", ".join(loaded_ids))
 
         await _progress(run, "prepare", 0.4, f"Loading {request.model_id}...")
         engine = await engine_pool.get_engine(request.model_id, _lease=True)
@@ -753,7 +747,7 @@ async def run_context_benchmark(run: ContextBenchmarkRun, engine_pool: Any) -> N
         leased = False
         await engine_pool.release_engine(request.model_id)
         try:
-            await engine_pool._unload_engine(request.model_id)
+            await engine_pool.unload_or_raise([request.model_id], reason="benchmark")
             logger.info("Context bench: unloaded %s after run", request.model_id)
         except Exception as exc:
             logger.warning(
@@ -780,7 +774,7 @@ async def run_context_benchmark(run: ContextBenchmarkRun, engine_pool: Any) -> N
             await engine_pool.release_engine(request.model_id)
         await _send_event(run, {"type": "error", "message": run.error_message})
         with contextlib.suppress(Exception):
-            await engine_pool._unload_engine(request.model_id)
+            await engine_pool.unload_or_raise([request.model_id], reason="benchmark")
 
     except Exception as exc:
         logger.error("Context bench error: %s", exc, exc_info=True)
@@ -790,4 +784,4 @@ async def run_context_benchmark(run: ContextBenchmarkRun, engine_pool: Any) -> N
             await engine_pool.release_engine(request.model_id)
         await _send_event(run, {"type": "error", "message": str(exc)})
         with contextlib.suppress(Exception):
-            await engine_pool._unload_engine(request.model_id)
+            await engine_pool.unload_or_raise([request.model_id], reason="benchmark")

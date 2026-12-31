@@ -56,6 +56,7 @@ def _make_mock_pool(sts_engine=None, model_id: str = "deepfilternet") -> MagicMo
     # A mock cache dir makes lifespan create MagicMock/ dirs in CWD.
     pool._scheduler_config.paged_ssd_cache_dir = None
     pool.get_engine = AsyncMock(return_value=sts_engine or _make_mock_sts_engine())
+    pool.release_engine = AsyncMock()
     pool.get_entry = MagicMock(return_value=MagicMock(
         model_type="audio_sts",
         engine_type="audio_sts",
@@ -302,7 +303,9 @@ class TestSTSModelAliasResolution:
                     files={"file": ("test.wav", TINY_WAV, "audio/wav")},
                 )
                 assert response.status_code == 200
-                mock_pool.get_engine.assert_awaited_once_with("MossFormer2-SE")
+                mock_pool.get_engine.assert_awaited_once_with(
+                    "MossFormer2-SE", _lease=True
+                )
 
     def test_process_direct_model_id(self):
         """POST /v1/audio/process with direct model ID works without alias."""
@@ -333,7 +336,9 @@ class TestSTSModelAliasResolution:
                     files={"file": ("test.wav", TINY_WAV, "audio/wav")},
                 )
                 assert response.status_code == 200
-                mock_pool.get_engine.assert_awaited_once_with("MossFormer2-SE")
+                mock_pool.get_engine.assert_awaited_once_with(
+                    "MossFormer2-SE", _lease=True
+                )
 
 
 # ---------------------------------------------------------------------------

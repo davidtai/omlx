@@ -1568,15 +1568,27 @@ async def _apply_model_dirs_runtime(
 
     # Unload all loaded models
     loaded_models = pool.get_loaded_model_ids()
-    for model_id in loaded_models:
+    if loaded_models:
         try:
-            await pool._unload_engine(model_id)
+            await pool.unload_or_raise(loaded_models, reason="models reloaded")
         except Exception as e:
-            logger.warning(f"Error unloading {model_id}: {e}")
+            logger.warning("Model reload stopped: %s", e)
+            return (
+                False,
+                f"{e}. The model list was not changed.",
+                InitialSettingsResult([], []),
+            )
 
-    # Clear entries
+    # A request can load a model again while another one unloads.
+    if any(e.engine is not None or e.is_loading for e in pool._entries.values()):
+        return (
+            False,
+            "A model was loaded during the reload. The model list was not changed.",
+            InitialSettingsResult([], []),
+        )
+
+    # An unload that still settles takes its own memory off the counter.
     pool._entries.clear()
-    pool._current_model_memory = 0
 
     # Update downloader model directories
     global _hf_downloader, _ms_downloader, _oq_manager, _hf_uploader
@@ -1779,15 +1791,24 @@ async def _apply_cache_settings_runtime(
     if hasattr(pool, "configure_hot_cache_budget"):
         pool.configure_hot_cache_budget()
 
-    # Unload all loaded models so they use new config when reloaded
-    loaded_models = pool.get_loaded_model_ids()
-    for model_id in loaded_models:
+    # Unload all loaded models so they use new config when reloaded. Running
+    # answers finish first, as when model settings are saved.
+    unloaded = waiting = 0
+    for model_id in pool.get_loaded_model_ids():
         try:
-            await pool._unload_engine(model_id)
+            if await pool.request_unload(
+                model_id, reason="cache settings changed", abort_active=False
+            ):
+                unloaded += 1
+            else:
+                waiting += 1
         except Exception as e:
             logger.warning(f"Error unloading {model_id}: {e}")
 
-    return True, f"Cache settings updated. Unloaded {len(loaded_models)} models."
+    message = f"Cache settings updated. Unloaded {unloaded} models."
+    if waiting:
+        message += f" {waiting} busy models unload when their requests finish."
+    return True, message
 
 
 def _apply_sampling_settings_runtime(
@@ -8530,13 +8551,7 @@ async def delete_hf_model(
 
     # Unload model if loaded
     if engine_pool is not None:
-        loaded_ids = engine_pool.get_loaded_model_ids()
-        if model_name in loaded_ids:
-            try:
-                await engine_pool._unload_engine(model_name)
-                logger.info(f"Unloaded model '{model_name}' before deletion")
-            except Exception as e:
-                logger.warning(f"Failed to unload model '{model_name}': {e}")
+        await _unload_before_delete(engine_pool, model_name)
 
     # Delete from disk
     # Handle macOS resource fork files (._*) that may disappear on non-native
@@ -8576,6 +8591,29 @@ async def delete_hf_model(
 
     _refresh_pool_after_delete(model_name, engine_pool, global_settings)
     return {"success": True, "message": f"Model '{model_name}' deleted"}
+
+
+async def _unload_before_delete(engine_pool, model_id: str) -> None:
+    """Unload a model, or refuse the delete before any file is touched."""
+    entry = engine_pool.get_entry(model_id)
+    if entry is not None and entry.is_loading:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Model still loading: {model_id}. No file was deleted.",
+        )
+    if model_id not in engine_pool.get_loaded_model_ids():
+        return
+    try:
+        await engine_pool.unload_or_raise([model_id], reason="model deleted")
+    except (ModelBusyError, ModelLoadingError) as e:
+        raise HTTPException(status_code=409, detail=f"{e}. No file was deleted.")
+    except Exception as e:
+        logger.error(f"Failed to unload model '{model_id}' before deletion: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to unload model: {e}. No file was deleted.",
+        )
+    logger.info(f"Unloaded model '{model_id}' before deletion")
 
 
 async def _cancel_downloads_for_dir(
@@ -8661,12 +8699,7 @@ async def _delete_gguf_model(entry, model_dirs: list[Path], engine_pool) -> None
                 else None
             ),
         )
-    if entry.model_id in engine_pool.get_loaded_model_ids():
-        try:
-            await engine_pool._unload_engine(entry.model_id)
-            logger.info(f"Unloaded model '{entry.model_id}' before deletion")
-        except Exception as e:
-            logger.warning(f"Failed to unload model '{entry.model_id}': {e}")
+    await _unload_before_delete(engine_pool, entry.model_id)
 
     try:
         if hf_cache and not remaining:

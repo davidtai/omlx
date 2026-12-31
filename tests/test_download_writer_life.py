@@ -112,6 +112,7 @@ def hubs(tmp_path, monkeypatch, writer):
 
     pool = MagicMock()
     pool.get_loaded_model_ids.return_value = []
+    pool.get_entry.return_value = None
     settings = MagicMock()
     settings.get_effective_model_dirs.return_value = [models]
     monkeypatch.setattr(admin_routes, "_get_engine_pool", lambda: pool)

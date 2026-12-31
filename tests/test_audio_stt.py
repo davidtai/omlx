@@ -74,6 +74,7 @@ def _make_mock_pool(stt_engine=None, model_id: str = "whisper-tiny") -> MagicMoc
     # A mock cache dir makes lifespan create MagicMock/ dirs in CWD.
     pool._scheduler_config.paged_ssd_cache_dir = None
     pool.get_engine = AsyncMock(return_value=stt_engine or _make_mock_stt_engine())
+    pool.release_engine = AsyncMock()
     pool.get_entry = MagicMock(return_value=MagicMock(
         model_type="audio_stt",
         engine_type="stt",
@@ -1486,7 +1487,7 @@ class TestSTTModelAliasResolution:
                 )
                 assert response.status_code == 200
                 mock_pool.get_engine.assert_awaited_once_with(
-                    "Qwen3-ASR-1.7B-bf16"
+                    "Qwen3-ASR-1.7B-bf16", _lease=True
                 )
 
     def test_transcription_direct_model_id(self):
@@ -1520,7 +1521,7 @@ class TestSTTModelAliasResolution:
                 )
                 assert response.status_code == 200
                 mock_pool.get_engine.assert_awaited_once_with(
-                    "Qwen3-ASR-1.7B-bf16"
+                    "Qwen3-ASR-1.7B-bf16", _lease=True
                 )
 
 

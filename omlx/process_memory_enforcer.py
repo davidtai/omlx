@@ -56,6 +56,18 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_MEMORY_PRESSURE = "memory pressure"
+
+
+def memory_pressure_reason(level: str) -> str:
+    """The unload reason for a model that goes at this pressure level."""
+    return f"{level} {_MEMORY_PRESSURE}"
+
+
+def is_memory_pressure_reason(reason: str) -> bool:
+    """True when a model unloads to free memory, at any pressure level."""
+    return reason.endswith(_MEMORY_PRESSURE)
+
 
 # Memory each tier leaves for the OS and other apps: (share of RAM, min, max).
 _TIER_RESERVE: dict[str, tuple[float, int, int]] = {
@@ -1920,24 +1932,19 @@ class ProcessMemoryEnforcer:
                         # the last idle non-pinned model should be unloaded; it
                         # has no active KV to preserve and keeping it resident
                         # does not reduce pressure.
-                        entry = self._engine_pool._entries.get(victim)
-                        if (
-                            entry
-                            and entry.engine is not None
-                            and hasattr(entry.engine, "abort_all_requests")
-                        ):
-                            result = await entry.engine.abort_all_requests()
-                            aborted = max(0, int(result or 0))
-                            if aborted > 0:
-                                logger.warning(
-                                    f"Aborted {aborted} requests on "
-                                    f"'{victim}' before eviction"
-                                )
                         logger.warning(
                             f"Evicting model '{victim}' (pressure={new_level})"
                         )
-                        await self._engine_pool._unload_engine(victim)
-                        continue
+                        self._engine_pool._mark_pending_unload_locked(
+                            victim, memory_pressure_reason(new_level)
+                        )
+                        if await self._engine_pool._unload_pending_if_idle_locked(
+                            victim
+                        ):
+                            continue
+                        # The scheduler still holds a request that was aborted.
+                        # The pool unloads the model when it is gone.
+                        break
 
                     # soft: leave in-flight alone — admission pause already
                     # signaled, eviction can't help further without aborts.
@@ -1977,20 +1984,12 @@ class ProcessMemoryEnforcer:
                         if entry is not None:
                             self._engine_pool._mark_pending_unload_locked(
                                 busy_victim,
-                                "hard memory pressure",
+                                memory_pressure_reason(new_level),
                                 abort_requested=True,
                             )
-                            unloaded = (
-                                await self._engine_pool._unload_pending_if_idle_locked(
-                                    busy_victim
-                                )
+                            await self._engine_pool._unload_pending_if_idle_locked(
+                                busy_victim
                             )
-                            if not unloaded:
-                                # Not drained yet: schedule the poller, mirroring
-                                # request_unload's own fallback, or the latch never clears.
-                                self._engine_pool._schedule_pending_unload_locked(
-                                    busy_victim
-                                )
                         logger.warning(
                             "Hard memory pressure: requested abort/unload for "
                             "'%s' (aborted=%d)",
