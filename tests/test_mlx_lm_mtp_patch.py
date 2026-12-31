@@ -6192,8 +6192,14 @@ def _model(family):
             rope = dict(
                 config.text_config.rope_parameters, mrope_section=[11, 11, 10]
             )
+            # The indexer rotates with the head's RoPE, so it needs the same width.
             owner.mtp = type(owner.mtp)(
-                replace(config.text_config, head_dim=64, rope_parameters=rope)
+                replace(
+                    config.text_config,
+                    head_dim=64,
+                    indexer_head_dim=64,
+                    rope_parameters=rope,
+                )
             )
             owner.mtp.kv_bits = 4
         model = _adapter(language)
