@@ -347,6 +347,80 @@ def test_portable_sinks_and_value_dimension_match_reference(monkeypatch):
 # --- route gate ----------------------------------------------------------
 
 
+@pytest.mark.parametrize("head_dim,groups", [(512, 4), (256, 1)])
+@pytest.mark.parametrize("dtype", [mx.float16, mx.bfloat16])
+@pytest.mark.parametrize("mask_kind", ["causal", "boolean", "additive"])
+def test_composed_route_matches_mlx_without_its_extra_buffers(
+    _sdpa256_reset, head_dim, groups, dtype, mask_kind
+):
+    heads, rows, kv_len = 8, 256, 4096
+    q, k, v = _qkv(rows, kv_len, heads, heads // groups, head_dim, dtype)
+    mask = "causal"
+    if mask_kind != "causal":
+        columns = mx.arange(kv_len)
+        mask = (columns >= 700) & (columns <= mx.arange(rows)[:, None] + kv_len - rows)
+        mask = mask[None, None]
+    if mask_kind == "additive":
+        mask = mx.where(mask, 0, mx.finfo(dtype).min).astype(dtype)
+    assert _sdpa256_reset._mlx_composes(q, k, v, None, mask, None)
+    expected = mx.fast.scaled_dot_product_attention(
+        q, k, v, scale=head_dim**-0.5, mask=mask
+    )
+    mx.eval(expected, *([mask] if isinstance(mask, mx.array) else []))
+    mx.synchronize()
+    mx.clear_cache()
+    before = mx.get_active_memory()
+    mx.reset_peak_memory()
+    actual = _sdpa256_reset._composed_sdpa(q, k, v, head_dim**-0.5, mask)
+    mx.eval(actual)
+    peak = mx.get_peak_memory() - before
+    assert mx.array_equal(actual, expected).item()
+    assert peak < 3 * heads * rows * kv_len + 2 * q.nbytes
+
+
+@pytest.mark.parametrize(
+    "head_dim,rows,kv_len",
+    [(64, 2048, 16384), (192, 2048, 16384), (256, 256, 4096), (512, 2048, 16384)],
+)
+def test_memory_guard_covers_the_peak_of_one_attention_call(
+    _sdpa256_reset, monkeypatch, head_dim, rows, kv_len
+):
+    from mlx_lm.models import base as mlx_base
+
+    from omlx.memory_monitor import MemoryMonitor
+    from omlx.scheduler import Scheduler
+
+    heads, kv_heads = 8, 2
+    q, k, v = _qkv(rows, kv_len, heads, kv_heads, head_dim, mx.bfloat16)
+    monitor = MemoryMonitor(max_kv_cache_memory=1024**3)
+    monitor.set_model_info(
+        num_layers=1,
+        num_kv_heads=kv_heads,
+        head_dim=head_dim,
+        num_attention_heads=heads,
+        compute_dtype_size=2,
+    )
+    _install_fake_vlm_tree(monkeypatch)
+    monkeypatch.setattr(_sdpa256_reset, "_PATCHED", False)
+    lm_snap = _snapshot_lm_sdpa()
+    try:
+        assert _sdpa256_reset.apply_sdpa256_attention_patch() is True
+        guard = monitor.estimate_chunk_transient_bytes(rows, kv_len)
+        mx.synchronize()
+        mx.clear_cache()
+        before = mx.get_active_memory()
+        mx.reset_peak_memory()
+        mx.eval(
+            mlx_base.scaled_dot_product_attention(
+                q, k, v, None, head_dim**-0.5, "causal"
+            )
+        )
+        peak = mx.get_peak_memory() - before
+    finally:
+        _restore_lm_sdpa(lm_snap)
+    assert peak <= guard * Scheduler._PREFILL_TRANSIENT_SAFETY
+
+
 def test_should_route_gate():
     from omlx.patches import sdpa256_attention as sdpa256
 

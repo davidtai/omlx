@@ -185,6 +185,9 @@ def test_moe_callers_pass_none_instead_of_eager_row_gather(monkeypatch):
         gate_up_proj = object()
         activation = staticmethod(nn.silu)
 
+        def get(self, name):
+            return None
+
         def down_proj(self, x_act, indices, sorted_indices=True):
             assert sorted_indices
             return x_act
