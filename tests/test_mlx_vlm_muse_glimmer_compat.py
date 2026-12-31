@@ -271,6 +271,73 @@ def test_tiny_text_forward_and_logit_tail(applied):
     assert mx.allclose(last, output.logits[:, -1:], atol=1e-5)
 
 
+def test_scheduler_feeds_each_token_once_and_keeps_the_prompt_logits(
+    applied, mock_tokenizer, monkeypatch
+):
+    muse_glimmer = importlib.import_module("mlx_vlm.models.muse_glimmer")
+    from omlx.models.vlm import VLMModelAdapter
+    from omlx.request import Request, SamplingParams
+    from omlx.scheduler import Scheduler, SchedulerConfig
+
+    mx.random.seed(0)
+    model = muse_glimmer.Model(_tiny_config())
+    lm = model.language_model
+    prompt = [(7 * i) % 60 + 1 for i in range(10)]
+
+    cache = lm.make_cache()
+    step, expected = mx.array([prompt]), []
+    for _ in range(6):
+        expected.append(mx.argmax(lm(step, cache=cache).logits[0, -1]).item())
+        step = mx.array([expected[-1:]])
+
+    calls = []
+    forward = type(lm).__call__
+
+    def record(self, inputs=None, **kwargs):
+        calls.append([inputs.tolist()[0], False])
+        output = forward(self, inputs, **kwargs)
+        calls[-1][1] = True
+        return output
+
+    monkeypatch.setattr(type(lm), "__call__", record)
+    scheduler = Scheduler(
+        VLMModelAdapter(model),
+        mock_tokenizer,
+        SchedulerConfig(prefill_step_size=4, paged_cache_block_size=0),
+    )
+    scheduler._get_stop_tokens = set
+    prefill, seen = scheduler._do_external_prefill, []
+
+    def spy(request, *args, **kwargs):
+        prefilled = prefill(request, *args, **kwargs)
+        seen.append((request.prompt_logits, [c.offset for c in prefilled[0]]))
+        return prefilled
+
+    monkeypatch.setattr(scheduler, "_do_external_prefill", spy)
+    request = Request(
+        request_id="muse",
+        prompt=prompt,
+        sampling_params=SamplingParams(max_tokens=len(expected), temperature=0),
+    )
+    try:
+        scheduler.add_request(request)
+        for _ in range(50):
+            scheduler.step()
+            if request.request_id not in scheduler.requests:
+                break
+    finally:
+        scheduler.shutdown()
+
+    [(prompt_logits, offsets)] = seen
+    assert prompt_logits is not None
+    assert offsets == [len(prompt)] * 2
+    fed = [token for tokens, _ in calls for token in tokens]
+    assert fed[: len(prompt) + 5] == prompt + expected[:5]
+    assert request.output_token_ids == expected
+    # Only the last prompt chunk needs its logits: the others stop after the cache write.
+    assert [finished for _, finished in calls[:3]] == [False, False, True]
+
+
 @pytest.mark.skipif(not mx.metal.is_available(), reason="requires Metal")
 @pytest.mark.parametrize("seen", [3, 24])
 def test_a_lone_verify_takes_the_packed_step(applied, monkeypatch, seen):

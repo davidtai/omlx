@@ -30,6 +30,7 @@ from pathlib import Path
 
 from ._version import __version__
 from .torch_runtime import latest_transformers, torch_runtime
+from .utils.network import network_auth_error
 
 
 def _positive_float(value: str) -> float:
@@ -95,70 +96,39 @@ def _has_cli_overrides(args) -> bool:
     return bool(getattr(args, "no_cache", False))
 
 
-def _migrate_saved_network_auth(settings, args) -> None:
-    import json
-    import tempfile
-
-    from .utils.network import is_valid_bind_host, network_auth_error
-
-    if getattr(args, "host", None) is not None or os.environ.get("OMLX_HOST"):
-        return
-    path = settings.base_path / "settings.json"
-    if not path.exists():
+def _limit_unprotected_network_address(settings, args) -> None:
+    """Serve on this Mac only when the saved network address has no usable API key."""
+    if args.host is not None or os.environ.get("OMLX_HOST"):
         return
     host = settings.server.host
-    if not isinstance(host, str) or not all(
-        is_valid_bind_host(part.strip()) for part in host.split(",")
-    ):
-        return
     if not network_auth_error(
         host, settings.auth.api_key, settings.auth.skip_api_key_verification
     ):
         return
 
     settings.server.host = "127.0.0.1"
+    if not os.environ.get("OMLX_STARTUP_NOTICE_PATH"):
+        print(
+            f"Warning: the saved server address ({host}) needs API key "
+            "authentication, so this start serves 127.0.0.1 only. To serve other "
+            "devices, save an API key (on the /admin page, or as auth.api_key in "
+            f"{settings.settings_file}) and turn off "
+            "skip_api_key_verification, then restart.",
+            flush=True,
+        )
+        return
     if settings.validate():
-        settings.server.host = host
         return
 
-    message = (
+    # The macOS app reads the address back from the file.
+    settings.update({"server.host": "127.0.0.1"})
+    _post_startup_notice(
         f"The saved server address ({host}) was changed to 127.0.0.1 because "
         "API key authentication is required for access from other devices. "
         "The server is now limited to this Mac. Your other settings and models "
         "have been preserved. To allow access from other devices, set an API "
         "key and enable authentication in Settings, then change the server address."
     )
-    notice_path = os.environ.get("OMLX_STARTUP_NOTICE_PATH")
-    if not notice_path:
-        warning = message.replace("was changed", "will be changed").replace(
-            "is now limited", "will be limited"
-        )
-        print(f"Warning: {warning}", flush=True)
-        try:
-            input("Press Enter to continue, or Ctrl+C to cancel. ")
-        except (EOFError, KeyboardInterrupt):
-            print("\nStartup canceled. Settings have not been changed.", flush=True)
-            raise SystemExit(1) from None
-
-    # Preserve unknown settings and avoid persisting environment overrides.
-    data = json.loads(path.read_text(encoding="utf-8"))
-    data.setdefault("server", {})["host"] = settings.server.host
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
-        ) as output:
-            temporary = Path(output.name)
-            json.dump(data, output, indent=2)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-    if notice_path:
-        _post_startup_notice(message)
 
 
 def _post_startup_notice(message: str) -> None:
@@ -180,7 +150,7 @@ def _activate_runtimes(settings) -> str:
     latest = latest_transformers(settings.base_path)
     failure = latest.activate(settings.integrations.latest_transformers_enabled)
     if failure:
-        settings.save_setting("integrations", "latest_transformers_enabled", False)
+        settings.update({"integrations.latest_transformers_enabled": False})
     if latest.active_path:
         print(f"Transformers {latest.active_version}: {latest.active_path}", flush=True)
     runtime = torch_runtime(settings.base_path)
@@ -388,7 +358,7 @@ def serve_command(args):
     # Validate before persisting CLI overrides, so invalid flags never poison
     # settings.json.
     try:
-        _migrate_saved_network_auth(settings, args)
+        _limit_unprotected_network_address(settings, args)
     except (OSError, ValueError) as error:
         print(f"Configuration error: {error}")
         sys.exit(1)
@@ -399,15 +369,6 @@ def serve_command(args):
         for error in errors:
             print(f"Configuration error: {error}")
         sys.exit(1)
-
-    # Save CLI args to settings.json if non-default values provided
-    saved_overrides: list[str] = []
-    if _has_cli_overrides(args):
-        try:
-            saved_overrides = settings.save_cli_overrides(args)
-            print("Saved CLI arguments to settings.json")
-        except Exception as e:
-            print(f"Warning: Failed to save settings: {e}")
 
     # Configure file logging (writes to {base_path}/logs/server.log)
     log_dir = settings.logging.get_log_dir(settings.base_path)
@@ -423,11 +384,6 @@ def serve_command(args):
     else:
         print("Logs: not saved to disk")
         _crash_file = sys.stderr
-    for change in saved_overrides:
-        logging.getLogger("omlx.cli").info(
-            "CLI flag changed a saved setting, it also applies to future runs: %s",
-            change,
-        )
 
     # Enable native crash diagnostics (SIGABRT, SIGSEGV, SIGFPE, SIGBUS).
     # On Metal/MLX crashes (#511, #520), this dumps all Python thread
@@ -488,6 +444,19 @@ def serve_command(args):
             ssl_keyfile=str(Path(settings.tls.key_file).expanduser()),
             lifespan="off",
         )
+
+    # A start that finds its port taken must not change settings.json.
+    if _has_cli_overrides(args):
+        try:
+            for change in settings.save_cli_overrides(args):
+                logging.getLogger("omlx.cli").info(
+                    "CLI flag changed a saved setting, it also applies to "
+                    "future runs: %s",
+                    change,
+                )
+            print("Saved CLI arguments to settings.json")
+        except (OSError, ValueError) as e:
+            print(f"Warning: Failed to save settings: {e}")
 
     if not settings.logging.save_to_disk:
         discard_unwatched_output()

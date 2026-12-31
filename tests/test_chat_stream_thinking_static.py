@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Static guards for OpenAI chat streaming thinking separation."""
+"""Static guards for the stream functions of server.py."""
 
 import ast
 from pathlib import Path
@@ -130,6 +130,29 @@ def test_nonstream_builders_split_prompt_opened_thinking():
                 and isinstance(flags[0].func, ast.Name)
                 and flags[0].func.id == "_chat_prompt_opens_thinking"
             ), f"{name} must not gate start_in_thinking on the finish reason"
+
+
+def test_every_route_passes_its_lease_to_the_stream():
+    """Without the lease, a stream does not see that its model is unloaded."""
+    streams = {
+        "stream_completion",
+        "stream_chat_completion",
+        "stream_anthropic_messages",
+        "stream_responses_api",
+    }
+    source = (Path(__file__).resolve().parents[1] / "omlx" / "server.py").read_text()
+    calls = [
+        call
+        for call in ast.walk(ast.parse(source))
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id in streams
+    ]
+    assert {call.func.id for call in calls} == streams
+    for call in calls:
+        assert any(keyword.arg == "lease" for keyword in call.keywords), (
+            f"{call.func.id} at server.py:{call.lineno} must get lease=lease"
+        )
 
 
 def test_responses_stream_start_state_follows_rendered_prompt_only():
