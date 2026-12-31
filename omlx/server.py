@@ -263,6 +263,7 @@ from .exceptions import (
     RequestAbortedError,
     SchedulerQueueFullError,
 )
+from .logging_config import LOG_TRIM_INTERVAL_SECONDS, trim_logs
 from .model_settings import (
     ModelSettings,
     SettingsSaveError,
@@ -812,6 +813,25 @@ async def lifespan(app: FastAPI):
 
         ttl_task = asyncio.create_task(_ttl_check_loop())
 
+    log_trim_task = None
+    if _server_state.global_settings is not None:
+
+        async def _trim_logs_loop() -> None:
+            while True:
+                settings = _server_state.global_settings
+                try:
+                    await asyncio.to_thread(
+                        trim_logs,
+                        settings.logging.get_log_dir(settings.base_path),
+                        settings.base_path,
+                        settings.logging.max_file_mb,
+                    )
+                except Exception as exc:
+                    logger.warning("Could not check the size of the logs: %s", exc)
+                await asyncio.sleep(LOG_TRIM_INTERVAL_SECONDS)
+
+        log_trim_task = asyncio.create_task(_trim_logs_loop())
+
     # Initialize MCP if config provided
     # Priority: env var > settings.json
     mcp_config = os.environ.get("OMLX_MCP_CONFIG")
@@ -859,6 +879,10 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await preload_task
     get_server_metrics().close()
+    if log_trim_task is not None:
+        log_trim_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await log_trim_task
     if ttl_task is not None:
         ttl_task.cancel()
         try:

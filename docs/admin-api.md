@@ -41,7 +41,7 @@ curl -H "Authorization: Bearer $OMLX_API_KEY" http://127.0.0.1:8000/admin/api/st
 | `GET /admin/api/activity` | Loaded models and their live activity, cheap enough for frequent polling |
 | `POST /admin/api/stats/clear`, `POST /admin/api/stats/clear-alltime` | Reset session or all-time counters |
 | `GET /admin/api/usage?range=&model=` | Local usage history, see [usage-analytics.md](usage-analytics.md) |
-| `GET /admin/api/logs?lines=&file=` | Tail of the server log |
+| `GET /admin/api/logs?lines=&file=` | Tail of a log file from `available_files` (default `server.log`) |
 | `GET /admin/api/device-info` | Chip, GPU cores, and memory |
 | `POST /admin/api/ssd-cache/clear`, `POST /admin/api/hot-cache/clear` | Clear the SSD cache with the stored `/v1/responses` records, or the in-memory KV cache |
 
