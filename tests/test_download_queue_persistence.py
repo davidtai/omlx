@@ -107,7 +107,7 @@ class TestQueuePersistence:
             model_dir=str(model_dir), tasks_file=tasks_file
         )
         task = DownloadTask(task_id="t1", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         mock_api = MagicMock()
         mock_api.model_info.side_effect = Exception("boom")

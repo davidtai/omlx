@@ -3084,10 +3084,13 @@ def init_server(
             )
             logger.info("Model pool refreshed after download completion")
 
+    # Shared by both hubs, so one folder never has two downloads.
+    download_writers: dict = {}
     _server_state.hf_downloader = HFDownloader(
         model_dir=dir_list[0],  # Downloads go to primary directory
         on_complete=_refresh_models_after_download,
         tasks_file=tasks_base / "hf_download_tasks.json",
+        writers=download_writers,
     )
     set_hf_downloader(_server_state.hf_downloader)
     logger.info("HF Downloader initialized")
@@ -3103,6 +3106,7 @@ def init_server(
                 model_dir=dir_list[0],
                 on_complete=_refresh_models_after_download,
                 tasks_file=tasks_base / "ms_download_tasks.json",
+                writers=download_writers,
             )
             set_ms_downloader(_server_state.ms_downloader)
             logger.info("ModelScope Downloader initialized")

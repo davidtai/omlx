@@ -8542,8 +8542,7 @@ async def delete_hf_model(
         raise HTTPException(status_code=400, detail="Not a model directory")
 
     # A download still writing here would recreate the tree.
-    if _hf_downloader is not None:
-        await _hf_downloader.cancel_download_for_dir(model_path)
+    await _cancel_downloads_for_dir(model_path)
 
     # Unload model if loaded
     if engine_pool is not None:
@@ -8593,6 +8592,15 @@ async def delete_hf_model(
 
     _refresh_pool_after_delete(model_name, engine_pool, global_settings)
     return {"success": True, "message": f"Model '{model_name}' deleted"}
+
+
+async def _cancel_downloads_for_dir(
+    target_dir: Path, files: list[str] | None = None
+) -> None:
+    """Stop the downloads of both hubs into a folder before it is deleted."""
+    for downloader in (_hf_downloader, _ms_downloader):
+        if downloader is not None:
+            await downloader.cancel_download_for_dir(target_dir, files)
 
 
 def _refresh_pool_after_delete(model_name: str, engine_pool, global_settings) -> None:
@@ -8655,10 +8663,10 @@ async def _delete_gguf_model(entry, model_dirs: list[Path], engine_pool) -> None
         for model in gguf.find_models(folder)
         if model.path not in parts and model.model_id != entry.model_id
     ]
-    if _hf_downloader is not None and not hf_cache:
+    if not hf_cache:
         # The folder goes with its last GGUF, and with it every download
         # into it; otherwise only a download of these files stops.
-        await _hf_downloader.cancel_download_for_dir(
+        await _cancel_downloads_for_dir(
             folder,
             (
                 [part.relative_to(folder).as_posix() for part in parts]
