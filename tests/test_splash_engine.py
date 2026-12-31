@@ -3386,7 +3386,7 @@ class TestSplashRuntimeCache:
             cache=SimpleNamespace(
                 ssd_cache_max_size="auto",
                 get_ssd_cache_dir=lambda base_path: tmp_path / "ssd_cache",
-                is_ssd_cache_dir_unavailable=lambda: False,
+                is_ssd_cache_dir_unavailable=lambda base_path: False,
                 get_ssd_cache_max_size_bytes=lambda base_path: 0,
             ),
         )

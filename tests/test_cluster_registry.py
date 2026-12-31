@@ -54,6 +54,28 @@ def test_registry_corruption_fails_closed_without_blocking_server(tmp_path):
     assert registry.to_dict()["load_error"]
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"tensor_parallel_size": None},
+        {"target_context_tokens": float("inf")},
+        {"execution": {"profile": []}},
+        {"hosts": [{"node_id": "local", "ssh": "127.0.0.1", "ips": [5]}]},
+    ],
+)
+def test_registry_does_not_use_a_record_with_a_wrong_shape(tmp_path, change):
+    registry = ClusterRegistry(tmp_path)
+    registry.upsert(_deployment("model-a"))
+    payload = json.loads(registry.path.read_text())
+    payload["deployments"][0].update(change)
+    registry.path.write_text(json.dumps(payload))
+
+    registry = ClusterRegistry(tmp_path)
+
+    assert registry.list() == ()
+    assert registry.load_error
+
+
 def test_registry_rejects_duplicate_id_for_another_model(tmp_path):
     registry = ClusterRegistry(tmp_path)
     registry.upsert(_deployment("model-a"))

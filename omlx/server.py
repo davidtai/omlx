@@ -2915,7 +2915,9 @@ def init_server(
         _register_cluster_routes()
     response_state_dir = None
     # Keep Responses state in memory while the SSD cache dir is unavailable.
-    if global_settings and not global_settings.cache.is_ssd_cache_dir_unavailable():
+    if global_settings and not global_settings.cache.is_ssd_cache_dir_unavailable(
+        global_settings.base_path
+    ):
         response_state_dir = (
             global_settings.cache.get_ssd_cache_dir(global_settings.base_path)
             / "response-state"

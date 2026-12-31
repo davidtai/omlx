@@ -308,17 +308,20 @@ class PairingKeyStore:
         self.load_error: str | None = None
         try:
             self._load()
-        except (PairingError, TypeError, ValueError) as exc:
+        except PairingError as exc:
             # Fail closed, like ClusterRegistry: trust nothing from a corrupt file.
             self._records = {}
             self.load_error = str(exc)
+            logger.warning("%s is not used: %s", self.path, exc)
 
     def _load(self) -> None:
         if not self.path.exists():
             return
         payload = _read_json_object(self.path, KEY_SCHEMA_VERSION, "pairing-key store")
         records = payload.get("keys")
-        if not isinstance(records, dict):
+        if not isinstance(records, dict) or not all(
+            isinstance(record, dict) for record in records.values()
+        ):
             raise PairingError("pairing-key store is malformed")
         self._records = {str(k): dict(v) for k, v in records.items()}
 
@@ -387,6 +390,7 @@ class JsonDeviceStore:
         except PairingError as exc:
             self._devices = {}
             self.load_error = str(exc)
+            logger.warning("%s is not used: %s", self.path, exc)
 
     def _load(self) -> None:
         if not self.path.exists():

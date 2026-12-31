@@ -473,14 +473,10 @@ class CacheSettings:
     gdn_ssd_split_enabled: bool | None = None
     gdn_ssd_pending_max_size: str = "512MB"
     gdn_sidecar_state_dtype: str = "fp32"
-    # Runtime-only: the configured dir that GlobalSettings.ensure_directories()
-    # could not create, e.g. on a disconnected external drive.
+    # Runtime-only: the dir that GlobalSettings.ensure_directories() could not
+    # create, e.g. on a disconnected external drive.
     unavailable_ssd_cache_dir: Path | None = field(
         default=None, init=False, repr=False, compare=False
-    )
-    # Runtime-only: the same for {base_path}/cache, which has no configured name.
-    default_ssd_cache_dir_unavailable: bool = field(
-        default=False, init=False, repr=False, compare=False
     )
 
     def get_gdn_snapshot_storage(self) -> str:
@@ -532,14 +528,9 @@ class CacheSettings:
             return Path(self.ssd_cache_dir).expanduser().resolve()
         return base_path / "cache"
 
-    def is_ssd_cache_dir_unavailable(self) -> bool:
+    def is_ssd_cache_dir_unavailable(self, base_path: Path) -> bool:
         """Return whether the SSD cache dir in use was unavailable at startup."""
-        if not self.ssd_cache_dir:
-            return self.default_ssd_cache_dir_unavailable
-        return (
-            Path(self.ssd_cache_dir).expanduser().resolve()
-            == self.unavailable_ssd_cache_dir
-        )
+        return self.get_ssd_cache_dir(base_path) == self.unavailable_ssd_cache_dir
 
     def get_ssd_cache_max_size_bytes(self, base_path: Path) -> int:
         """
@@ -2110,8 +2101,6 @@ class GlobalSettings:
         try:
             cache_dir.mkdir(parents=True, exist_ok=True)
         except OSError as e:
-            if not self.cache.ssd_cache_dir:
-                self.cache.default_ssd_cache_dir_unavailable = True
             if self.cache.unavailable_ssd_cache_dir != cache_dir:
                 logger.warning(
                     f"SSD cache directory unavailable, SSD cache is off until "
@@ -2186,7 +2175,8 @@ class GlobalSettings:
         # the writer thread internally — the dir is not used for disk I/O.
         ssd_dir = (
             self.cache.get_ssd_cache_dir(self.base_path)
-            if self.cache.enabled and not self.cache.is_ssd_cache_dir_unavailable()
+            if self.cache.enabled
+            and not self.cache.is_ssd_cache_dir_unavailable(self.base_path)
             else None
         )
 

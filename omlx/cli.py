@@ -125,11 +125,10 @@ def _limit_unprotected_network_address(settings, args) -> None:
     try:
         settings.update({"server.host": "127.0.0.1"})
     except (OSError, ValueError) as e:
-        print(
-            f"Warning: the saved server address ({host}) needs API key "
-            "authentication, so this start serves 127.0.0.1 only. The change "
-            f"could not be saved: {e}",
-            flush=True,
+        _post_startup_notice(
+            f"The saved server address ({host}) needs API key authentication, so "
+            "this start serves 127.0.0.1 only. The change could not be saved, so "
+            f"the app may still show the saved address: {e}"
         )
         return
     _post_startup_notice(
@@ -544,7 +543,7 @@ def serve_command(args):
                 print(f"Hot cache: {hot_display} (in-memory)")
         else:
             print("Mode: Multi-model serving (continuous batching, no cache)")
-            if settings.cache.is_ssd_cache_dir_unavailable():
+            if settings.cache.is_ssd_cache_dir_unavailable(settings.base_path):
                 print(
                     "paged SSD cache: off until restart, directory unavailable: "
                     f"{settings.cache.unavailable_ssd_cache_dir}"
