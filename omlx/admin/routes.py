@@ -9355,8 +9355,6 @@ async def delete_hf_model(
 
 def _refresh_pool_after_delete(model_name: str, engine_pool, global_settings) -> None:
     """Forget a deleted model's entry and settings, then re-discover."""
-    from ..server import _server_state
-
     if engine_pool is None:
         return
     settings_manager = _get_settings_manager()
@@ -9377,7 +9375,9 @@ def _refresh_pool_after_delete(model_name: str, engine_pool, global_settings) ->
     )
     if settings_manager:
         engine_pool.apply_settings_overrides(settings_manager)
-    _server_state.select_default_model()
+    server_state = _get_server_state() if _get_server_state is not None else None
+    if server_state is not None:
+        server_state.select_default_model()
     logger.info("Model pool refreshed after deletion")
 
 

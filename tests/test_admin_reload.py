@@ -435,6 +435,7 @@ def _default_model_client(tmp_path, monkeypatch, default, saved=False):
         engine_pool=pool, settings_manager=manager, default_model=default
     )
     monkeypatch.setattr(omlx.server, "_server_state", state)
+    monkeypatch.setattr(admin_routes, "_get_server_state", lambda: state)
     return client, state, global_settings
 
 
@@ -464,7 +465,6 @@ class TestDefaultModelFollowsThePool:
         client, state, _ = _default_model_client(
             tmp_path, monkeypatch, "model-a", saved=True
         )
-        monkeypatch.setattr(admin_routes, "_get_server_state", lambda: state)
         settings_url = "/admin/api/models/model-a/settings"
 
         assert client.put(settings_url, json={"is_default": False}).status_code == 200
