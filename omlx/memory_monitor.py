@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Optional, Protocol
 if TYPE_CHECKING:
     from omlx.cache.paged_cache import PagedCacheManager
 
+from omlx.backend_guard import is_quicksilver_mlx
 from omlx.exceptions import PrefillMemoryExceededError, describe_ceiling_binding
 from omlx.model_settings import is_qwen4_exp_model_type
 from omlx.patches.deepseek_v4.indexer_dispatch import (
@@ -38,6 +39,7 @@ from omlx.patches.glm_moe_dsa.indexer_nax import max_rows_per_call
 from omlx.patches.glm_moe_dsa.sparse_mla_nax import nax_sparse_mla_available
 from omlx.patches.mistral_large5.config import TextConfig as MistralLarge5TextConfig
 from omlx.patches.mistral_large5.kv_affine8 import row_width as mistral_large5_row_width
+from omlx.patches.sdpa256_attention import mlx_fuses_causal
 from omlx.utils.hardware import format_bytes, get_max_working_set_bytes
 
 logger = logging.getLogger(__name__)
@@ -259,6 +261,8 @@ class MemoryMonitor:
         # _dtype_size (which the scheduler may override to a fractional TurboQuant
         # KV width). Set via set_model_info(compute_dtype_size=...).
         self._score_dtype_size: float = _SDPA_FALLBACK_SCORE_DTYPE_SIZE
+        self._full_attention_head_dim: Optional[int] = None
+        self._live_score_matrices: int = 1
         self._num_attention_heads: Optional[int] = None
         self._num_kv_cache_layers: Optional[int] = None
         # Sliding-window (RotatingKVCache-family) layers as (count, window)
@@ -479,6 +483,8 @@ class MemoryMonitor:
         affine_prefill: bool = False,
         prefill_scratch_bytes: int = 0,
         prefill_scratch_min_tokens: int = 1,
+        full_attention_head_dim: Optional[int] = None,
+        live_score_matrices: int = 1,
     ) -> None:
         """
         Set model information for memory estimation.
@@ -521,7 +527,13 @@ class MemoryMonitor:
             prefill_scratch_min_tokens: First query length that incurs this
                 reserve. Retain it at larger lengths to keep a monotone bound
                 for adaptive chunk sizing, including routes with an upper cap.
+            full_attention_head_dim: Head size of the full-attention layers
+                when it differs from ``head_dim`` (Gemma 4).
+            live_score_matrices: Score matrices one unfused call holds at its
+                peak.
         """
+        self._full_attention_head_dim = full_attention_head_dim
+        self._live_score_matrices = live_score_matrices
         self._num_layers = num_layers
         self._num_kv_heads = num_kv_heads
         self._head_dim = head_dim
@@ -765,8 +777,7 @@ class MemoryMonitor:
 
         return total + self._fixed_state_bytes
 
-    def _uses_fused_sdpa(self, query_tokens: int, kv_len: int) -> bool:
-        hd = self._head_dim or 0
+    def _uses_fused_sdpa(self, query_tokens: int, kv_len: int, hd: int) -> bool:
         n_q = self._num_attention_heads or 0
         n_kv = self._num_kv_heads or n_q
         if n_q <= 0 or n_kv <= 0 or hd <= 0 or query_tokens <= 0:
@@ -781,14 +792,24 @@ class MemoryMonitor:
                 and query_tokens * gqa_factor <= 32
             )
 
+        if hd == 512:
+            return self._score_dtype_size == 2 and mlx_fuses_causal(
+                hd, query_tokens, kv_len, n_q
+            )
         return hd in _SDPA_FULL_SUPPORTED_HEAD_DIMS
 
     def _estimate_sdpa_activation_bytes(self, query_tokens: int, kv_len: int) -> int:
+        """Activation bytes of the layer whose attention call needs the most."""
         hd = self._head_dim or 0
-        n_q = self._num_attention_heads or 0
-        if n_q == 0 or hd == 0 or query_tokens <= 0:
+        if not self._num_attention_heads or hd == 0 or query_tokens <= 0:
             return 0
+        return max(
+            self._estimate_sdpa_call_bytes(query_tokens, kv_len, dim)
+            for dim in (hd, self._full_attention_head_dim or hd)
+        )
 
+    def _estimate_sdpa_call_bytes(self, query_tokens: int, kv_len: int, hd: int) -> int:
+        n_q = self._num_attention_heads or 0
         query_tokens = int(query_tokens)
         kv_len = max(int(kv_len), 0)
 
@@ -802,7 +823,7 @@ class MemoryMonitor:
             bias = int(elements * self._attention_bias_dtype_size)
 
         output = n_q * query_tokens * hd * 4
-        if self._uses_fused_sdpa(query_tokens, kv_len):
+        if self._uses_fused_sdpa(query_tokens, kv_len, hd):
             return output + bias
 
         # O(L) tiled-prefill kernel active for this head_dim (e.g. the head_dim
@@ -826,7 +847,11 @@ class MemoryMonitor:
 
         return (
             estimate_unfused_sdpa_call_bytes(
-                n_q, query_tokens, kv_len, hd, self._score_dtype_size
+                n_q,
+                query_tokens,
+                kv_len,
+                hd,
+                self._score_dtype_size * self._live_score_matrices,
             )
             + bias
         )
@@ -1059,6 +1084,17 @@ def _cfg_get(obj: Any, key: str, default: Any = None) -> Any:
 
 def _pos_int(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+def attention_call_info(config: Any) -> dict[str, Any]:
+    """``set_model_info`` arguments that price one attention call of a model."""
+    full_dim = _cfg_get(config, "global_head_dim")
+    return {
+        "full_attention_head_dim": full_dim if _pos_int(full_dim) else None,
+        # Quicksilver runs each op at once: where/softmax cannot reuse the score
+        # buffer the caller still holds (quicksilver-ai/quicksilver#2346).
+        "live_score_matrices": 2 if is_quicksilver_mlx() else 1,
+    }
 
 
 def _nonnegative_int(v: Any) -> bool:
@@ -2409,6 +2445,7 @@ def set_model_info_from_model(monitor: "MemoryMonitor", model: Any) -> None:
                 kv_bytes_per_token=kv_bytes_per_token,
                 rotating_layer_specs=rotating_layer_specs,
                 ane_prefill_transient_bytes=_ane_prefill_transient_bytes(model),
+                **attention_call_info(config),
             )
             logger.debug(
                 f"Model info for memory estimation: "
