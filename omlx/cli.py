@@ -30,6 +30,7 @@ from pathlib import Path
 
 from ._version import __version__
 from .torch_runtime import latest_transformers, torch_runtime
+from .utils.json_store import replace_file
 from .utils.network import network_auth_error
 
 
@@ -121,7 +122,15 @@ def _limit_unprotected_network_address(settings, args) -> None:
         return
 
     # The macOS app reads the address back from the file.
-    settings.update({"server.host": "127.0.0.1"})
+    try:
+        settings.update({"server.host": "127.0.0.1"})
+    except (OSError, ValueError) as e:
+        _post_startup_notice(
+            f"The saved server address ({host}) needs API key authentication, so "
+            "this start serves 127.0.0.1 only. The change could not be saved, so "
+            f"the app may still show the saved address: {e}"
+        )
+        return
     _post_startup_notice(
         f"The saved server address ({host}) was changed to 127.0.0.1 because "
         "API key authentication is required for access from other devices. "
@@ -137,20 +146,21 @@ def _post_startup_notice(message: str) -> None:
     if not notice_path:
         return
     notice = Path(notice_path)
-    earlier = notice.read_text(encoding="utf-8") + "\n\n" if notice.exists() else ""
-    temporary = notice.with_suffix(".tmp")
     try:
-        temporary.write_text(earlier + message, encoding="utf-8")
-        os.replace(temporary, notice)
-    finally:
-        temporary.unlink(missing_ok=True)
+        earlier = notice.read_text(encoding="utf-8") + "\n\n" if notice.exists() else ""
+        replace_file(notice, (earlier + message).encode("utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"Warning: the app cannot show this message: {e}", flush=True)
 
 
 def _activate_runtimes(settings) -> str:
     latest = latest_transformers(settings.base_path)
     failure = latest.activate(settings.integrations.latest_transformers_enabled)
     if failure:
-        settings.update({"integrations.latest_transformers_enabled": False})
+        try:
+            settings.update({"integrations.latest_transformers_enabled": False})
+        except (OSError, ValueError) as e:
+            print(f"Warning: Failed to save settings: {e}", flush=True)
     if latest.active_path:
         print(f"Transformers {latest.active_version}: {latest.active_path}", flush=True)
     runtime = torch_runtime(settings.base_path)
@@ -358,11 +368,7 @@ def serve_command(args):
 
     # Validate before persisting CLI overrides, so invalid flags never poison
     # settings.json.
-    try:
-        _limit_unprotected_network_address(settings, args)
-    except (OSError, ValueError) as error:
-        print(f"Configuration error: {error}")
-        sys.exit(1)
+    _limit_unprotected_network_address(settings, args)
     if runtime_failure:
         _post_startup_notice(runtime_failure)
     errors = settings.validate()
@@ -373,14 +379,19 @@ def serve_command(args):
 
     # Configure file logging (writes to {base_path}/logs/server.log)
     log_dir = settings.logging.get_log_dir(settings.base_path)
+    logs_saved = False
     if settings.logging.save_to_disk:
-        configure_file_logging(
-            log_dir=log_dir,
-            level=settings.server.log_level,
-            include_request_id=True,
-            retention_days=settings.logging.retention_days,
-        )
-        print(f"Log directory: {log_dir}")
+        try:
+            configure_file_logging(
+                log_dir=log_dir,
+                level=settings.server.log_level,
+                include_request_id=True,
+                retention_days=settings.logging.retention_days,
+            )
+            print(f"Log directory: {log_dir}")
+            logs_saved = True
+        except OSError as e:
+            print(f"Warning: logs are not saved in this run: {e}")
     else:
         print("Logs: not saved to disk")
 
@@ -454,14 +465,15 @@ def serve_command(args):
 
     # Not before the port is bound: a server that already runs on this base
     # path has these files open.
-    delete_old_logs(
-        log_dir, settings.logging.retention_days, settings.logging.save_to_disk
-    )
-    _crash_file = (
-        open(log_dir / "crash.log", "a")
-        if settings.logging.save_to_disk
-        else sys.stderr
-    )
+    _crash_file = sys.stderr
+    try:
+        delete_old_logs(
+            log_dir, settings.logging.retention_days, settings.logging.save_to_disk
+        )
+        if logs_saved:
+            _crash_file = open(log_dir / "crash.log", "a")
+    except OSError as e:
+        print(f"Warning: the crash log is not saved in this run: {e}")
     # Enable native crash diagnostics (SIGABRT, SIGSEGV, SIGFPE, SIGBUS).
     # On Metal/MLX crashes (#511, #520), this dumps all Python thread
     # tracebacks to the crash log before the process terminates.
@@ -543,7 +555,7 @@ def serve_command(args):
                 print(f"Hot cache: {hot_display} (in-memory)")
         else:
             print("Mode: Multi-model serving (continuous batching, no cache)")
-            if settings.cache.is_ssd_cache_dir_unavailable():
+            if settings.cache.is_ssd_cache_dir_unavailable(settings.base_path):
                 print(
                     "paged SSD cache: off until restart, directory unavailable: "
                     f"{settings.cache.unavailable_ssd_cache_dir}"

@@ -1744,7 +1744,7 @@ async def _apply_cache_settings_runtime(
     if (
         enabled is False
         or (enabled is None and not global_settings.cache.enabled)
-        or global_settings.cache.is_ssd_cache_dir_unavailable()
+        or global_settings.cache.is_ssd_cache_dir_unavailable(global_settings.base_path)
     ):
         pool._scheduler_config.paged_ssd_cache_dir = None
         pool._scheduler_config.paged_ssd_cache_max_size = 0
@@ -5381,7 +5381,9 @@ def _global_settings_response(global_settings):
             "enabled": global_settings.cache.enabled,
             "ssd_cache_dir": cache_dir,
             "ssd_cache_unavailable": (
-                global_settings.cache.is_ssd_cache_dir_unavailable()
+                global_settings.cache.is_ssd_cache_dir_unavailable(
+                    global_settings.base_path
+                )
             ),
             "ssd_cache_max_size": global_settings.cache.ssd_cache_max_size,
             "ssd_cache_auto_size_bytes": get_auto_ssd_cache_size(Path(cache_dir)),
@@ -6618,7 +6620,9 @@ def _build_runtime_cache_observability(
     cache_cfg = global_settings.cache
     engine_pool = _get_engine_pool()
     auto_size = cache_cfg.ssd_cache_max_size.lower() == "auto"
-    ssd_cache_unavailable = cache_cfg.is_ssd_cache_dir_unavailable()
+    ssd_cache_unavailable = cache_cfg.is_ssd_cache_dir_unavailable(
+        global_settings.base_path
+    )
     try:
         cfg_disk_max = (
             0
@@ -7438,7 +7442,12 @@ async def clear_alltime_stats(is_admin: bool = Depends(require_admin)):
     """Clear all-time server metrics and delete persisted stats file."""
     from ..server_metrics import get_server_metrics
 
-    get_server_metrics().clear_alltime_metrics()
+    try:
+        get_server_metrics().clear_alltime_metrics()
+    except OSError as e:
+        raise HTTPException(
+            status_code=503, detail=f"Failed to delete the saved statistics: {e}"
+        ) from e
     return {"status": "ok"}
 
 

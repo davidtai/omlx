@@ -1105,9 +1105,6 @@ class ModelSettingsManager:
         self._profiles: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self._templates: Dict[str, Dict[str, Any]] = {}
 
-        # Ensure base directory exists
-        self.base_path.mkdir(parents=True, exist_ok=True)
-
         # Repair raw references before normal loading can normalize old records.
         self._repair_profile_references()
         self._load()

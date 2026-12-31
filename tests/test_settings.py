@@ -1758,7 +1758,7 @@ class TestGlobalSettings:
 
         assert not (tmp_path / "omlx" / "cache").exists()
         assert settings.cache.to_dict()["ssd_cache_dir"] == str(configured)
-        assert settings.cache.is_ssd_cache_dir_unavailable()
+        assert settings.cache.is_ssd_cache_dir_unavailable(settings.base_path)
         assert settings.to_scheduler_config().paged_ssd_cache_dir is None
 
         # A newly configured dir is used as is.

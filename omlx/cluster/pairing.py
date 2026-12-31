@@ -253,7 +253,7 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
 def _read_json_object(path: Path, schema_version: int, what: str) -> dict[str, Any]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise PairingError(f"could not read {what}: {exc}") from exc
     if not isinstance(payload, dict) or payload.get("schema_version") != schema_version:
         raise PairingError(f"unsupported {what} schema")
@@ -317,13 +317,16 @@ class PairingKeyStore:
             # Fail closed, like ClusterRegistry: trust nothing from a corrupt file.
             self._records = {}
             self.load_error = str(exc)
+            logger.warning("%s is not used: %s", self.path, exc)
 
     def _load(self) -> None:
         if not self.path.exists():
             return
         payload = _read_json_object(self.path, KEY_SCHEMA_VERSION, "pairing-key store")
         records = payload.get("keys")
-        if not isinstance(records, dict):
+        if not isinstance(records, dict) or not all(
+            isinstance(record, dict) for record in records.values()
+        ):
             raise PairingError("pairing-key store is malformed")
         self._records = {str(k): dict(v) for k, v in records.items()}
 
@@ -392,6 +395,7 @@ class JsonDeviceStore:
         except PairingError as exc:
             self._devices = {}
             self.load_error = str(exc)
+            logger.warning("%s is not used: %s", self.path, exc)
 
     def _load(self) -> None:
         if not self.path.exists():

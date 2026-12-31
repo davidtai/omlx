@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import statistics
@@ -14,6 +15,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _CONTEXT_BUCKETS = (1024, 8192, 32768, 262144)
 _MAX_RECORDS = 256
@@ -110,7 +113,7 @@ class StrategyBenchmark:
                 samples=int(payload.get("samples", 1)),
                 source=str(payload.get("source", "end_to_end_request")),
             )
-        except (KeyError, TypeError, ValueError) as exc:
+        except (KeyError, OverflowError, TypeError, ValueError) as exc:
             if isinstance(exc, ValueError) and not isinstance(exc, KeyError):
                 raise
             raise ValueError("strategy benchmark is missing required fields") from exc
@@ -126,6 +129,7 @@ class StrategyBenchmarkStore:
             self._load()
         except ValueError as exc:
             self.load_error = str(exc)
+            logger.warning("%s is not used: %s", self.path, exc)
 
     def _load(self) -> None:
         if not self.path.exists():

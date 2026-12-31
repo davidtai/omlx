@@ -1311,7 +1311,7 @@ class TestServeCommandFunctions:
             enabled=False,
             ane_compile_cache=False,
             get_ssd_cache_dir=lambda base_path: tmp_path / "cache",
-            is_ssd_cache_dir_unavailable=lambda: False,
+            is_ssd_cache_dir_unavailable=lambda base_path: False,
             get_ssd_cache_max_size_bytes=lambda base_path: 0,
             get_hot_cache_max_size_bytes=lambda: 0,
         )
@@ -1500,6 +1500,41 @@ class TestServeCommandFunctions:
 
         file_logging.assert_not_called()
         assert list((tmp_path / "logs").iterdir()) == []
+
+    @pytest.mark.parametrize(
+        "broken,warning",
+        [
+            ("logs", "logs are not saved in this run"),
+            ("logs/crash.log", "the crash log is not saved in this run"),
+        ],
+    )
+    def test_serve_starts_when_the_log_file_cannot_be_opened(
+        self, tmp_path, monkeypatch, capsys, broken, warning
+    ):
+        with self._reserve_port() as listener:
+            host, port = listener.getsockname()
+        settings = self._make_settings(tmp_path, host=host, port=port)
+        reached = MagicMock(side_effect=SystemExit)
+        settings.get_effective_model_dirs = reached
+        settings.ensure_directories = lambda: None
+        if broken == "logs":
+            (tmp_path / "logs").write_text("not a folder")
+        else:
+            (tmp_path / broken).mkdir(parents=True)
+            monkeypatch.setattr(
+                "omlx.logging_config.configure_file_logging", lambda **kwargs: None
+            )
+        args = self._make_serve_args(tmp_path, host=host, port=port)
+        monkeypatch.setattr("omlx.settings.init_settings", lambda **kwargs: settings)
+        monkeypatch.setattr("faulthandler.enable", lambda *args, **kwargs: None)
+
+        with pytest.raises(SystemExit):
+            serve_command(args)
+
+        reached.assert_called()
+        output = capsys.readouterr().out
+        assert output.count("not saved in this run") == 1
+        assert warning in output
 
     def test_port_conflict_keeps_the_crash_log_of_the_running_server(
         self, tmp_path, monkeypatch

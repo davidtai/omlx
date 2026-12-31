@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import tempfile
@@ -13,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from .deployment import ClusterDeployment
+
+logger = logging.getLogger(__name__)
 
 SSH_USER_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 
@@ -47,6 +50,7 @@ class ClusterRegistry:
             # oMLX server and GUI from starting. Fail closed: activate none.
             self._deployments = {}
             self.load_error = str(exc)
+            logger.warning("%s is not used: %s", self.path, exc)
 
     def _load(self) -> None:
         with self._lock:
@@ -239,6 +243,7 @@ class DeviceRegistry:
             # prevent the server from starting. Fail closed, trust nobody.
             self._paired = {}
             self.load_error = str(exc)
+            logger.warning("%s is not used: %s", self.path, exc)
 
     def _load(self) -> None:
         with self._lock:

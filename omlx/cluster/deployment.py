@@ -106,7 +106,9 @@ def validate_ssh_target(value: str) -> str:
     return value
 
 
-def _validate_ip(value: str) -> str:
+def _validate_ip(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"invalid communication IP: {value!r}")
     value = value.strip()
     # macOS reports Thunderbolt/link-local addresses with a zone id
     # (fe80::…%en10). mlx's address parser cannot read the suffix — a rank
@@ -345,7 +347,7 @@ def _assignment_from_dict(payload: dict[str, Any]) -> PipelineAssignment:
             ),
             **predicted,
         )
-    except (TypeError, ValueError) as exc:
+    except (OverflowError, TypeError, ValueError) as exc:
         raise ValueError("pipeline assignment contains an invalid value") from exc
     if assignment.rank < 0:
         raise ValueError("pipeline assignment rank must be non-negative")
@@ -576,6 +578,11 @@ class ClusterDeployment:
             for value in (deployment_id, model, backend, plan_hash)
         ):
             raise ValueError("deployment identity fields must be strings")
+        try:
+            tensor_parallel_size = int(payload.get("tensor_parallel_size", 1))
+            target_context_tokens = int(payload.get("target_context_tokens", 8192))
+        except (OverflowError, TypeError, ValueError) as exc:
+            raise ValueError("deployment sizes must be whole numbers") from exc
         return cls(
             deployment_id=deployment_id,
             model=model,
@@ -591,8 +598,8 @@ class ClusterDeployment:
                 NodePerformanceProfile.from_dict(profile)
                 for profile in performance_profiles
             ),
-            tensor_parallel_size=int(payload.get("tensor_parallel_size", 1)),
-            target_context_tokens=int(payload.get("target_context_tokens", 8192)),
+            tensor_parallel_size=tensor_parallel_size,
+            target_context_tokens=target_context_tokens,
             # Schema 1 payloads predate per-node paths; they decode to the
             # empty map, which is the shared-path behavior they ran with.
             path_map=validate_model_path_map(payload.get("path_map")),

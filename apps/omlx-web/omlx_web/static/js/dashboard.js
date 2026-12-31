@@ -5360,11 +5360,13 @@
 
             async clearAlltimeStats() {
                 try {
-                    await fetch('/admin/api/stats/clear-alltime', { method: 'POST' });
+                    const resp = await fetch('/admin/api/stats/clear-alltime', { method: 'POST' });
+                    if (!resp.ok) throw new Error((await resp.json()).detail);
                     this.showClearAlltimeConfirm = false;
                     await this.loadStats();
                 } catch (err) {
                     console.error('Failed to clear all-time stats:', err);
+                    alert(err.message);
                     this.showClearAlltimeConfirm = false;
                 }
             },

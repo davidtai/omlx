@@ -2932,7 +2932,12 @@ def init_server(
             raise ValueError(auth_error)
 
     if global_settings is not None:
-        global_settings.ensure_inference_auth_setting()
+        try:
+            global_settings.ensure_inference_auth_setting()
+        except (OSError, ValueError) as e:
+            logger.warning(
+                "Settings cannot be saved to %s: %s", global_settings.settings_file, e
+            )
 
     # Store API key
     _server_state.api_key = api_key
@@ -2961,7 +2966,9 @@ def init_server(
         _register_cluster_routes()
     response_state_dir = None
     # Keep Responses state in memory while the SSD cache dir is unavailable.
-    if global_settings and not global_settings.cache.is_ssd_cache_dir_unavailable():
+    if global_settings and not global_settings.cache.is_ssd_cache_dir_unavailable(
+        global_settings.base_path
+    ):
         response_state_dir = (
             global_settings.cache.get_ssd_cache_dir(global_settings.base_path)
             / "response-state"
@@ -2973,8 +2980,16 @@ def init_server(
         if not global_settings.auth.secret_key:
             import secrets as _secrets
 
-            global_settings.update({"auth.secret_key": _secrets.token_hex(32)})
-            logger.info("Generated and saved new auth secret key")
+            secret_key = _secrets.token_hex(32)
+            try:
+                global_settings.update({"auth.secret_key": secret_key})
+                logger.info("Generated and saved new auth secret key")
+            except (OSError, ValueError):
+                global_settings.auth.secret_key = secret_key
+                logger.warning(
+                    "The new auth secret key is not saved: admin logins end when "
+                    "the server stops"
+                )
         from .admin.auth import init_auth
 
         init_auth(

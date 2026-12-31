@@ -144,7 +144,7 @@ class NodePerformanceProfile:
                 samples=int(payload["samples"]),
                 source=str(payload.get("source", "synthetic_mlx_probe")),
             )
-        except (KeyError, TypeError, ValueError) as exc:
+        except (KeyError, OverflowError, TypeError, ValueError) as exc:
             if isinstance(exc, ValueError) and not isinstance(exc, KeyError):
                 raise
             raise ValueError("performance profile is missing required fields") from exc
@@ -261,7 +261,7 @@ class ExecutionSettings:
         if not isinstance(payload, dict):
             raise ValueError("execution settings must be an object")
         profile = payload.get("profile", "balanced")
-        if profile not in {"interactive", "balanced", "throughput"}:
+        if profile not in ("interactive", "balanced", "throughput"):
             raise ValueError("execution profile is invalid")
         defaults = execution_profile(profile)
         values = defaults.to_dict()
