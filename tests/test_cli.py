@@ -2085,21 +2085,20 @@ class TestUnprotectedNetworkAddress:
         assert self.path.read_bytes() == before
         assert settings.server.host == self.data["server"]["host"]
 
-    @pytest.mark.parametrize("port", [8000, -1])
+    @pytest.mark.parametrize("starts", [True, False])
     def test_app_gets_a_notice_and_the_address_in_the_file(
-        self, tmp_path, monkeypatch, port
+        self, tmp_path, monkeypatch, starts
     ):
         notice = tmp_path / "notice.txt"
         monkeypatch.setenv("OMLX_STARTUP_NOTICE_PATH", str(notice))
-        self.data["server"]["port"] = port
+        self.data["tls"] = {"enabled": not starts}
         self.write_settings()
         _limit_unprotected_network_address(self.load(), self.args)
-        if port == 8000:
+        assert notice.exists() is starts
+        if starts:
             self.data["server"]["host"] = "127.0.0.1"
             self.data["version"] = "1.0"
             assert "127.0.0.1" in notice.read_text()
-        else:
-            assert not notice.exists()
         assert json.loads(self.path.read_text()) == self.data
 
     def test_inference_opt_in_keeps_authenticated_network_bind(self):

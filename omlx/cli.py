@@ -30,7 +30,7 @@ from pathlib import Path
 
 from ._version import __version__
 from .torch_runtime import latest_transformers, torch_runtime
-from .utils.network import is_valid_bind_host, network_auth_error
+from .utils.network import network_auth_error
 
 
 def _positive_float(value: str) -> float:
@@ -101,8 +101,6 @@ def _limit_unprotected_network_address(settings, args) -> None:
     if args.host is not None or os.environ.get("OMLX_HOST"):
         return
     host = settings.server.host
-    if not all(is_valid_bind_host(part.strip()) for part in host.split(",")):
-        return
     if not network_auth_error(
         host, settings.auth.api_key, settings.auth.skip_api_key_verification
     ):

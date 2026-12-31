@@ -156,7 +156,10 @@ async def test_non_finite_idle_window_is_rejected(monkeypatch, tmp_path):
     assert settings.server.gpu_keep_warm_idle_window == 300.0
 
     settings.server.gpu_keep_warm_idle_window = float("inf")
-    assert "gpu_keep_warm_idle_window must be finite" in settings.validate()
+    assert settings.validate() == [
+        "server.gpu_keep_warm_idle_window must be a number from 0 to 2147483647, "
+        "got inf"
+    ]
 
 
 @pytest.mark.asyncio

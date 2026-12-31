@@ -1978,14 +1978,14 @@ class TestGlobalSettings:
         settings.cache.gdn_ssd_split_enabled = False
         settings.cache.gdn_sidecar_state_dtype = "int8"
         errors = settings.validate()
-        assert not any("gdn_sidecar_state_dtype" in e for e in errors)
+        assert not any("gdn_sidecar_precision" in e for e in errors)
 
     def test_rht_int8_is_dormant_when_embedded(self):
         settings = GlobalSettings()
         settings.cache.gdn_ssd_split_enabled = False
         settings.cache.gdn_sidecar_state_dtype = "rht_int8"
         errors = settings.validate()
-        assert not any("gdn_sidecar_state_dtype" in e for e in errors)
+        assert not any("gdn_sidecar_precision" in e for e in errors)
 
     @pytest.mark.parametrize("dtype", ["fp32", "bf16", "int8", "rht_int8", "rht_int16"])
     def test_validate_accepts_every_dtype_with_split_enabled(self, dtype):
@@ -1994,7 +1994,7 @@ class TestGlobalSettings:
         settings.cache.hot_cache_only = False
         settings.cache.gdn_sidecar_state_dtype = dtype
         errors = settings.validate()
-        assert not any("gdn_sidecar_state_dtype" in e for e in errors)
+        assert not any("gdn_sidecar_precision" in e for e in errors)
 
     @pytest.mark.parametrize("dtype", ["fp8", "int4", "", "none", "8"])
     def test_validate_rejects_unknown_dtype(self, dtype):
@@ -2010,7 +2010,7 @@ class TestGlobalSettings:
         settings.cache.gdn_ssd_split_enabled = False
         settings.cache.gdn_sidecar_state_dtype = "fp8"
         errors = settings.validate()
-        gdn_errors = [e for e in errors if "gdn_sidecar_state_dtype" in e]
+        gdn_errors = [e for e in errors if "gdn_sidecar_precision" in e]
         assert len(gdn_errors) == 1
         assert "must be one of" in gdn_errors[0]
 
@@ -3088,9 +3088,12 @@ class TestIntegrationSettings:
         settings.integrations.markitdown_max_files_per_request = 0
         settings.integrations.markitdown_pdf_processing_engine = ""
         errors = settings.validate()
-        assert "markitdown_max_file_size_mb must be > 0" in errors
-        assert "markitdown_max_files_per_request must be > 0" in errors
-        assert "markitdown_pdf_processing_engine must not be empty" in errors
+        number = "must be a whole number from 1 to 2147483647, got 0"
+        assert errors == [
+            f"integrations.markitdown_max_file_size_mb {number}",
+            f"integrations.markitdown_max_files_per_request {number}",
+            "integrations.markitdown_pdf_processing_engine must be a name, got ''",
+        ]
 
     def test_web_search_defaults(self):
         settings = IntegrationSettings()
@@ -3141,21 +3144,21 @@ class TestClaudeCodeValidation:
         """Mode 'cloud' passes validation."""
         gs = self._make_global_settings("cloud")
         errors = gs.validate()
-        mode_errors = [e for e in errors if "claude_code mode" in e]
+        mode_errors = [e for e in errors if "claude_code.mode" in e]
         assert mode_errors == []
 
     def test_validate_mode_local_valid(self):
         """Mode 'local' passes validation."""
         gs = self._make_global_settings("local")
         errors = gs.validate()
-        mode_errors = [e for e in errors if "claude_code mode" in e]
+        mode_errors = [e for e in errors if "claude_code.mode" in e]
         assert mode_errors == []
 
     def test_validate_mode_invalid(self):
         """Invalid mode produces a validation error."""
         gs = self._make_global_settings("auto")
         errors = gs.validate()
-        mode_errors = [e for e in errors if "claude_code mode" in e]
+        mode_errors = [e for e in errors if "claude_code.mode" in e]
         assert len(mode_errors) == 1
         assert "auto" in mode_errors[0]
 
@@ -3163,7 +3166,7 @@ class TestClaudeCodeValidation:
         """Empty string mode is invalid."""
         gs = self._make_global_settings("")
         errors = gs.validate()
-        mode_errors = [e for e in errors if "claude_code mode" in e]
+        mode_errors = [e for e in errors if "claude_code.mode" in e]
         assert len(mode_errors) == 1
 
 
@@ -3602,9 +3605,167 @@ def test_only_the_settings_module_names_the_settings_file():
 def test_unauthenticated_inference_requires_boolean(tmp_path, value):
     settings = GlobalSettings(base_path=tmp_path)
     settings.auth = AuthSettings.from_dict({"allow_unauthenticated_inference": value})
-    assert (
-        "auth.allow_unauthenticated_inference must be a boolean" in settings.validate()
-    )
+    assert settings.validate() == [
+        "auth.allow_unauthenticated_inference must be true or false"
+    ]
+
+
+def test_every_number_and_list_has_limits():
+    fields = {
+        f"{section}.{key}": default
+        for section, defaults in omlx.settings._DEFAULTS.items()
+        for key, default in defaults.items()
+    }
+    assert omlx.settings._ALLOWED.keys() <= fields.keys()
+    limited = {
+        name for name, default in fields.items() if type(default) in (int, float, list)
+    }
+    assert limited <= omlx.settings._ALLOWED.keys()
+
+
+_NUMBERS = [
+    ("server.gpu_keep_warm_interval", -1),
+    ("memory.memory_guard_custom_ceiling_gb", float("inf")),
+    ("memory.memory_guard_custom_ceiling_gb", float("nan")),
+    ("memory.soft_threshold", 0),
+    ("memory.hard_threshold", 1.5),
+    ("memory.prefill_min_chunk_tokens", float("nan")),
+    ("scheduler.max_concurrent_requests", 2.5),
+    ("scheduler.embedding_batch_size", 2**31),
+    ("cache.initial_cache_blocks", True),
+    ("sampling.max_context_window", 0),
+    ("sampling.max_context_window_policy", "8192"),
+    ("sampling.temperature", 5),
+    ("sampling.repetition_penalty", float("inf")),
+    ("logging.retention_days", -1),
+    ("integrations.splash_max_memory_gb", float("inf")),
+    ("integrations.web_search_max_results", 11),
+    ("idle_timeout.idle_timeout_seconds", 0.5),
+    ("server.port", None),
+]
+_OTHERS = [
+    ("server.host", "999.999.999.999"),
+    ("server.log_level", 7),
+    ("server.cors_origins", "*"),
+    ("server.server_aliases", ["not valid!!!"]),
+    ("server.max_audio_upload_size", "1e999MB"),
+    ("model.model_dirs", [1]),
+    ("model.single_model_mode", "false"),
+    ("memory.memory_guard_tier", "extreme"),
+    ("cache.gdn_snapshot_storage", "tape"),
+    ("cache.gdn_sidecar_precision", None),
+    ("cache.hot_cache_max_size", "-1GB"),
+    ("auth.api_key", 12345),
+    ("auth.sub_keys", ["key"]),
+    ("auth.sub_keys", [{"key": 5}]),
+    ("integrations.openclaw_tools_profile", "creative"),
+    ("integrations.web_search_provider", ["ddgs"]),
+    ("integrations.web_search_content_mode", "half"),
+    ("ui.language", {}),
+    ("ui.custom_theme", "red"),
+]
+
+
+@pytest.mark.parametrize(("name", "value"), _NUMBERS + _OTHERS)
+def test_a_bad_value_in_the_file_becomes_the_default(tmp_path, caplog, name, value):
+    path = tmp_path / "settings.json"
+    section, key = name.split(".")
+    path.write_text(json.dumps({section: {key: value}, "usage": {"other": 1}}))
+    before = path.read_bytes()
+
+    settings = GlobalSettings.load(base_path=tmp_path)
+
+    assert settings.to_dict() == GlobalSettings(base_path=tmp_path).to_dict()
+    assert settings.validate() == []
+    (warning,) = [line for line in caplog.messages if name in line]
+    assert "12345" not in warning
+    assert path.read_bytes() == before
+
+    settings.update({"server.port": 9001})
+    restarted = GlobalSettings.load(base_path=tmp_path)
+    assert restarted.server.port == 9001
+    assert restarted.validate() == []
+
+
+@pytest.mark.parametrize(
+    ("section", "values"),
+    [
+        ("server", {"bind_address": "not a host"}),
+        ("scheduler", {"max_num_seqs": -1}),
+        (
+            "cache",
+            {"gdn_snapshot_storage": "ssd_sidecar", "gdn_ssd_split_enabled": False},
+        ),
+        ("cache", {"gdn_snapshot_storage": "ssd_sidecar", "hot_cache_only": True}),
+        ("memory", {"memory_guard_tier": "custom"}),
+        ("server", None),
+        ("server", ["port", 9000]),
+    ],
+)
+def test_older_names_and_conflicts_in_the_file_do_not_stop_the_start(
+    tmp_path, caplog, section, values
+):
+    (tmp_path / "settings.json").write_text(json.dumps({section: values}))
+
+    settings = GlobalSettings.load(base_path=tmp_path)
+
+    assert settings.validate() == []
+    assert len(caplog.messages) == 1
+    settings.update({"server.port": 9001})
+    assert GlobalSettings.load(base_path=tmp_path).server.port == 9001
+
+
+def test_legacy_values_load_without_a_warning(tmp_path, caplog):
+    data = {
+        "cache": {"hot_cache_max_size": "auto"},
+        "tls": {"cert_file": None},
+        "server": {"host": ["127.0.0.1", "::1"], "log_level": "INFO"},
+    }
+    (tmp_path / "settings.json").write_text(json.dumps(data))
+
+    settings = GlobalSettings.load(base_path=tmp_path)
+
+    assert caplog.messages == []
+    assert settings.server.host == "127.0.0.1, ::1"
+    assert settings.validate() == []
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "name"),
+    [
+        ("OMLX_HOST", "not a host", "server.host"),
+        ("OMLX_PORT", "70000", "server.port"),
+        ("OMLX_GPU_KEEP_WARM_INTERVAL", "nan", "server.gpu_keep_warm_interval"),
+        ("OMLX_GDN_SIDECAR_STATE_DTYPE", "fp8", "cache.gdn_sidecar_precision"),
+        ("OMLX_SSD_CACHE_MAX_SIZE", "lots", "cache.ssd_cache_max_size"),
+        ("OMLX_MAX_CONCURRENT_REQUESTS", "0", "scheduler.max_concurrent_requests"),
+    ],
+)
+def test_a_bad_environment_value_is_ignored(
+    tmp_path, monkeypatch, caplog, variable, value, name
+):
+    monkeypatch.setenv(variable, value)
+    monkeypatch.setenv("OMLX_LOG_LEVEL", "debug")
+    (tmp_path / "settings.json").write_text(json.dumps({"server": {"port": 9001}}))
+
+    settings = GlobalSettings.load(base_path=tmp_path)
+
+    expected = GlobalSettings(base_path=tmp_path)
+    expected.server.port = 9001
+    expected.server.log_level = "debug"
+    assert settings.to_dict() == expected.to_dict()
+    (warning,) = caplog.messages
+    assert name in warning
+
+
+def test_a_bad_command_line_value_stops_the_start(tmp_path):
+    args = Namespace(memory_guard_gb=float("inf"), port=70000)
+    settings = GlobalSettings.load(base_path=tmp_path, cli_args=args)
+    assert settings.validate() == [
+        "server.port must be a whole number from 1 to 65535, got 70000",
+        "memory.memory_guard_custom_ceiling_gb must be a number from 0 to "
+        "2147483647, got inf",
+    ]
 
 
 def test_inference_auth_default_preserves_saved_data(tmp_path, monkeypatch):

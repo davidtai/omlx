@@ -23,10 +23,9 @@ from __future__ import annotations
 
 import errno
 import logging
-import math
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
@@ -34,7 +33,11 @@ from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from .config import parse_size
 from .utils.json_store import edit_json, file_lock, read_json_object
-from .utils.network import is_valid_bind_host, network_auth_error
+from .utils.network import (
+    is_valid_alias,
+    is_valid_bind_host,
+    network_auth_error,
+)
 from .utils.tls import normalize_tls_path, tls_config_error
 
 if TYPE_CHECKING:
@@ -632,6 +635,7 @@ SPLASH_KV_FORMATS = frozenset({"int8", "bf16", "nvfp4"})
 # Activation precisions `splash serve --activations` accepts (Splash 1.6.1+).
 SPLASH_ACTIVATIONS = frozenset({"auto", "bf16"})
 SPLASH_MAX_CONCURRENT_REQUESTS = 64
+WEB_SEARCH_PROVIDERS = ("ddgs", "ddgs_custom", "duckduckgo", "brave", "searxng")
 
 
 @dataclass
@@ -1221,7 +1225,225 @@ _SECTIONS = {
     "usage": UsageSettings,
     "idle_timeout": ModelIdleTimeoutSettings,
 }
+_DEFAULTS = {name: section().to_dict() for name, section in _SECTIONS.items()}
 _CREDENTIAL_SECTIONS = frozenset({"auth", "network", "huggingface", "modelscope"})
+
+_MAX_NUMBER = 2**31 - 1
+
+# Returns what a value must be, or None when the value is allowed.
+_Rule = Callable[[Any], str | None]
+
+
+def _number(
+    low: float,
+    high: float = _MAX_NUMBER,
+    *,
+    whole: bool = False,
+    optional: bool = False,
+) -> _Rule:
+    types = (int,) if whole else (int, float)
+    expected = f"a {'whole ' if whole else ''}number from {low} to {high}"
+    if optional:
+        expected += " or null"
+
+    def check(value: Any) -> str | None:
+        if value is None and optional:
+            return None
+        return None if type(value) in types and low <= value <= high else expected
+
+    return check
+
+
+def _choice(options: Iterable[str], *, any_case: bool = False) -> _Rule:
+    allowed = tuple(options)
+
+    def check(value: Any) -> str | None:
+        text = value.lower() if any_case and isinstance(value, str) else value
+        return None if text in allowed else f"one of: {', '.join(allowed)}"
+
+    return check
+
+
+def _size(low: int = 1, *, auto: bool = False) -> _Rule:
+    expected = "a size like '8GB'"
+    expected += " or '0'" if low == 0 else " above 0"
+    if auto:
+        expected += " or 'auto'"
+
+    def check(value: Any) -> str | None:
+        if not isinstance(value, str):
+            return expected
+        if auto and value.lower() == "auto":
+            return None
+        try:
+            return None if parse_size(value) >= low else expected
+        except ValueError:
+            return expected
+
+    return check
+
+
+def _list_of(kind: str, allowed: Callable[[Any], bool]) -> _Rule:
+    def check(value: Any) -> str | None:
+        valid = isinstance(value, list) and all(allowed(item) for item in value)
+        return None if valid else f"a list of {kind}"
+
+    return check
+
+
+def _is_text(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _is_sub_key(value: Any) -> bool:
+    return isinstance(value, dict) and all(map(_is_text, value.values()))
+
+
+def _bind_hosts(value: Any) -> str | None:
+    hosts = value.split(",") if isinstance(value, str) else value
+    if isinstance(hosts, list) and all(map(_is_text, hosts)):
+        names = [host.strip() for host in hosts if host.strip()]
+        if names and all(map(is_valid_bind_host, names)):
+            return None
+    return "a hostname or IP address, or several with commas between them"
+
+
+def _web_address(value: Any) -> str | None:
+    if isinstance(value, str) and (
+        not value.strip() or value.strip().startswith(("http://", "https://"))
+    ):
+        return None
+    return "empty or start with http:// or https://"
+
+
+def _not_empty(value: Any) -> str | None:
+    return None if isinstance(value, str) and value.strip() else "a name"
+
+
+def _optional_object(value: Any) -> str | None:
+    return None if value is None or isinstance(value, dict) else "an object or null"
+
+
+# Keys are the names in settings.json. A field that is not here needs only the
+# type of its default.
+_ALLOWED: dict[str, _Rule] = {
+    "server.host": _bind_hosts,
+    "server.port": _number(1, 65535, whole=True),
+    "server.log_level": _choice(
+        ("trace", "debug", "info", "warning", "error", "critical"), any_case=True
+    ),
+    "server.cors_origins": _list_of("text", _is_text),
+    "server.server_aliases": _list_of("hostnames or IP addresses", is_valid_alias),
+    "server.sse_keepalive_mode": _choice(("chunk", "comment", "off")),
+    "server.burst_decode_mode": _choice(BURST_DECODE_MODES),
+    "server.max_audio_upload_size": _size(),
+    "server.max_image_upload_size": _size(),
+    "server.max_request_body_size": _size(),
+    "server.max_image_side_length": _number(0, whole=True),
+    "server.gpu_keep_warm_interval": _number(0),
+    "server.gpu_keep_warm_idle_window": _number(0),
+    "model.model_dirs": _list_of("text", _is_text),
+    "memory.memory_guard_tier": _choice(
+        sorted(VALID_MEMORY_GUARD_TIERS), any_case=True
+    ),
+    "memory.memory_guard_custom_ceiling_gb": _number(0),
+    "memory.soft_threshold": _number(0.01, 1),
+    "memory.hard_threshold": _number(0.01, 1),
+    "memory.prefill_safe_zone_ratio": _number(0.5, 0.99),
+    "memory.prefill_min_chunk_tokens": _number(1, 1024, whole=True),
+    "scheduler.max_concurrent_requests": _number(1, whole=True),
+    "scheduler.embedding_batch_size": _number(1, whole=True),
+    "scheduler.prefill_priority": _choice(("context", "speed")),
+    "scheduler.concurrent_priority": _choice(CONCURRENT_PRIORITIES),
+    "cache.gdn_snapshot_storage": _choice(
+        ("auto", "ssd_sidecar", "embedded", "ssd", "hot"), any_case=True
+    ),
+    "cache.gdn_ssd_pending_max_size": _size(),
+    "cache.gdn_sidecar_precision": _choice(
+        ("fp32", "bf16", "int8", "rht_int8", "rht_int16"), any_case=True
+    ),
+    "cache.ssd_cache_max_size": _size(auto=True),
+    "cache.hot_cache_max_size": _size(0),
+    "cache.initial_cache_blocks": _number(1, whole=True),
+    "auth.sub_keys": _list_of("API keys", _is_sub_key),
+    "huggingface.endpoint": _web_address,
+    "modelscope.endpoint": _web_address,
+    "network.http_proxy": _web_address,
+    "network.https_proxy": _web_address,
+    "tls.port": _number(1, 65535, whole=True),
+    "sampling.max_context_window": _number(1, whole=True),
+    "sampling.max_context_window_policy": _number(1, whole=True, optional=True),
+    "sampling.max_tokens": _number(1, whole=True),
+    "sampling.temperature": _number(0, 2),
+    "sampling.top_p": _number(0, 1),
+    "sampling.top_k": _number(0, whole=True),
+    "sampling.repetition_penalty": _number(0),
+    "logging.retention_days": _number(0, whole=True),
+    "claude_code.mode": _choice(("local", "cloud")),
+    "integrations.openclaw_tools_profile": _choice(
+        ("minimal", "coding", "messaging", "full")
+    ),
+    "integrations.markitdown_max_file_size_mb": _number(1, whole=True),
+    "integrations.markitdown_max_files_per_request": _number(1, whole=True),
+    "integrations.markitdown_pdf_processing_engine": _not_empty,
+    "integrations.web_search_provider": _choice(WEB_SEARCH_PROVIDERS),
+    "integrations.web_search_searxng_url": _web_address,
+    "integrations.web_search_max_results": _number(1, 10, whole=True),
+    "integrations.web_search_content_mode": _choice(("snippet", "full")),
+    "integrations.web_search_content_max_chars": _number(1, whole=True),
+    "integrations.splash_kv_format": _choice(sorted(SPLASH_KV_FORMATS)),
+    "integrations.splash_activations": _choice(sorted(SPLASH_ACTIVATIONS)),
+    "integrations.splash_max_memory_gb": _number(0.01, optional=True),
+    "integrations.splash_ssd_cache_gb": _number(0, optional=True),
+    "integrations.splash_sparse_kv_memory_gb": _number(0.01, optional=True),
+    "integrations.splash_max_concurrent_requests": _number(
+        1, SPLASH_MAX_CONCURRENT_REQUESTS, whole=True, optional=True
+    ),
+    "ui.dashboard_layout": _optional_object,
+    "ui.custom_theme": _optional_object,
+    "idle_timeout.idle_timeout_seconds": _number(60, whole=True, optional=True),
+}
+
+
+def _type_error(section: str, key: str, value: Any) -> str | None:
+    if key not in _DEFAULTS[section]:
+        return None
+    default = _DEFAULTS[section][key]
+    if isinstance(default, bool):
+        return None if isinstance(value, bool) else "true or false"
+    if value is None and default is None:
+        return None
+    return None if isinstance(value, str) else "text"
+
+
+def _problem(section: str, key: str, value: Any) -> str | None:
+    """Return why a value is not allowed, or None."""
+    name = f"{section}.{key}"
+    rule = _ALLOWED.get(name)
+    expected = rule(value) if rule else _type_error(section, key, value)
+    if expected is None:
+        return None
+    if section in _CREDENTIAL_SECTIONS or key.endswith("api_key"):
+        return f"{name} must be {expected}"
+    return f"{name} must be {expected}, got {value!r}"
+
+
+def _split_allowed(
+    section: str, values: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """Return the allowed values, and the problems of the other ones."""
+    found = {key: _problem(section, key, value) for key, value in values.items()}
+    allowed = {key: value for key, value in values.items() if found[key] is None}
+    if found.get("gdn_snapshot_storage"):
+        # The older switch repeats the storage mode, so it is not a value of its own.
+        allowed.pop("gdn_ssd_split_enabled", None)
+    return allowed, [problem for problem in found.values() if problem]
+
+
+def _file_section(data: dict[str, Any], name: str) -> dict[str, Any]:
+    if not isinstance(data.get(name), dict):
+        data[name] = {}
+    return data[name]
 
 
 def _describe_setting_changes(
@@ -1315,7 +1537,13 @@ class GlobalSettings:
             logger.debug(f"Loaded settings from {settings_file}")
 
         # Apply environment variable overrides
-        settings._apply_env_overrides()
+        settings._apply_allowed_env_overrides()
+
+        for name, conflict in settings._conflicts().items():
+            section, field_name = name.split(".")
+            default = getattr(_SECTIONS[section](), field_name)
+            setattr(getattr(settings, section), field_name, default)
+            logger.warning(f"{conflict}. Using the default of {name}.")
 
         # Apply CLI argument overrides
         if cli_args:
@@ -1349,7 +1577,8 @@ class GlobalSettings:
                 f"Settings file version {version} differs from "
                 f"current {SETTINGS_VERSION}, migrating..."
             )
-        self._load_sections(data)
+        for problem in self._load_sections(data):
+            logger.warning(f"{path}: {problem}. Using the default.")
 
     @staticmethod
     def _move_corrupt_file(path: Path) -> dict[str, Any]:
@@ -1378,10 +1607,57 @@ class GlobalSettings:
             )
         return {}
 
-    def _load_sections(self, data: dict[str, Any]) -> None:
+    def _load_sections(self, data: dict[str, Any]) -> list[str]:
+        """Load the allowed values and return the problems of the other ones."""
+        problems: list[str] = []
         for name, section in _SECTIONS.items():
-            if name in data:
-                setattr(self, name, section.from_dict(data[name]))
+            if name not in data:
+                continue
+            if not isinstance(data[name], dict):
+                problems.append(f"{name} must be an object")
+                continue
+            values = {
+                key: value
+                for key, value in data[name].items()
+                # Older versions saved "auto" here and wrote null for empty text.
+                if (key, value) != ("hot_cache_max_size", "auto")
+                and not (value is None and _DEFAULTS[name].get(key) == "")
+            }
+            allowed, found = _split_allowed(name, values)
+            # from_dict also reads older names, so its result is checked too.
+            loaded, found_later = _split_allowed(
+                name, section.from_dict(allowed).to_dict()
+            )
+            setattr(self, name, section.from_dict(loaded))
+            problems += found + found_later
+        return problems
+
+    def _apply_allowed_env_overrides(self) -> None:
+        before = self.to_dict()
+        self._apply_env_overrides()
+        for name, section in _SECTIONS.items():
+            allowed, problems = _split_allowed(name, getattr(self, name).to_dict())
+            if problems:
+                setattr(self, name, section.from_dict(before[name] | allowed))
+            for problem in problems:
+                logger.warning(f"Environment variable ignored: {problem}")
+
+    def _conflicts(self) -> dict[str, str]:
+        """Return the fields whose value does not fit another one, and why."""
+        conflicts = {}
+        if (
+            self.memory.memory_guard_tier == "custom"
+            and self.memory.memory_guard_custom_ceiling_gb <= 0
+        ):
+            conflicts["memory.memory_guard_tier"] = (
+                "memory_guard_custom_ceiling_gb must be > 0 when "
+                "memory_guard_tier is 'custom'"
+            )
+        if self.cache.gdn_ssd_split_enabled is True and self.cache.hot_cache_only:
+            conflicts["cache.gdn_ssd_split_enabled"] = (
+                "gdn_ssd_split_enabled cannot be used with hot_cache_only"
+            )
+        return conflicts
 
     def _apply_env_overrides(self) -> None:
         """Apply OMLX_* environment variable overrides."""
@@ -1755,7 +2031,7 @@ class GlobalSettings:
     def ensure_inference_auth_setting(self) -> None:
         """Add the opt-in default without persisting runtime overrides."""
         with edit_json(self.base_path / "settings.json") as data:
-            data.setdefault("auth", {}).setdefault(
+            _file_section(data, "auth").setdefault(
                 "allow_unauthenticated_inference", False
             )
 
@@ -1800,7 +2076,7 @@ class GlobalSettings:
                     ]
                 if changed:
                     data.setdefault("version", SETTINGS_VERSION)
-                    data.setdefault(section, {}).update(changed)
+                    _file_section(data, section).update(changed)
         return _describe_setting_changes(before, after)
 
     def ensure_directories(self) -> None:
@@ -1866,298 +2142,29 @@ class GlobalSettings:
         Returns:
             List of validation error messages (empty if valid).
         """
-        errors = []
+        errors = [
+            problem
+            for section in _SECTIONS
+            for problem in _split_allowed(section, getattr(self, section).to_dict())[1]
+        ]
+        if errors:
+            return errors
 
-        if type(self.auth.allow_unauthenticated_inference) is not bool:
-            errors.append("auth.allow_unauthenticated_inference must be a boolean")
-
-        # Server validation
-        if not 1 <= self.server.port <= 65535:
-            errors.append(f"Invalid port: {self.server.port} (must be 1-65535)")
-        if not 1 <= self.tls.port <= 65535:
-            errors.append(f"Invalid TLS port: {self.tls.port} (must be 1-65535)")
-        elif self.tls.enabled and self.tls.port == self.server.port:
-            errors.append("TLS port must differ from the local HTTP port")
-
-        host_parts = (
-            [
-                host.strip()
-                for host in self.server.host.split(",")
-                if host.strip()
-            ]
-            if isinstance(self.server.host, str)
-            else []
-        )
-        hosts_valid = bool(host_parts)
-        if not host_parts:
-            errors.append("Server host cannot be empty")
-        else:
-            for host in host_parts:
-                if not is_valid_bind_host(host):
-                    hosts_valid = False
-                    errors.append(
-                        f"Invalid host: {host!r} (must be a hostname or IP address)"
-                    )
-
-        if hosts_valid and (
-            auth_error := network_auth_error(
-                self.server.host,
-                self.auth.api_key,
-                self.auth.skip_api_key_verification,
-            )
+        errors = list(self._conflicts().values())
+        if auth_error := network_auth_error(
+            self.server.host,
+            self.auth.api_key,
+            self.auth.skip_api_key_verification,
         ):
             errors.append(auth_error)
-
-        valid_log_levels = {"trace", "debug", "info", "warning", "error", "critical"}
-        if self.server.log_level.lower() not in valid_log_levels:
-            errors.append(
-                f"Invalid log_level: {self.server.log_level} "
-                f"(must be one of {valid_log_levels})"
-            )
-
-        valid_keepalive_modes = {"chunk", "comment", "off"}
-        if self.server.sse_keepalive_mode not in valid_keepalive_modes:
-            errors.append(
-                f"Invalid sse_keepalive_mode: {self.server.sse_keepalive_mode} "
-                f"(must be one of {valid_keepalive_modes})"
-            )
-
-        try:
-            audio_upload_size = parse_size(self.server.max_audio_upload_size)
-            if audio_upload_size <= 0:
-                errors.append("max_audio_upload_size must be positive")
-        except (AttributeError, TypeError, ValueError) as e:
-            errors.append(f"Invalid max_audio_upload_size: {e}")
-
-        try:
-            image_upload_size = parse_size(self.server.max_image_upload_size)
-            if image_upload_size <= 0:
-                errors.append("max_image_upload_size must be positive")
-        except (AttributeError, TypeError, ValueError) as e:
-            errors.append(f"Invalid max_image_upload_size: {e}")
-
-        try:
-            if parse_size(self.server.max_request_body_size) <= 0:
-                errors.append("max_request_body_size must be positive")
-        except (AttributeError, TypeError, ValueError) as e:
-            errors.append(f"Invalid max_request_body_size: {e}")
-
-        if self.server.max_image_side_length < 0:
-            errors.append("max_image_side_length must be non-negative")
+        if self.tls.enabled and self.tls.port == self.server.port:
+            errors.append("TLS port must differ from the local HTTP port")
         if tls_error := tls_config_error(
             self.tls.enabled, self.tls.cert_file, self.tls.key_file
         ):
             errors.append(tls_error)
         if self.tls.enabled and self.server.distributed_inference_enabled:
             errors.append("TLS cannot be enabled together with distributed inference")
-        if not math.isfinite(self.server.gpu_keep_warm_interval):
-            errors.append("gpu_keep_warm_interval must be finite")
-        if not math.isfinite(self.server.gpu_keep_warm_idle_window):
-            errors.append("gpu_keep_warm_idle_window must be finite")
-
-        # Memory guard tier validation
-        if self.memory.memory_guard_tier not in VALID_MEMORY_GUARD_TIERS:
-            errors.append(
-                f"Invalid memory_guard_tier: {self.memory.memory_guard_tier} "
-                f"(must be one of {sorted(VALID_MEMORY_GUARD_TIERS)})"
-            )
-
-        # Custom ceiling must be > 0 when tier == "custom"
-        if (
-            self.memory.memory_guard_tier == "custom"
-            and self.memory.memory_guard_custom_ceiling_gb <= 0
-        ):
-            errors.append(
-                "memory_guard_custom_ceiling_gb must be > 0 when "
-                "memory_guard_tier is 'custom'"
-            )
-
-        if not 0.5 <= self.memory.prefill_safe_zone_ratio <= 0.99:
-            errors.append(
-                f"prefill_safe_zone_ratio must be in [0.5, 0.99], "
-                f"got {self.memory.prefill_safe_zone_ratio}"
-            )
-        if not 1 <= self.memory.prefill_min_chunk_tokens <= 1024:
-            errors.append(
-                f"prefill_min_chunk_tokens must be in [1, 1024], "
-                f"got {self.memory.prefill_min_chunk_tokens}"
-            )
-
-        # Scheduler validation
-        if self.scheduler.max_concurrent_requests <= 0:
-            errors.append(
-                f"Invalid max_concurrent_requests: "
-                f"{self.scheduler.max_concurrent_requests} (must be > 0)"
-            )
-        if self.scheduler.embedding_batch_size <= 0:
-            errors.append(
-                f"Invalid embedding_batch_size: "
-                f"{self.scheduler.embedding_batch_size} (must be > 0)"
-            )
-
-        # Cache validation
-        if self.cache.gdn_ssd_split_enabled is True and self.cache.hot_cache_only:
-            errors.append(
-                "gdn_ssd_split_enabled cannot be used with hot_cache_only"
-            )
-
-        try:
-            gdn_pending_size = parse_size(self.cache.gdn_ssd_pending_max_size)
-            if gdn_pending_size <= 0:
-                errors.append("gdn_ssd_pending_max_size must be positive")
-        except (AttributeError, TypeError, ValueError) as e:
-            errors.append(f"Invalid gdn_ssd_pending_max_size: {e}")
-
-        if self.cache.gdn_sidecar_state_dtype not in {
-            "fp32",
-            "bf16",
-            "int8",
-            "rht_int8",
-            "rht_int16",
-        }:
-            errors.append(
-                "gdn_sidecar_state_dtype must be one of: "
-                "fp32, bf16, int8, rht_int8, rht_int16"
-            )
-        if not (
-            self.cache.gdn_ssd_split_enabled is None
-            or self.cache.gdn_ssd_split_enabled is True
-            or self.cache.gdn_ssd_split_enabled is False
-        ):
-            errors.append(
-                "gdn_snapshot_storage must be one of: "
-                "auto, ssd_sidecar, embedded"
-            )
-
-        if self.cache.ssd_cache_max_size.lower() != "auto":
-            try:
-                size = parse_size(self.cache.ssd_cache_max_size)
-                if size <= 0:
-                    errors.append("ssd_cache_max_size must be positive")
-            except ValueError as e:
-                errors.append(f"Invalid ssd_cache_max_size: {e}")
-
-        try:
-            hot_cache_size = parse_size(self.cache.hot_cache_max_size)
-            if hot_cache_size < 0:
-                errors.append("hot_cache_max_size must be non-negative")
-        except ValueError as e:
-            if self.cache.hot_cache_max_size.strip().lower() == "auto":
-                errors.append(
-                    "Invalid hot_cache_max_size: 'auto' is not supported; "
-                    "use '0' to disable or a size like '8GB'"
-                )
-            else:
-                errors.append(f"Invalid hot_cache_max_size: {e}")
-
-        if self.cache.initial_cache_blocks <= 0:
-            errors.append(
-                f"Invalid initial_cache_blocks: "
-                f"{self.cache.initial_cache_blocks} (must be > 0)"
-            )
-
-        # Sampling validation
-        if (
-            self.sampling.max_context_window_policy is not None
-            and self.sampling.max_context_window_policy <= 0
-        ):
-            errors.append(
-                "Invalid sampling max_context_window_policy: "
-                f"{self.sampling.max_context_window_policy} (must be > 0)"
-            )
-        if self.sampling.max_tokens <= 0:
-            errors.append(
-                f"Invalid sampling max_tokens: {self.sampling.max_tokens} (must be > 0)"
-            )
-        if not 0.0 <= self.sampling.temperature <= 2.0:
-            errors.append(
-                f"Invalid sampling temperature: {self.sampling.temperature} "
-                "(must be 0.0-2.0)"
-            )
-        if not 0.0 <= self.sampling.top_p <= 1.0:
-            errors.append(
-                f"Invalid sampling top_p: {self.sampling.top_p} (must be 0.0-1.0)"
-            )
-        if self.sampling.top_k < 0:
-            errors.append(
-                f"Invalid sampling top_k: {self.sampling.top_k} (must be >= 0)"
-            )
-
-        # Claude Code validation
-        valid_modes = {"local", "cloud"}
-        if self.claude_code.mode not in valid_modes:
-            errors.append(
-                f"Invalid claude_code mode: '{self.claude_code.mode}' "
-                f"(must be one of {sorted(valid_modes)})"
-            )
-
-        # Integration validation
-        if self.integrations.markitdown_max_file_size_mb <= 0:
-            errors.append("markitdown_max_file_size_mb must be > 0")
-        if self.integrations.markitdown_max_files_per_request <= 0:
-            errors.append("markitdown_max_files_per_request must be > 0")
-        if not str(self.integrations.markitdown_pdf_processing_engine or "").strip():
-            errors.append("markitdown_pdf_processing_engine must not be empty")
-        if self.integrations.splash_kv_format not in SPLASH_KV_FORMATS:
-            errors.append(
-                f"splash_kv_format must be one of {sorted(SPLASH_KV_FORMATS)}"
-            )
-        if self.integrations.splash_activations not in SPLASH_ACTIVATIONS:
-            errors.append(
-                f"splash_activations must be one of {sorted(SPLASH_ACTIVATIONS)}"
-            )
-        memory = self.integrations.splash_max_memory_gb
-        if memory is not None and memory <= 0:
-            errors.append("splash_max_memory_gb must be > 0")
-        ssd = self.integrations.splash_ssd_cache_gb
-        if ssd is not None and ssd < 0:
-            errors.append("splash_ssd_cache_gb must be >= 0")
-        sparse_kv = self.integrations.splash_sparse_kv_memory_gb
-        if sparse_kv is not None and sparse_kv <= 0:
-            errors.append("splash_sparse_kv_memory_gb must be > 0")
-        concurrent = self.integrations.splash_max_concurrent_requests
-        if concurrent is not None and not (
-            1 <= concurrent <= SPLASH_MAX_CONCURRENT_REQUESTS
-        ):
-            errors.append(
-                "splash_max_concurrent_requests must be between 1 and "
-                f"{SPLASH_MAX_CONCURRENT_REQUESTS}"
-            )
-
-        # HuggingFace validation
-        if self.huggingface.endpoint:
-            endpoint = self.huggingface.endpoint.strip()
-            if endpoint and not endpoint.startswith(("http://", "https://")):
-                errors.append(
-                    f"Invalid huggingface endpoint: '{endpoint}' "
-                    "(must start with http:// or https://)"
-                )
-
-        # ModelScope validation
-        if self.modelscope.endpoint:
-            endpoint = self.modelscope.endpoint.strip()
-            if endpoint and not endpoint.startswith(("http://", "https://")):
-                errors.append(
-                    f"Invalid modelscope endpoint: '{endpoint}' "
-                    "(must start with http:// or https://)"
-                )
-
-        # Network proxy validation
-        if self.network.http_proxy:
-            proxy = self.network.http_proxy.strip()
-            if proxy and not proxy.startswith(("http://", "https://")):
-                errors.append(
-                    f"Invalid http_proxy: '{proxy}' "
-                    "(must start with http:// or https://)"
-                )
-        if self.network.https_proxy:
-            proxy = self.network.https_proxy.strip()
-            if proxy and not proxy.startswith(("http://", "https://")):
-                errors.append(
-                    f"Invalid https_proxy: '{proxy}' "
-                    "(must start with http:// or https://)"
-                )
-
         return errors
 
     def to_scheduler_config(self) -> SchedulerConfig:

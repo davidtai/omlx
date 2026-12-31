@@ -129,6 +129,7 @@ from ..settings import (
     SPLASH_ACTIVATIONS,
     SPLASH_KV_FORMATS,
     SPLASH_MAX_CONCURRENT_REQUESTS,
+    WEB_SEARCH_PROVIDERS,
     ConcurrentPriority,
     SubKeyEntry,
     burst_decode_env,
@@ -159,7 +160,6 @@ from ..websearch import (
     DEFAULT_MAX_RESULTS,
     run_web_search_test,
 )
-from ..websearch import SUPPORTED_PROVIDERS as SUPPORTED_WEB_SEARCH_PROVIDERS
 from . import model_recommender
 from .auth import (
     REMEMBER_ME_MAX_AGE,
@@ -6611,12 +6611,12 @@ async def update_global_settings(
         integrations_changed = True
     if "web_search_provider" in request.model_fields_set:
         provider = (request.web_search_provider or "").strip().lower()
-        if provider not in SUPPORTED_WEB_SEARCH_PROVIDERS:
+        if provider not in WEB_SEARCH_PROVIDERS:
             raise HTTPException(
                 status_code=400,
                 detail=(
                     "web_search_provider must be one of: "
-                    + ", ".join(SUPPORTED_WEB_SEARCH_PROVIDERS)
+                    + ", ".join(WEB_SEARCH_PROVIDERS)
                 ),
             )
         global_settings.integrations.web_search_provider = provider
