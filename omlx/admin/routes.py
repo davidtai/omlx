@@ -1602,6 +1602,8 @@ async def _apply_model_dirs_runtime(
             )
     except Exception as e:
         return False, f"Failed to discover models: {e}", settings_result
+    finally:
+        _server_state.select_default_model()
 
     dir_count = len(active_model_dirs)
     return (
@@ -3914,8 +3916,10 @@ async def update_model_settings(
     if request.is_default is not None and server_state:
         if request.is_default:
             server_state.default_model = model_id
+            server_state.default_model_off = False
         elif server_state.default_model == model_id:
             server_state.default_model = None
+            server_state.default_model_off = True
     if "model_type_override" in sent:
         entry.model_type = staged.model_type
         entry.engine_type = staged.engine_type
@@ -8603,6 +8607,9 @@ def _refresh_pool_after_delete(model_name: str, engine_pool, global_settings) ->
     )
     if settings_manager:
         engine_pool.apply_settings_overrides(settings_manager)
+    server_state = _get_server_state() if _get_server_state is not None else None
+    if server_state is not None:
+        server_state.select_default_model()
     logger.info("Model pool refreshed after deletion")
 
 

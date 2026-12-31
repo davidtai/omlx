@@ -347,6 +347,9 @@ class ServerState:
 
     engine_pool: Optional[EnginePool] = None
     default_model: Optional[str] = None
+    # The user turned the default off. The settings file cannot store this, so
+    # a restart selects the first model again.
+    default_model_off: bool = False
     mcp_manager: Optional[object] = None
     sampling: SamplingDefaults = field(default_factory=SamplingDefaults)
     api_key: Optional[str] = None
@@ -369,6 +372,32 @@ class ServerState:
     # Snapshot at init_server(). Settings may be edited while this process is
     # running, but routes, navigation, and Bonjour switch together on restart.
     distributed_inference_enabled: bool = False
+
+    def select_default_model(self) -> None:
+        """Point default_model at a model the pool has. Call after every rescan.
+
+        The default saved in the model settings comes first, then the current
+        one, then the first model unless the user turned the default off.
+        """
+        available = (
+            self.engine_pool.get_model_ids() if self.engine_pool is not None else []
+        )
+        saved = (
+            self.settings_manager.get_default_model_id()
+            if self.settings_manager is not None
+            else None
+        )
+        if saved in available:
+            selected = saved
+        elif self.default_model in available:
+            selected = self.default_model
+        elif available and not self.default_model_off:
+            selected = available[0]
+        else:
+            selected = None
+        if saved is not None and saved != selected:
+            logger.warning(f"Default model '{saved}' not found, using '{selected}'")
+        self.default_model = selected
 
 
 # Global server state instance
@@ -2954,9 +2983,6 @@ def init_server(
     # Get pinned models from settings file only (managed via admin page)
     pinned_models = _server_state.settings_manager.get_pinned_model_ids()
 
-    # Get default model from settings file only (managed via admin page)
-    settings_default = _server_state.settings_manager.get_default_model_id()
-
     # Load default sampling values from global settings
     # Per-model settings will override these via get_sampling_params()
     if global_settings and global_settings.sampling:
@@ -3059,21 +3085,7 @@ def init_server(
             f"No models found in {', '.join(dir_list)}. Add models to serve them."
         )
 
-    # Set default model (from settings file, fallback to first model)
-    available_models = _server_state.engine_pool.get_model_ids()
-    if available_models:
-        if settings_default:
-            if settings_default in available_models:
-                _server_state.default_model = settings_default
-            else:
-                logger.warning(
-                    f"Default model '{settings_default}' not found, using first model"
-                )
-                _server_state.default_model = available_models[0]
-        else:
-            _server_state.default_model = available_models[0]
-    else:
-        _server_state.default_model = None
+    _server_state.select_default_model()
 
     # Reset server metrics for fresh start (with all-time persistence)
     stats_path = base_path / "stats.json"
@@ -3118,6 +3130,7 @@ def init_server(
             _server_state.engine_pool.apply_settings_overrides(
                 _server_state.settings_manager
             )
+            _server_state.select_default_model()
             logger.info("Model pool refreshed after download completion")
 
     # Shared by both hubs, so one folder never has two downloads.

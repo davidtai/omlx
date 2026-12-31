@@ -139,6 +139,20 @@ def test_download_refresh_keeps_updated_model_dirs(module_entry, tmp_path):
     assert entry.model_path == str(model.resolve())
 
 
+def test_first_download_becomes_the_default_model(module_entry, tmp_path):
+    server, _ = module_entry
+    state = server.get_server_state()
+    assert state.default_model is None
+    model = tmp_path / "models" / "llama"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"model_type": "llama"}))
+    (model / "model.safetensors").write_bytes(b"0" * 1000)
+
+    asyncio.run(state.hf_downloader._on_complete())
+
+    assert state.default_model == "llama"
+
+
 def test_main_rejects_network_bind_without_api_key(monkeypatch, tmp_path, capsys):
     from omlx import server
     from omlx.settings import reset_settings
