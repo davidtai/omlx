@@ -5,10 +5,12 @@ import functools
 import io
 import json
 import math
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import mlx_lm.models
 import numpy as np
 import pytest
 from fastapi import HTTPException
@@ -417,7 +419,21 @@ async def test_llm_restores_its_prefix_cache_with_identical_output(tmp_path):
     assert [tokens for _, tokens in runs] == [runs[0][1]] * 4
 
 
+@pytest.fixture
+def unload_stock_glm_module():
+    """Drop the GLM module that mlx-lm's load_tokenizer imports.
+
+    Later tests in the process expect oMLX's module or none.
+    """
+    name = "mlx_lm.models.glm_moe_dsa"
+    loaded_before = name in sys.modules
+    yield
+    if not loaded_before and sys.modules.pop(name, None) is not None:
+        del mlx_lm.models.glm_moe_dsa
+
+
 @needs_mps
+@pytest.mark.usefixtures("unload_stock_glm_module")
 @pytest.mark.parametrize(
     "model_type, overrides",
     [

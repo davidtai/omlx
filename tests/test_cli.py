@@ -1501,6 +1501,30 @@ class TestServeCommandFunctions:
         file_logging.assert_not_called()
         assert list((tmp_path / "logs").iterdir()) == []
 
+    def test_port_conflict_keeps_the_crash_log_of_the_running_server(
+        self, tmp_path, monkeypatch
+    ):
+        listener = self._reserve_port()
+        host, port = listener.getsockname()
+        settings = self._make_settings(tmp_path, host=host, port=port)
+        args = self._make_serve_args(tmp_path, host=host, port=port)
+        crash_log = tmp_path / "logs" / "crash.log"
+        crash_log.parent.mkdir()
+        crash_log.touch()
+        os.utime(crash_log, (0, 0))
+        monkeypatch.setattr("omlx.settings.init_settings", lambda **kwargs: settings)
+        monkeypatch.setattr(
+            "omlx.logging_config.configure_file_logging", lambda **kwargs: None
+        )
+        monkeypatch.setattr("faulthandler.enable", lambda *args, **kwargs: None)
+        try:
+            with pytest.raises(SystemExit):
+                serve_command(args)
+        finally:
+            listener.close()
+
+        assert crash_log.exists()
+
     def test_serve_logs_cli_flags_saved_to_settings(
         self, tmp_path, monkeypatch, caplog
     ):

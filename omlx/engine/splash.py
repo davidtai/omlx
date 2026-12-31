@@ -140,6 +140,7 @@ VERSION_TIMEOUT_SECONDS = 30
 # A launcher that failed to report its version is asked again after this.
 VERSION_RETRY_SECONDS = 60
 LOG_TAIL_LINES = 5
+TRIMMED_LOG_TAIL_BYTES = 64 * 1024
 
 # 1.3.0 is the first release that loads MLX checkpoints from a local
 # snapshot offline with a local DFlash2 draft; 1.3.1 added mixed-bit ones.
@@ -1436,6 +1437,10 @@ def _failure_summary(path: Path, offset: int) -> str:
     """
     try:
         with open(path, "rb") as log:
+            size = os.fstat(log.fileno()).st_size
+            if offset > size:
+                # logging_config.trim_logs shortened the file since the start.
+                offset = max(0, size - TRIMMED_LOG_TAIL_BYTES)
             log.seek(offset)
             lines = log.read().decode(errors="replace").splitlines()
     except OSError:

@@ -5321,6 +5321,7 @@ class Scheduler:
                 _bind_prefill_prompt_ids(self.model, request)
                 allow_stop = (
                     capture_from is None
+                    and "logits_to_keep" not in model_kwargs
                     and not model_kwargs.get("return_hidden")
                     and not model_kwargs.get("capture_layer_ids")
                 )
