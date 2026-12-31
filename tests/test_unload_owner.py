@@ -196,6 +196,24 @@ async def test_delete_of_a_busy_model_keeps_its_files(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["mlx", "gguf"])
+async def test_delete_of_a_loading_model_keeps_its_files(
+    pool, tmp_path, write_gguf, kind
+):
+    entry, path = _discover(pool, tmp_path / "models", write_gguf, kind)
+    entry.engine = None
+    entry.is_loading = True
+    admin, state = _admin_state(pool, tmp_path / "models")
+    with admin, state, pytest.raises(HTTPException) as exc_info:
+        await _run_route("delete", entry, tmp_path / "models")
+
+    assert exc_info.value.status_code == 409
+    assert "still loading" in exc_info.value.detail
+    assert path.exists()
+    assert pool._entries == {entry.model_id: entry}
+
+
+@pytest.mark.asyncio
 async def test_reload_with_a_busy_model_changes_nothing(
     pool, short_wait, tmp_path, write_gguf
 ):

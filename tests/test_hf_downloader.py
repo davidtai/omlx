@@ -1432,6 +1432,7 @@ class TestHFDownloaderRoutes:
 
         mock_pool = MagicMock()
         mock_pool.get_loaded_model_ids.return_value = []
+        mock_pool.get_entry.return_value = None
         mock_pool._entries = {}
         mock_pool.discover_models = MagicMock()
 
@@ -1485,6 +1486,7 @@ class TestHFDownloaderRoutes:
 
         mock_pool = MagicMock()
         mock_pool.get_loaded_model_ids.return_value = []
+        mock_pool.get_entry.return_value = None
         mock_pool._entries = {}
         mock_pool.discover_models = MagicMock()
 
@@ -1571,6 +1573,7 @@ class TestHFDownloaderRoutes:
 
         mock_pool = MagicMock()
         mock_pool.get_loaded_model_ids.return_value = []
+        mock_pool.get_entry.return_value = None
         mock_pool._entries = {}
         mock_pool.discover_models = MagicMock()
 
@@ -1627,6 +1630,7 @@ class TestHFDownloaderRoutes:
 
         mock_pool = MagicMock()
         mock_pool.get_loaded_model_ids.return_value = []
+        mock_pool.get_entry.return_value = None
         mock_pool._entries = {}
         mock_pool.discover_models = MagicMock()
 
@@ -1718,6 +1722,7 @@ class TestHFDownloaderRoutes:
 
         mock_pool = MagicMock()
         mock_pool.get_loaded_model_ids.return_value = []
+        mock_pool.get_entry.return_value = None
         mock_pool._entries = {}
         mock_pool.discover_models = MagicMock()
 
@@ -1772,6 +1777,7 @@ class TestHFDownloaderRoutes:
 
         mock_pool = MagicMock()
         mock_pool.get_loaded_model_ids.return_value = []
+        mock_pool.get_entry.return_value = None
 
         orig_settings = routes_module._get_global_settings
         orig_pool = routes_module._get_engine_pool
@@ -1806,6 +1812,7 @@ class TestHFDownloaderRoutes:
 
         mock_pool = MagicMock()
         mock_pool.get_loaded_model_ids.return_value = []
+        mock_pool.get_entry.return_value = None
 
         orig_settings = routes_module._get_global_settings
         orig_pool = routes_module._get_engine_pool
@@ -1863,6 +1870,7 @@ class TestHFDownloaderRoutes:
         settings.get_effective_model_dirs.return_value = model_dirs
         pool = MagicMock()
         pool.get_loaded_model_ids.return_value = []
+        pool.get_entry.return_value = None
         pool._entries = {}
         settings_manager = MagicMock()
         settings_manager.get_pinned_model_ids.return_value = []

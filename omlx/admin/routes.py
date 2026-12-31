@@ -9366,6 +9366,12 @@ async def delete_hf_model(
 
 async def _unload_before_delete(engine_pool, model_id: str) -> None:
     """Unload a model, or refuse the delete before any file is touched."""
+    entry = engine_pool.get_entry(model_id)
+    if entry is not None and entry.is_loading:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Model still loading: {model_id}. No file was deleted.",
+        )
     if model_id not in engine_pool.get_loaded_model_ids():
         return
     try:
