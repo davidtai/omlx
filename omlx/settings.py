@@ -942,7 +942,8 @@ class LoggingSettings:
     """Logging configuration settings."""
 
     log_dir: str | None = None  # None means {base_path}/logs
-    retention_days: int = 7  # Number of days to keep rotated log files
+    retention_days: int = 7  # Number of days to keep old log files
+    max_file_mb: int = 50  # Size limit of each log file, 0 for no limit
     save_to_disk: bool = True
 
     def get_log_dir(self, base_path: Path) -> Path:
@@ -964,6 +965,7 @@ class LoggingSettings:
         return {
             "log_dir": self.log_dir,
             "retention_days": self.retention_days,
+            "max_file_mb": self.max_file_mb,
             "save_to_disk": self.save_to_disk,
         }
 
@@ -973,6 +975,7 @@ class LoggingSettings:
         return cls(
             log_dir=data.get("log_dir"),
             retention_days=data.get("retention_days", 7),
+            max_file_mb=data.get("max_file_mb", 50),
             save_to_disk=data.get("save_to_disk", True),
         )
 
@@ -1926,6 +1929,16 @@ class GlobalSettings:
             errors.append(
                 f"Invalid log_level: {self.server.log_level} "
                 f"(must be one of {valid_log_levels})"
+            )
+
+        if not isinstance(self.logging.retention_days, int):
+            errors.append("logging.retention_days must be a whole number")
+        if (
+            not isinstance(self.logging.max_file_mb, int)
+            or self.logging.max_file_mb < 0
+        ):
+            errors.append(
+                "logging.max_file_mb must be a whole number of 0 (no limit) or more"
             )
 
         valid_keepalive_modes = {"chunk", "comment", "off"}

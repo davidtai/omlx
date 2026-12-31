@@ -258,6 +258,8 @@ Logs are written to two locations:
 - **Service log**: `$(brew --prefix)/var/log/0mlx.log` (stdout/stderr)
 - **Server log**: `~/.omlx/logs/server.log` (structured application log)
 
+A log file above 50 MB keeps its newest 25 MB, and files in `~/.omlx/logs` that nobody wrote to for 7 days are deleted. Change this with `logging.max_file_mb` (0 for no limit) and `logging.retention_days` in `~/.omlx/settings.json`.
+
 ## Features
 
 Supports text LLMs, vision-language models (VLM), OCR models, embeddings, and rerankers on Apple Silicon.

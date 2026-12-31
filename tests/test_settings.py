@@ -1172,7 +1172,12 @@ class TestLoggingSettings:
         """Test conversion to dictionary."""
         settings = LoggingSettings(log_dir="/logs", retention_days=30)
         result = settings.to_dict()
-        assert result == {"log_dir": "/logs", "retention_days": 30, "save_to_disk": True}
+        assert result == {
+            "log_dir": "/logs",
+            "retention_days": 30,
+            "max_file_mb": 50,
+            "save_to_disk": True,
+        }
 
     def test_from_dict(self):
         """Test creation from dictionary."""
@@ -1188,6 +1193,24 @@ class TestLoggingSettings:
         settings = LoggingSettings.from_dict(data)
         assert settings.log_dir == "/custom"
         assert settings.retention_days == 7  # default
+        assert settings.max_file_mb == 50  # default
+
+    @pytest.mark.parametrize(
+        ("name", "value", "valid"),
+        [
+            ("max_file_mb", 0, True),
+            ("max_file_mb", -1, False),
+            ("max_file_mb", 1.5, False),
+            ("max_file_mb", "50", False),
+            ("retention_days", 0, True),
+            ("retention_days", None, False),
+        ],
+    )
+    def test_limits_are_validated(self, name, value, valid):
+        settings = GlobalSettings()
+        setattr(settings.logging, name, value)
+        errors = [e for e in settings.validate() if f"logging.{name}" in e]
+        assert (errors == []) is valid
 
 
 class TestMemorySettings:
