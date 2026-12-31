@@ -550,7 +550,7 @@ class TestUpdateGlobalSettingsNetworkAuth:
     def test_accepts_api_key_and_network_bind_in_one_update(self):
         gs = _make_global_settings(host="127.0.0.1")
         request = GlobalSettingsRequest(host="0.0.0.0", api_key="secret-key")
-        server_state = SimpleNamespace(api_key=None)
+        server_state = SimpleNamespace(api_key=None, engine_pool=None)
 
         with (
             _patched_global_settings(gs),
@@ -945,7 +945,9 @@ class TestUpdateGlobalSettingsSampling:
 
     def test_saves_and_hot_applies_context_window_policy(self):
         gs = _make_global_settings()
-        server_state = SimpleNamespace(sampling=self._make_sampling_settings())
+        server_state = SimpleNamespace(
+            sampling=self._make_sampling_settings(), engine_pool=None
+        )
         request = GlobalSettingsRequest(sampling_max_context_window_policy=128000)
 
         with (
@@ -970,7 +972,7 @@ class TestUpdateGlobalSettingsSampling:
         gs = _make_global_settings()
         gs.update({"sampling.max_context_window_policy": 128000})
         server_state = SimpleNamespace(
-            sampling=self._make_sampling_settings(policy=128000)
+            sampling=self._make_sampling_settings(policy=128000), engine_pool=None
         )
         request = GlobalSettingsRequest(sampling_max_context_window_policy=None)
 
@@ -1285,6 +1287,173 @@ class TestUpdateGlobalSettingsGdnSidecarStateDtype:
         assert not _saved(gs)
 
 
+# One new value for each setting that the page applies to the running server.
+_LIVE_CHANGES = {
+    "log_level": "debug",
+    "sse_keepalive_mode": "off",
+    "burst_decode_mode": "off",
+    "gpu_keep_warm_interval": 2.0,
+    "gpu_keep_warm_idle_window": 60.0,
+    "server_aliases": ["mac.example"],
+    "model_fallback": True,
+    "single_model_mode": True,
+    "memory_guard_tier": "custom",
+    "memory_guard_custom_ceiling_gb": 20.0,
+    "memory_prefill_memory_guard": False,
+    "max_concurrent_requests": 3,
+    "embedding_batch_size": 5,
+    "chunked_prefill": True,
+    "prefill_priority": "speed",
+    "concurrent_priority": "decode",
+    "ane_compile_cache": True,
+    "hot_cache_max_size": "2GB",
+    "mcp_expose_tools": False,
+    "usage_history": False,
+    "hf_endpoint": "https://hub.example",
+    "hf_token": "new-token",
+    "ms_endpoint": "https://scope.example",
+    "network_http_proxy": "http://proxy.example",
+    "network_ca_bundle": "/tmp/ca.pem",
+    "sampling_temperature": 0.5,
+    "claude_code_mode": "local",
+    "claude_code_desktop_enabled": True,
+    "markitdown_enabled": False,
+    "api_key": "new-key",
+}
+
+
+class TestPageChecksThenSavesThenApplies:
+    @pytest.fixture(autouse=True)
+    def running_server(self, monkeypatch):
+        self.gs = _make_global_settings()
+        self.gs.model.model_dirs = [str(_base_path / "models")]
+        self.pool = MagicMock(
+            apply_max_concurrent_requests=AsyncMock(),
+            apply_embedding_batch_size=AsyncMock(),
+            _scheduler_config=SchedulerConfig(),
+        )
+        self.pool.get_loaded_model_ids.return_value = []
+        self.desktop = MagicMock(return_value=True)
+        self.log_level = MagicMock()
+        self.state = SimpleNamespace(
+            api_key=None,
+            engine_pool=self.pool,
+            process_memory_enforcer=MagicMock(),
+            sampling=GlobalSettings().sampling,
+        )
+        monkeypatch.setattr(omlx.server, "_server_state", self.state)
+        monkeypatch.setattr(admin_routes, "_get_global_settings", lambda: self.gs)
+        monkeypatch.setattr(admin_routes, "_get_engine_pool", lambda: self.pool)
+        monkeypatch.setattr(admin_routes, "_apply_log_level_runtime", self.log_level)
+        monkeypatch.setattr(
+            "omlx.integrations.claude_desktop.configure_omlx_gateway", self.desktop
+        )
+        monkeypatch.setattr(os, "environ", dict(os.environ))
+
+    def _post(self, **fields):
+        request = GlobalSettingsRequest(**fields)
+        return asyncio.run(admin_routes.update_global_settings(request, is_admin=True))
+
+    def _assert_unchanged(self, before, environment):
+        assert self.gs.to_dict() == before
+        assert os.environ == environment
+        assert self.state.api_key is None
+        assert self.state.sampling == GlobalSettings().sampling
+        assert self.pool.mock_calls == []
+        assert self.state.process_memory_enforcer.mock_calls == []
+        self.log_level.assert_not_called()
+        self.desktop.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "refused",
+        [
+            {"web_search_max_results": 11},
+            {"web_search_ddgs_backends": "altavista"},
+            {"tls_enabled": True},
+            {"splash_path": "/missing/splash"},
+            {"model_dirs": ["/dev/null/models"]},
+            {"memory_guard_custom_ceiling_gb": float("inf")},
+            {"host": "0.0.0.0", "api_key": None},
+        ],
+    )
+    def test_a_refused_request_changes_nothing(self, refused):
+        before, environment = self.gs.to_dict(), dict(os.environ)
+
+        with pytest.raises(HTTPException) as error:
+            self._post(**_LIVE_CHANGES | refused)
+
+        assert error.value.status_code == 400
+        self._assert_unchanged(before, environment)
+        assert not _saved(self.gs)
+
+    def test_a_failed_save_changes_nothing(self, monkeypatch):
+        before, environment = self.gs.to_dict(), dict(os.environ)
+        monkeypatch.setattr(os, "fsync", MagicMock(side_effect=OSError("disk full")))
+
+        with pytest.raises(HTTPException, match="disk full") as error:
+            self._post(**_LIVE_CHANGES)
+
+        assert error.value.status_code == 500
+        self._assert_unchanged(before, environment)
+        assert not _saved(self.gs)
+
+    def test_every_change_is_saved_and_applied(self):
+        result = self._post(**_LIVE_CHANGES)
+
+        assert {"cache", "network", "sampling", "api_key", "claude_desktop"} <= set(
+            result["runtime_applied"]
+        )
+        self.gs.model.model_dirs = []
+        loaded = GlobalSettings.load(base_path=_base_path)
+        assert loaded.to_dict() == self.gs.to_dict()
+        assert self.state.api_key == "new-key"
+        assert self.state.sampling.temperature == 0.5
+        assert os.environ["HF_TOKEN"] == "new-token"
+        assert self.state.process_memory_enforcer.memory_guard_tier == "custom"
+        self.pool.apply_max_concurrent_requests.assert_awaited_once_with(3)
+
+    def test_a_failure_after_the_save_names_the_setting(self):
+        self.pool.apply_max_concurrent_requests.side_effect = RuntimeError("stuck")
+
+        with pytest.raises(HTTPException) as error:
+            self._post(**_LIVE_CHANGES)
+
+        assert error.value.status_code == 500
+        assert "could not apply: max_concurrent_requests." in error.value.detail
+        assert _saved(self.gs)["scheduler"]["max_concurrent_requests"] == 3
+        assert self.state.api_key == "new-key"
+        self.pool.apply_embedding_batch_size.assert_awaited_once_with(5)
+
+
+def test_each_request_field_has_an_existing_setting():
+    settings = GlobalSettings()
+    for target in admin_routes._REQUEST_SETTINGS.values():
+        section, field = target.split(".")
+        assert hasattr(getattr(settings, section), field), target
+    assert GlobalSettingsRequest.model_fields.keys() - (
+        admin_routes._REQUEST_SETTINGS.keys()
+    ) == {
+        "api_key",
+        "decode_fairness",
+        "gdn_snapshot_storage",
+        "gdn_ssd_split_enabled",
+        "mcp_config",
+        "model_dir",
+        "model_dirs",
+        "restart_desktop",
+        "server_aliases",
+        "splash_path",
+        "ssd_cache_dir",
+        "tls_cert_file",
+        "tls_key_file",
+        "ui_custom_theme",
+        "ui_dashboard_layout",
+        "web_search_brave_api_key",
+        "web_search_ddgs_backends",
+        "web_search_searxng_url",
+    }
+
+
 def test_page_saves_only_what_the_user_changed(tmp_path, monkeypatch):
     monkeypatch.setenv("OMLX_API_KEY", "runtime-key")
     monkeypatch.setenv("OMLX_MAX_CONCURRENT_REQUESTS", "16")
@@ -1386,6 +1555,7 @@ def test_gdn_storage_alias_only_rebuilds_on_policy_change(alias, split):
 
     with (
         _patched_global_settings(gs),
+        patch.object(_server_state, "engine_pool", MagicMock()),
         patch.object(
             admin_routes,
             "_apply_cache_settings_runtime",

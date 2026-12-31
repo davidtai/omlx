@@ -420,6 +420,7 @@ class TestReloadSettingsPersistence:
 def test_global_settings_reports_initial_settings_pending(monkeypatch, tmp_path):
     gs = GlobalSettings(base_path=tmp_path)
     monkeypatch.setattr(admin_routes, "_get_global_settings", lambda: gs)
+    monkeypatch.setattr(omlx.server._server_state, "engine_pool", MagicMock())
 
     async def fake_apply_model_dirs_runtime(effective_dirs, **kwargs):
         return (
@@ -433,7 +434,8 @@ def test_global_settings_reports_initial_settings_pending(monkeypatch, tmp_path)
     )
     result = asyncio.run(
         admin_routes.update_global_settings(
-            admin_routes.GlobalSettingsRequest(model_dirs=["/models"]), is_admin=True
+            admin_routes.GlobalSettingsRequest(model_dirs=[str(tmp_path / "models")]),
+            is_admin=True,
         )
     )
 
