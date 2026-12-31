@@ -12,6 +12,7 @@ import os
 import re
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 from unittest.mock import AsyncMock, MagicMock
@@ -895,6 +896,28 @@ class TestResponsesEndpoint:
         assert stored["output"][0]["content"] == answer["output"][0]["content"]
         assert "No space left on device" in caplog.text
         assert list(state_dir.iterdir()) == []
+
+    def test_failed_delete_keeps_the_stored_response(
+        self, client, tmp_path, monkeypatch
+    ):
+        from omlx.server import _server_state
+
+        def denied(*args, **kwargs):
+            raise PermissionError("denied")
+
+        store = ResponseStore(state_dir=tmp_path)
+        store.put("resp_1", {"id": "resp_1"})
+        monkeypatch.setattr(_server_state, "responses_store", store)
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "unlink", denied)
+            response = client.delete("/v1/responses/resp_1")
+        assert response.status_code == 503
+        assert "denied" in response.text
+        assert client.get("/v1/responses/resp_1").status_code == 200
+
+        assert client.delete("/v1/responses/resp_1").status_code == 200
+        assert client.get("/v1/responses/resp_1").status_code == 404
+        assert list(tmp_path.iterdir()) == []
 
     def test_missing_previous_response_id_returns_404(self, tmp_path):
         from omlx.server import app, _server_state

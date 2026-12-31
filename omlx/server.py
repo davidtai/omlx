@@ -10456,7 +10456,13 @@ async def delete_response(
     _: bool = Depends(verify_inference_api_key),
 ):
     """Delete a stored response."""
-    if not _server_state.responses_store.delete(response_id):
+    try:
+        deleted = _server_state.responses_store.delete(response_id)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=503, detail=f"Could not delete the stored response: {exc}"
+        ) from exc
+    if not deleted:
         raise HTTPException(status_code=404, detail="Response not found")
     return {"id": response_id, "object": "response.deleted", "deleted": True}
 

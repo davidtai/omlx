@@ -926,11 +926,14 @@ class ResponseStore:
         return _consolidate_system_messages(messages)
 
     def delete(self, response_id: str) -> bool:
-        """Delete a stored response. Returns True if found."""
+        """Delete a stored response. Returns True if found.
+
+        Raises OSError and keeps the record if its file cannot be deleted.
+        """
         if response_id not in self._store:
             return False
-        del self._store[response_id]
         self._remove_persisted_record(response_id)
+        del self._store[response_id]
         return True
 
     def __len__(self) -> int:
