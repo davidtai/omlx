@@ -20,6 +20,17 @@
 
 *Provenance: `omlx@ec591097` / `quicksilver@f5a732c0` vs `omlx@ec591097` + native + stock MLX `0.33.0`. Peak memory is macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`) in both arms. `n/r` indicates fields omitted from the summary line; tokens per round (`2.00` vs `2.19 tok/rnd`) is reported in Notes rather than the hit-rate column.*
 
+### Long-Context Sweeps (64K & 256K, Cold Prefill, Greedy, MTP)
+
+| Context | Out (tok) | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Peak Mem Δ | Text |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **64K** | 5,678 | Old (Stock + native) | 4,978.7 | 150.62 | 12.35 | 50.04 | 72.9 | 60.33 | baseline | baseline |
+| **64K** | 4,826 | **New (0MLX 0.8.10)** | **5,336.7 (+7.2%)** | 148.75 (-1.2%) | **11.52** | 43.96 | **73.3** | **58.26** | **-2.07 GiB (-3.4%)** | diverged *(near-tie `value`/`item` ~tok 149; wall times not comparable: 852 fewer tokens)* |
+| **256K** | 168 | Old (Stock + native) | 4,684.8 | 297.08 | 52.68 | 53.24 | 96.6 | 62.71 | baseline | baseline |
+| **256K** | 168 | **New (0MLX 0.8.10)** | **4,884.5 (+4.3%)** | 286.63 (-3.5%) | **50.53** | **51.11** | **96.6** | **60.43** | **-2.28 GiB (-3.6%)** | **identical** |
+
+*Provenance: `omlx@fb1a46d6` (`0.8.10`) / `mlx-0.33.0+quicksilver.1` `cp312` wheel (`quicksilver@a0f39988`, `sha256=52e72ccab08fa71de7c292f16224d94bd6d48a3a7d7c89951e09ec1c17d2b61f`) vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0`.*
+
 ---
 
 ## Speculative Depth Note

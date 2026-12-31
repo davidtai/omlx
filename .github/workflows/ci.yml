@@ -2,7 +2,7 @@ name: CI
 # Runs Linux-only checks that need no Metal GPU (Quickpack packaging contracts +
 # security scan, benchmark chart integrity, web UI Node.js tests, and API-only
 # server smoke). Full Apple Silicon Metal/Quicksilver pytest runs on macOS 27.2+
-# hardware before merge; GitHub macOS runners are reserved for release workflows.
+# hardware before merge; no workflow on this fork uses a GitHub macOS runner.
 
 on:
   push:

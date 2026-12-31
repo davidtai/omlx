@@ -167,11 +167,11 @@ pip install -e .
 Measured on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** comparing **Old** (stock oMLX + Apple MLX `0.33.0` + compiled native `_ext`) vs **New** (`0mlx` on Quicksilver `libquicksilver.dylib`, zero native `_ext`). Both arms measure peak memory with the same OS metric: macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`).
 
 > **Note on tuned vs untuned models & where 0MLX is slower:**
-> On tuned models with the shipped `mlx-0.33.0+quicksilver.1` wheel (such as Qwen4 35B A3B as installed by `qpk`: **+12.4%** prefill, **+2.4%** decode, **-0.6%** peak memory, `3/3` identical text, faster on every prompt), 0MLX beats stock MLX `0.33.0` with oMLX's native kernels on both prefill and decode. Models running out of the box on 0MLX / Quicksilver **without** per-model custom tuning are typically **faster on prefill** and **use less memory** (especially at long context, where Quicksilver's `16 GiB` bounded `MemPool` keeps OS `phys_footprint` below stock MLX's large default Metal buffer cache), with **slightly slower decode** until model-specific decode tuning is applied. Plainly, 0MLX is slower than stock MLX `0.33.0` with oMLX's native kernels in these measured cases:
-> - **Untuned decode:** Qwen4 35B untuned baseline (`-10.0%` decode, `202.66` vs `225.10 tok/s`, `+6.4%` wall time; flipped to `+2.4%` on the shipped `qpk` wheel), and Inkling 2 Mini 16K pre-tuning sweep (`-0.9%`) and 512K/1M tail (`-0.6%` / `-0.7%`).
-> - **Muse Glimmer 1.5 30B @ 256K prefill:** `-1.2%` (`1,454.8` vs `1,472.0 tok/s`), while lowering peak memory by `-18.0%`.
-> - **DeepSeek-V4.1-Flash (pre-PR #4 prefill):** `-9.1%` (`2,083` vs `2,291 tok/s`) prior to merging the zero-ext `packed_sparse_attention` Metal port (post-port re-run pending).
-> - **GLM-5.3 Flash 16K peak memory:** `+0.4%` to `+0.5%` (`+0.52` to `+0.58 GiB`).
+> On tuned models with the shipped `mlx-0.33.0+quicksilver.1` wheel (such as Qwen4 35B A3B as installed by `qpk`: **+12.4%** prefill, **+2.4%** decode, **-0.6%** peak memory, `3/3` identical text, faster on every prompt), 0MLX beats stock MLX `0.33.0` with oMLX's native kernels on both prefill and decode at 16K. At longer contexts some tuned models decode slower (listed below). Models running out of the box on 0MLX / Quicksilver **without** per-model custom tuning are typically **faster on prefill** and **use less memory** (especially at long context, where Quicksilver's `16 GiB` bounded `MemPool` keeps OS `phys_footprint` below stock MLX's large default Metal buffer cache), with **slightly slower decode** until model-specific decode tuning is applied. Plainly, 0MLX is slower than stock MLX `0.33.0` with oMLX's native kernels in these measured cases:
+> - **Untuned decode:** Qwen4 35B untuned baseline (`-10.0%` decode, `202.66` vs `225.10 tok/s`, `+6.4%` wall time; flipped to `+2.4%` at 16K and `+8.1%` at 64K on the shipped `qpk` wheel), Inkling 2 Mini 16K pre-tuning sweep (`-0.9%`) and 512K/1M tail (`-0.6%` / `-0.7%`), Muse Glimmer 1.5 30B (`-0.4%` / `-0.5%` decode and `-3.5%` / `-0.6%` / `-1.2%` prefill across 16K/64K/256K while lowering peak memory `-3.3%` to `-18.0%`), and NemoChonk Nano 95B at 64K/256K (`-1.2%` / `-3.5%` decode while speeding up prefill `+7.2%` / `+4.3%` and cutting peak memory `-3.4%` / `-3.6%`).
+> - **Qwen 3.8 Flash at 128K (tuned):** `-1.9%` decode and `+1.0%` wall time (single run), while prefill is `+2.8%` faster and peak memory `-5.2%` lower.
+> - **GLM-5.3 Flash long-context & memory:** `+0.4%` to `+0.9%` peak memory across 16K–256K, and `-2.7%` / `-3.3%` prefill (`-2.3%` decode at 256K) on 64K/256K `spec off`.
+> - **DeepSeek-V4.1-Flash (pre-PR #4 16K prefill):** `-9.1%` (`2,083` vs `2,291 tok/s`) prior to merging the zero-ext `packed_sparse_attention` Metal port; post-PR #4 on `0mlx 0.8.10` the text is identical at 64K and 256K, but the speed is **not decided** ([why](docs/benchmarks/models/deepseek-v41-flash.md)).
 
 <p align="center">
   <img src="docs/benchmarks/charts/overview-indexed-delta.svg" alt="Old vs New 16K Indexed Comparison (Stock oMLX = 100)" width="880">
@@ -186,9 +186,10 @@ Measured on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** comparing **O
 | [**Qwen 3.8 Flash**](docs/benchmarks/models/qwen38-flash.md) | New / Old | **5,385.7** / 4,617.0 (+16.6%) | **131.09** / 128.31 (+2.2%) | **3.30** / 3.85 | **11.12** / 11.84 | 69.7 / 69.8 | **107.67** / 107.86 (-0.2%) | 3/3 identical text |
 | [**NemoChonk Nano 95B**](docs/benchmarks/models/nemochonk-nano-95b.md) | New / Old | **5,101** / 4,511 (+13.1%) | **135.4** / 130.7 (+3.6%) | n/r | n/r | n/r | **58.4** / 59.6 (-2.0%) | `2.00` vs `2.19 tok/rnd` under adaptive `dspark` |
 | [**GLM-5.3 Flash**](docs/benchmarks/models/glm-53-flash.md) *(spec off)* | New / Old | **2,060.9** / 1,938.8 (+6.3%) | **54.37** / 54.27 (+0.2%) | **7.99** / 8.49 | **26.80** / 27.34 | - / - | 119.74 / 119.16 (+0.5%) | 3/3 identical text |
-| [**DeepSeek-V4.1-Flash**](docs/benchmarks/models/deepseek-v41-flash.md) *(pre-PR #4)* | New / Old | 2,083 / 2,291 (-9.1%) | **83.4** / 81.4 (+2.5%) | n/r | n/r | 82.6 / 83.8 | 331 / 331 (0.0%) | `packed_sparse_attention` port merged; re-run pending |
+| [**DeepSeek-V4.1-Flash**](docs/benchmarks/models/deepseek-v41-flash.md) *(pre-PR #4)* | New / Old | 2,083 / 2,291 (-9.1%) | **83.4** / 81.4 (+2.5%) | n/r | n/r | 82.6 / 83.8 | 331 / 331 (0.0%) | Pre-PR #4 16K; post-PR #4 speed not decided |
+| [**Muse Glimmer 1.5 30B**](docs/benchmarks/models/muse-glimmer-15-30b.md) *(untuned)* | New / Old | 2,027.4 / 2,101.7 (-3.5%) | 47.42 / 47.62 (-0.4%) | 8.25 / 7.95 | 29.82 / 29.43 | - / - | **21.23** / 21.96 (-3.3%) | 3/3 identical text (`omlx 0.8.10`) |
 
-*Source commits and full context sweeps (including [**Inkling 2 Mini**](docs/benchmarks/models/inkling-2-mini.md) 16K–1M, Qwen4 256K–1M, and [**Muse Glimmer 1.5 30B**](docs/benchmarks/models/muse-glimmer-15-30b.md) 256K): see the [**full benchmark index and charts →**](docs/benchmarks/README.md).*
+*Source commits and full context sweeps (16K–1M across all 7 tested models): see the [**full benchmark index and charts →**](docs/benchmarks/README.md).*
 
 ### macOS App (Upstream oMLX)
 
@@ -607,9 +608,10 @@ pytest
 
 ### Full Apple Silicon Test Suite (Maintainers)
 
-GitHub Actions CI runs Linux-only checks that need no Metal GPU (Quickpack packaging contracts and `qpk publish --check` scan, benchmark chart verification, web UI Node.js tests, and the API-only server smoke). Run the full Metal/Quicksilver unit suite on Apple Silicon macOS 27.2+ hardware before merging:
+GitHub Actions CI runs Linux-only checks that need no Metal GPU (Quickpack packaging contracts and `qpk scan` on the closure archive, benchmark chart verification, web UI Node.js tests, and the API-only server smoke). Run the full Metal/Quicksilver unit suite on Apple Silicon macOS 27.2+ hardware before merging (warm the Harmony vocab cache once before parallel xdist workers start):
 
 ```bash
+python -c "from openai_harmony import load_harmony_encoding; load_harmony_encoding('HarmonyGptOss')"
 python -m pytest -m "not slow and not integration" -n 3 --dist loadgroup --no-loadscope-reorder
 ```
 

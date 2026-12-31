@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="940" height="550" viewBox="0 0 940 550" role="img" aria-label="Long-Context Peak Memory (phys_footprint GiB): Old vs New">
-  <rect x="0.5" y="0.5" width="939" height="549" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="1050" viewBox="0 0 940 1050" role="img" aria-label="Long-Context Peak Memory (phys_footprint GiB): Old vs New">
+  <rect x="0.5" y="0.5" width="939" height="1049" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
   <style>
     .title { font: 700 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
     .sub { font: 400 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
@@ -19,71 +19,136 @@
   <text x="45" y="76" class="legend">Old: Stock oMLX + Apple MLX 0.33.0 + native _ext</text>
   <rect x="370" y="67" width="12" height="10" rx="2" fill="#0d9488"/>
   <text x="387" y="76" class="legend">New: 0MLX on Quicksilver (16 GiB bounded MemPool)</text>
-  <line x1="215.0" y1="90" x2="215.0" y2="496" stroke="#eef2f6" stroke-width="1"/>
-  <text x="215.0" y="514" text-anchor="middle" class="axis">0 GiB</text>
-  <line x1="303.3" y1="90" x2="303.3" y2="496" stroke="#eef2f6" stroke-width="1"/>
-  <text x="303.3" y="514" text-anchor="middle" class="axis">40 GiB</text>
-  <line x1="391.7" y1="90" x2="391.7" y2="496" stroke="#eef2f6" stroke-width="1"/>
-  <text x="391.7" y="514" text-anchor="middle" class="axis">80 GiB</text>
-  <line x1="480.0" y1="90" x2="480.0" y2="496" stroke="#eef2f6" stroke-width="1"/>
-  <text x="480.0" y="514" text-anchor="middle" class="axis">120 GiB</text>
-  <line x1="568.3" y1="90" x2="568.3" y2="496" stroke="#eef2f6" stroke-width="1"/>
-  <text x="568.3" y="514" text-anchor="middle" class="axis">160 GiB</text>
-  <line x1="656.7" y1="90" x2="656.7" y2="496" stroke="#eef2f6" stroke-width="1"/>
-  <text x="656.7" y="514" text-anchor="middle" class="axis">200 GiB</text>
-  <line x1="745.0" y1="90" x2="745.0" y2="496" stroke="#eef2f6" stroke-width="1"/>
-  <text x="745.0" y="514" text-anchor="middle" class="axis">240 GiB</text>
-  <text x="28" y="118" class="label">Qwen4 35B A3B · 256K</text>
-  <text x="28" y="133" class="label-sub">out: 3,322 tok</text>
-  <rect x="215" y="104" width="167.8" height="13" rx="3" fill="#94a3b8"/>
-  <text x="389.8" y="114" class="axis">76.00 GiB</text>
-  <rect x="215" y="122" width="97.7" height="13" rx="3" fill="#0d9488"/>
-  <text x="319.7" y="132" class="val">44.24 GiB <tspan class="delta-pos">(-41.8%, -31.76 GiB)</tspan></text>
+  <line x1="215.0" y1="90" x2="215.0" y2="996" stroke="#eef2f6" stroke-width="1"/>
+  <text x="215.0" y="1014" text-anchor="middle" class="axis">0 GiB</text>
+  <line x1="303.3" y1="90" x2="303.3" y2="996" stroke="#eef2f6" stroke-width="1"/>
+  <text x="303.3" y="1014" text-anchor="middle" class="axis">60 GiB</text>
+  <line x1="391.7" y1="90" x2="391.7" y2="996" stroke="#eef2f6" stroke-width="1"/>
+  <text x="391.7" y="1014" text-anchor="middle" class="axis">120 GiB</text>
+  <line x1="480.0" y1="90" x2="480.0" y2="996" stroke="#eef2f6" stroke-width="1"/>
+  <text x="480.0" y="1014" text-anchor="middle" class="axis">180 GiB</text>
+  <line x1="568.3" y1="90" x2="568.3" y2="996" stroke="#eef2f6" stroke-width="1"/>
+  <text x="568.3" y="1014" text-anchor="middle" class="axis">240 GiB</text>
+  <line x1="656.7" y1="90" x2="656.7" y2="996" stroke="#eef2f6" stroke-width="1"/>
+  <text x="656.7" y="1014" text-anchor="middle" class="axis">300 GiB</text>
+  <line x1="745.0" y1="90" x2="745.0" y2="996" stroke="#eef2f6" stroke-width="1"/>
+  <text x="745.0" y="1014" text-anchor="middle" class="axis">360 GiB</text>
+  <text x="28" y="118" class="label">Qwen4 35B A3B · 64K</text>
+  <text x="28" y="133" class="label-sub">out: 2,295 tok</text>
+  <rect x="215" y="104" width="60.1" height="13" rx="3" fill="#94a3b8"/>
+  <text x="282.1" y="114" class="axis">40.79 GiB</text>
+  <rect x="215" y="122" width="57.1" height="13" rx="3" fill="#0d9488"/>
+  <text x="279.1" y="132" class="val">38.76 GiB <tspan class="delta-pos">(-5.0%, -2.03 GiB)</tspan></text>
   <rect x="20" y="146" width="900" height="50" rx="6" fill="#f8fafc"/>
-  <text x="28" y="168" class="label">Qwen4 35B A3B · 512K</text>
-  <text x="28" y="183" class="label-sub">out: 2,976 tok</text>
-  <rect x="215" y="154" width="398.6" height="13" rx="3" fill="#94a3b8"/>
-  <text x="620.6" y="164" class="axis">180.49 GiB</text>
-  <rect x="215" y="172" width="115.8" height="13" rx="3" fill="#0d9488"/>
-  <text x="337.8" y="182" class="val">52.43 GiB <tspan class="delta-pos">(-71.0%, -128.06 GiB)</tspan></text>
-  <text x="28" y="218" class="label">Qwen4 35B A3B · 1M</text>
-  <text x="28" y="233" class="label-sub">out: 2,927 tok</text>
-  <rect x="215" y="204" width="484.8" height="13" rx="3" fill="#94a3b8"/>
-  <text x="706.8" y="214" class="axis">219.51 GiB</text>
-  <rect x="215" y="222" width="151.8" height="13" rx="3" fill="#0d9488"/>
-  <text x="373.8" y="232" class="val">68.73 GiB <tspan class="delta-pos">(-68.7%, -150.78 GiB)</tspan></text>
+  <text x="28" y="168" class="label">Qwen4 35B A3B · 256K</text>
+  <text x="28" y="183" class="label-sub">out: 3,322 tok</text>
+  <rect x="215" y="154" width="111.9" height="13" rx="3" fill="#94a3b8"/>
+  <text x="333.9" y="164" class="axis">76.00 GiB</text>
+  <rect x="215" y="172" width="65.1" height="13" rx="3" fill="#0d9488"/>
+  <text x="287.1" y="182" class="val">44.24 GiB <tspan class="delta-pos">(-41.8%, -31.76 GiB)</tspan></text>
+  <text x="28" y="218" class="label">Qwen4 35B A3B · 512K</text>
+  <text x="28" y="233" class="label-sub">out: 2,976 tok</text>
+  <rect x="215" y="204" width="265.7" height="13" rx="3" fill="#94a3b8"/>
+  <text x="487.7" y="214" class="axis">180.49 GiB</text>
+  <rect x="215" y="222" width="77.2" height="13" rx="3" fill="#0d9488"/>
+  <text x="299.2" y="232" class="val">52.43 GiB <tspan class="delta-pos">(-71.0%, -128.06 GiB)</tspan></text>
   <rect x="20" y="246" width="900" height="50" rx="6" fill="#f8fafc"/>
-  <text x="28" y="268" class="label">Inkling 2 Mini · 64K</text>
-  <text x="28" y="283" class="label-sub">out: n/r</text>
-  <rect x="215" y="254" width="59.2" height="13" rx="3" fill="#94a3b8"/>
-  <text x="281.2" y="264" class="axis">26.82 GiB</text>
-  <rect x="215" y="272" width="50.2" height="13" rx="3" fill="#0d9488"/>
-  <text x="272.2" y="282" class="val">22.72 GiB <tspan class="delta-pos">(-15.3%, -4.10 GiB)</tspan></text>
-  <text x="28" y="318" class="label">Inkling 2 Mini · 256K</text>
+  <text x="28" y="268" class="label">Qwen4 35B A3B · 1M</text>
+  <text x="28" y="283" class="label-sub">out: 2,927 tok</text>
+  <rect x="215" y="254" width="323.2" height="13" rx="3" fill="#94a3b8"/>
+  <text x="545.2" y="264" class="axis">219.51 GiB</text>
+  <rect x="215" y="272" width="101.2" height="13" rx="3" fill="#0d9488"/>
+  <text x="323.2" y="282" class="val">68.73 GiB <tspan class="delta-pos">(-68.7%, -150.78 GiB)</tspan></text>
+  <text x="28" y="318" class="label">Inkling 2 Mini · 64K</text>
   <text x="28" y="333" class="label-sub">out: n/r</text>
-  <rect x="215" y="304" width="115.8" height="13" rx="3" fill="#94a3b8"/>
-  <text x="337.8" y="314" class="axis">52.43 GiB</text>
-  <rect x="215" y="322" width="65.4" height="13" rx="3" fill="#0d9488"/>
-  <text x="287.4" y="332" class="val">29.62 GiB <tspan class="delta-pos">(-43.5%, -22.81 GiB)</tspan></text>
+  <rect x="215" y="304" width="39.5" height="13" rx="3" fill="#94a3b8"/>
+  <text x="261.5" y="314" class="axis">26.82 GiB</text>
+  <rect x="215" y="322" width="33.4" height="13" rx="3" fill="#0d9488"/>
+  <text x="255.4" y="332" class="val">22.72 GiB <tspan class="delta-pos">(-15.3%, -4.10 GiB)</tspan></text>
   <rect x="20" y="346" width="900" height="50" rx="6" fill="#f8fafc"/>
-  <text x="28" y="368" class="label">Inkling 2 Mini · 512K</text>
+  <text x="28" y="368" class="label">Inkling 2 Mini · 256K</text>
   <text x="28" y="383" class="label-sub">out: n/r</text>
-  <rect x="215" y="354" width="154.5" height="13" rx="3" fill="#94a3b8"/>
-  <text x="376.5" y="364" class="axis">69.94 GiB</text>
-  <rect x="215" y="372" width="86.6" height="13" rx="3" fill="#0d9488"/>
-  <text x="308.6" y="382" class="val">39.21 GiB <tspan class="delta-pos">(-43.9%, -30.73 GiB)</tspan></text>
-  <text x="28" y="418" class="label">Inkling 2 Mini · 1M</text>
+  <rect x="215" y="354" width="77.2" height="13" rx="3" fill="#94a3b8"/>
+  <text x="299.2" y="364" class="axis">52.43 GiB</text>
+  <rect x="215" y="372" width="43.6" height="13" rx="3" fill="#0d9488"/>
+  <text x="265.6" y="382" class="val">29.62 GiB <tspan class="delta-pos">(-43.5%, -22.81 GiB)</tspan></text>
+  <text x="28" y="418" class="label">Inkling 2 Mini · 512K</text>
   <text x="28" y="433" class="label-sub">out: n/r</text>
-  <rect x="215" y="404" width="122.8" height="13" rx="3" fill="#94a3b8"/>
-  <text x="344.8" y="414" class="axis">55.60 GiB</text>
-  <rect x="215" y="422" width="117.8" height="13" rx="3" fill="#0d9488"/>
-  <text x="339.8" y="432" class="val">53.36 GiB <tspan class="delta-pos">(-4.0%, -2.24 GiB)</tspan></text>
+  <rect x="215" y="404" width="103.0" height="13" rx="3" fill="#94a3b8"/>
+  <text x="325.0" y="414" class="axis">69.94 GiB</text>
+  <rect x="215" y="422" width="57.7" height="13" rx="3" fill="#0d9488"/>
+  <text x="279.7" y="432" class="val">39.21 GiB <tspan class="delta-pos">(-43.9%, -30.73 GiB)</tspan></text>
   <rect x="20" y="446" width="900" height="50" rx="6" fill="#f8fafc"/>
-  <text x="28" y="468" class="label">Muse Glimmer 1.5 30B · 256K</text>
-  <text x="28" y="483" class="label-sub">out: 4,867 tok</text>
-  <rect x="215" y="454" width="65.2" height="13" rx="3" fill="#94a3b8"/>
-  <text x="287.2" y="464" class="axis">29.52 GiB</text>
-  <rect x="215" y="472" width="53.5" height="13" rx="3" fill="#0d9488"/>
-  <text x="275.5" y="482" class="val">24.21 GiB <tspan class="delta-pos">(-18.0%, -5.31 GiB)</tspan></text>
-  <text x="28" y="536" class="foot">Stock MLX retains large Metal buffer caches on 512 GB Macs; Quicksilver MemPool caps pool slabs at 16 GiB (src/pool.zig).</text>
+  <text x="28" y="468" class="label">Inkling 2 Mini · 1M</text>
+  <text x="28" y="483" class="label-sub">out: n/r</text>
+  <rect x="215" y="454" width="81.9" height="13" rx="3" fill="#94a3b8"/>
+  <text x="303.9" y="464" class="axis">55.60 GiB</text>
+  <rect x="215" y="472" width="78.6" height="13" rx="3" fill="#0d9488"/>
+  <text x="300.6" y="482" class="val">53.36 GiB <tspan class="delta-pos">(-4.0%, -2.24 GiB)</tspan></text>
+  <text x="28" y="518" class="label">Qwen 3.8 Flash · 64K</text>
+  <text x="28" y="533" class="label-sub">out: 13,657 tok</text>
+  <rect x="215" y="504" width="162.4" height="13" rx="3" fill="#94a3b8"/>
+  <text x="384.4" y="514" class="axis">110.30 GiB</text>
+  <rect x="215" y="522" width="160.6" height="13" rx="3" fill="#0d9488"/>
+  <text x="382.6" y="532" class="val">109.12 GiB <tspan class="delta-pos">(-1.1%, -1.18 GiB)</tspan></text>
+  <rect x="20" y="546" width="900" height="50" rx="6" fill="#f8fafc"/>
+  <text x="28" y="568" class="label">Qwen 3.8 Flash · 128K</text>
+  <text x="28" y="583" class="label-sub">out: 9,234 tok</text>
+  <rect x="215" y="554" width="173.2" height="13" rx="3" fill="#94a3b8"/>
+  <text x="395.2" y="564" class="axis">117.63 GiB</text>
+  <rect x="215" y="572" width="164.1" height="13" rx="3" fill="#0d9488"/>
+  <text x="386.1" y="582" class="val">111.49 GiB <tspan class="delta-pos">(-5.2%, -6.14 GiB)</tspan></text>
+  <text x="28" y="618" class="label">NemoChonk Nano 95B · 64K</text>
+  <text x="28" y="633" class="label-sub">out: 5,678 / 4,826 tok</text>
+  <rect x="215" y="604" width="88.8" height="13" rx="3" fill="#94a3b8"/>
+  <text x="310.8" y="614" class="axis">60.33 GiB</text>
+  <rect x="215" y="622" width="85.8" height="13" rx="3" fill="#0d9488"/>
+  <text x="307.8" y="632" class="val">58.26 GiB <tspan class="delta-pos">(-3.4%, -2.07 GiB)</tspan></text>
+  <rect x="20" y="646" width="900" height="50" rx="6" fill="#f8fafc"/>
+  <text x="28" y="668" class="label">NemoChonk Nano 95B · 256K</text>
+  <text x="28" y="683" class="label-sub">out: 168 tok</text>
+  <rect x="215" y="654" width="92.3" height="13" rx="3" fill="#94a3b8"/>
+  <text x="314.3" y="664" class="axis">62.71 GiB</text>
+  <rect x="215" y="672" width="89.0" height="13" rx="3" fill="#0d9488"/>
+  <text x="311.0" y="682" class="val">60.43 GiB <tspan class="delta-pos">(-3.6%, -2.28 GiB)</tspan></text>
+  <text x="28" y="718" class="label">GLM-5.3 Flash · 64K</text>
+  <text x="28" y="733" class="label-sub">out: 16,384 tok</text>
+  <rect x="215" y="704" width="176.3" height="13" rx="3" fill="#94a3b8"/>
+  <text x="398.3" y="714" class="axis">119.76 GiB</text>
+  <rect x="215" y="722" width="177.1" height="13" rx="3" fill="#0d9488"/>
+  <text x="399.1" y="732" class="val">120.32 GiB <tspan class="delta-neg">(+0.5%, +0.56 GiB)</tspan></text>
+  <rect x="20" y="746" width="900" height="50" rx="6" fill="#f8fafc"/>
+  <text x="28" y="768" class="label">GLM-5.3 Flash · 256K</text>
+  <text x="28" y="783" class="label-sub">out: 16,384 tok</text>
+  <rect x="215" y="754" width="181.3" height="13" rx="3" fill="#94a3b8"/>
+  <text x="403.3" y="764" class="axis">123.13 GiB</text>
+  <rect x="215" y="772" width="182.9" height="13" rx="3" fill="#0d9488"/>
+  <text x="404.9" y="782" class="val">124.22 GiB <tspan class="delta-neg">(+0.9%, +1.09 GiB)</tspan></text>
+  <text x="28" y="818" class="label">Muse Glimmer 1.5 30B · 64K</text>
+  <text x="28" y="833" class="label-sub">out: 3,850 tok</text>
+  <rect x="215" y="804" width="33.6" height="13" rx="3" fill="#94a3b8"/>
+  <text x="255.6" y="814" class="axis">22.84 GiB</text>
+  <rect x="215" y="822" width="32.1" height="13" rx="3" fill="#0d9488"/>
+  <text x="254.1" y="832" class="val">21.82 GiB <tspan class="delta-pos">(-4.5%, -1.02 GiB)</tspan></text>
+  <rect x="20" y="846" width="900" height="50" rx="6" fill="#f8fafc"/>
+  <text x="28" y="868" class="label">Muse Glimmer 1.5 30B · 256K</text>
+  <text x="28" y="883" class="label-sub">out: 4,867 tok</text>
+  <rect x="215" y="854" width="43.5" height="13" rx="3" fill="#94a3b8"/>
+  <text x="265.5" y="864" class="axis">29.52 GiB</text>
+  <rect x="215" y="872" width="35.6" height="13" rx="3" fill="#0d9488"/>
+  <text x="257.6" y="882" class="val">24.21 GiB <tspan class="delta-pos">(-18.0%, -5.31 GiB)</tspan></text>
+  <text x="28" y="918" class="label">DeepSeek-V4.1-Flash · 64K</text>
+  <text x="28" y="933" class="label-sub">out: 536 tok</text>
+  <rect x="215" y="904" width="487.0" height="13" rx="3" fill="#94a3b8"/>
+  <text x="709.0" y="914" class="axis">330.78 GiB</text>
+  <rect x="215" y="922" width="483.4" height="13" rx="3" fill="#0d9488"/>
+  <text x="705.4" y="932" class="val">328.36 GiB <tspan class="delta-pos">(-0.7%, -2.42 GiB)</tspan></text>
+  <rect x="20" y="946" width="900" height="50" rx="6" fill="#f8fafc"/>
+  <text x="28" y="968" class="label">DeepSeek-V4.1-Flash · 256K</text>
+  <text x="28" y="983" class="label-sub">out: 613 tok</text>
+  <rect x="215" y="954" width="487.8" height="13" rx="3" fill="#94a3b8"/>
+  <text x="709.8" y="964" class="axis">331.32 GiB</text>
+  <rect x="215" y="972" width="484.3" height="13" rx="3" fill="#0d9488"/>
+  <text x="706.3" y="982" class="val">328.93 GiB <tspan class="delta-pos">(-0.7%, -2.39 GiB)</tspan></text>
+  <text x="28" y="1036" class="foot">Stock MLX retains large Metal buffer caches on 512 GB Macs; Quicksilver MemPool caps pool slabs at 16 GiB (src/pool.zig).</text>
 </svg>

@@ -281,7 +281,9 @@ def build_long_context_memory(data: dict) -> str:
     right = 195
     height = top + len(rows) * row_h + bottom
     plot_w = width - left - right
-    x_max = 240.0
+    max_m = max(max(sw["old"]["peak_gib"], sw["new"]["peak_gib"]) for sw in rows)
+    step = 60 if max_m > 240.0 else 40
+    x_max = float(((int(max_m) // step) + 1) * step)
 
     def x_pos(v: float) -> float:
         return left + (v / x_max) * plot_w
@@ -299,7 +301,7 @@ def build_long_context_memory(data: dict) -> str:
     lines.append(f'  <rect x="370" y="{ly - 9}" width="12" height="10" rx="2" fill="{C_NEW_MEM}"/>')
     lines.append(f'  <text x="387" y="{ly}" class="legend">New: 0MLX on Quicksilver (16 GiB bounded MemPool)</text>')
 
-    for tick in range(0, 241, 40):
+    for tick in range(0, int(x_max) + 1, step):
         tx = x_pos(tick)
         lines.append(
             f'  <line x1="{tx:.1f}" y1="{top - 6}" x2="{tx:.1f}" '
@@ -322,8 +324,10 @@ def build_long_context_memory(data: dict) -> str:
         new_m = sw["new"]["peak_gib"]
         ow = max(2.0, x_pos(old_m) - left)
         nw = max(2.0, x_pos(new_m) - left)
-        saved = old_m - new_m
-        pct = -saved / old_m * 100.0
+        delta_gib = new_m - old_m
+        pct = delta_gib / old_m * 100.0
+        sign = "+" if delta_gib > 0 else ""
+        cls = "delta-pos" if delta_gib < 0 else ("delta-neg" if delta_gib > 0 else "delta-neu")
 
         lines.append(f'  <rect x="{left}" y="{y0 + 8}" width="{ow:.1f}" height="13" rx="3" fill="{C_OLD}"/>')
         lines.append(f'  <text x="{left + ow + 7:.1f}" y="{y0 + 18}" class="axis">{old_m:.2f} GiB</text>')
@@ -331,7 +335,7 @@ def build_long_context_memory(data: dict) -> str:
         lines.append(f'  <rect x="{left}" y="{y0 + 26}" width="{nw:.1f}" height="13" rx="3" fill="{C_NEW_MEM}"/>')
         lines.append(
             f'  <text x="{left + nw + 7:.1f}" y="{y0 + 36}" class="val">{new_m:.2f} GiB '
-            f'<tspan class="delta-pos">({pct:.1f}%, -{saved:.2f} GiB)</tspan></text>'
+            f'<tspan class="{cls}">({sign}{pct:.1f}%, {sign}{delta_gib:.2f} GiB)</tspan></text>'
         )
 
     lines.append(
@@ -492,8 +496,8 @@ def render_all(data: dict) -> dict[str, str]:
         "long-context-memory-savings.svg": build_long_context_memory(data),
         "model-qwen4-35b-a3b.svg": build_model_scaling_chart(
             "Qwen4 35B A3B (oQ4e-mtp): Context Scaling 16K to 1M",
-            "Old (stock MLX 0.33.0 + native _ext) vs New (0MLX as installed by qpk / Quicksilver) across 16K, 16K* untuned, 256K, 512K, and 1M",
-            f"{data['hardware']}, cold prefill, greedy. 16K uses the shipped qpk wheel (a0f39988); 16K* is the untuned baseline.",
+            "Old (stock MLX 0.33.0 + native _ext) vs New (0MLX as installed by qpk / Quicksilver) across 16K, 16K* untuned, 64K, 256K, 512K, and 1M",
+            f"{data['hardware']}, cold prefill, greedy. 16K/64K use the shipped mlx-0.33.0+quicksilver.1 wheel; 16K* is the untuned baseline.",
             qwen4_series,
         ),
         "model-inkling-2-mini.svg": build_model_scaling_chart(
