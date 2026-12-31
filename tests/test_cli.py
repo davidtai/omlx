@@ -29,7 +29,7 @@ from omlx._version import __version__
 from omlx.cli import (
     _bind_socket,
     _is_local_address,
-    _migrate_saved_network_auth,
+    _limit_unprotected_network_address,
     serve_command,
 )
 from omlx.settings import GlobalSettings
@@ -1318,7 +1318,6 @@ class TestServeCommandFunctions:
         settings.auth = SimpleNamespace(api_key=None)
         settings.ensure_directories = lambda: log_dir.mkdir(parents=True, exist_ok=True)
         settings.validate = lambda: []
-        settings.save = MagicMock()
         settings.save_cli_overrides = MagicMock()
         settings.to_scheduler_config = lambda: SimpleNamespace(
             paged_ssd_cache_dir=None,
@@ -1475,8 +1474,7 @@ class TestServeCommandFunctions:
 
             assert exc.value.code != 0
             assert events == ["bind"]
-            settings.save_cli_overrides.assert_called_once_with(args)
-            settings.save.assert_not_called()
+            settings.save_cli_overrides.assert_not_called()
             assert "omlx.server" not in sys.modules
         finally:
             listener.close()
@@ -1530,13 +1528,13 @@ class TestServeCommandFunctions:
     def test_serve_logs_cli_flags_saved_to_settings(
         self, tmp_path, monkeypatch, caplog
     ):
-        listener = self._reserve_port()
-        host, port = listener.getsockname()
+        with self._reserve_port() as listener:
+            host, port = listener.getsockname()
         settings = self._make_settings(tmp_path, host=host, port=port)
         change = "cache.enabled: True -> False"
         settings.save_cli_overrides = MagicMock(return_value=[change])
+        settings.get_effective_model_dirs = MagicMock(side_effect=SystemExit)
         args = self._make_serve_args(tmp_path, host=host, port=port)
-        previous_server = sys.modules.pop("omlx.server", None)
 
         def reported():
             return [
@@ -1552,19 +1550,15 @@ class TestServeCommandFunctions:
             lambda **kwargs: reported_before_file_logging.extend(reported()),
         )
         monkeypatch.setattr("faulthandler.enable", lambda *args, **kwargs: None)
-        try:
-            with (
-                caplog.at_level("INFO", logger="omlx.cli"),
-                pytest.raises(SystemExit),
-            ):
-                serve_command(args)
+        with (
+            caplog.at_level("INFO", logger="omlx.cli"),
+            pytest.raises(SystemExit),
+        ):
+            serve_command(args)
 
-            assert reported_before_file_logging == []
-            assert len(reported()) == 1
-        finally:
-            listener.close()
-            if previous_server is not None:
-                sys.modules["omlx.server"] = previous_server
+        settings.save_cli_overrides.assert_called_once_with(args)
+        assert reported_before_file_logging == []
+        assert len(reported()) == 1
 
     def test_offline_secondary_bind_address_is_detected(self):
         from omlx.cli import _is_local_address
@@ -2088,9 +2082,9 @@ class TestLaunchClaudeTierPrecedence:
         assert env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS") == expected_window
 
 
-class TestSavedNetworkAuthMigration:
+class TestUnprotectedNetworkAddress:
     @pytest.fixture(autouse=True)
-    def setup_migration(self, tmp_path, monkeypatch):
+    def setup_settings(self, tmp_path, monkeypatch):
         for name in ("OMLX_HOST", "OMLX_API_KEY", "OMLX_STARTUP_NOTICE_PATH"):
             monkeypatch.delenv(name, raising=False)
         self.path = tmp_path / "settings.json"
@@ -2100,8 +2094,6 @@ class TestSavedNetworkAuthMigration:
             "custom": {"preserve": True},
         }
         self.args = argparse.Namespace(host=None)
-        with patch("builtins.input", return_value="") as self.prompt:
-            yield
 
     def load(self):
         return GlobalSettings.load(base_path=str(self.path.parent))
@@ -2111,55 +2103,51 @@ class TestSavedNetworkAuthMigration:
         return self.path.read_bytes()
 
     @pytest.mark.parametrize("api_key,skip", [("existing-key", True), (None, False)])
-    def test_saved_unsafe_host_is_migrated_once(self, capsys, api_key, skip):
+    def test_start_serves_this_mac_only_and_keeps_the_file(self, capsys, api_key, skip):
         self.data["auth"].update(api_key=api_key, skip_api_key_verification=skip)
-        self.write_settings()
+        before = self.write_settings()
         settings = self.load()
-        _migrate_saved_network_auth(settings, self.args)
-        _migrate_saved_network_auth(self.load(), self.args)
-        self.prompt.assert_called_once()
-        assert "Enter" in self.prompt.call_args.args[0]
-        self.data["server"]["host"] = "127.0.0.1"
-        assert json.loads(self.path.read_text()) == self.data
+        _limit_unprotected_network_address(settings, self.args)
+        assert self.path.read_bytes() == before
         assert settings.server.host == "127.0.0.1"
-        assert "enable authentication" in capsys.readouterr().out
+        assert settings.validate() == []
+        (line,) = capsys.readouterr().out.splitlines()
+        assert "0.0.0.0" in line
+        assert f"/admin page, or as auth.api_key in {self.path})" in line
 
     @pytest.mark.parametrize(
-        "case", ["cli", "env", "authenticated", "loopback", "invalid"]
+        "case", ["cli", "env", "authenticated", "loopback"]
     )
-    def test_non_migration_cases_preserve_settings(self, monkeypatch, case):
+    def test_other_addresses_are_kept(self, monkeypatch, case):
         if case == "cli":
             self.args.host = "0.0.0.0"
         elif case == "env":
             monkeypatch.setenv("OMLX_HOST", "0.0.0.0")
         elif case == "authenticated":
             self.data["auth"]["skip_api_key_verification"] = False
-        elif case == "loopback":
-            self.data["server"]["host"] = "127.0.0.1,::1"
         else:
-            self.data["server"]["port"] = -1
+            self.data["server"]["host"] = "127.0.0.1,::1"
         before = self.write_settings()
         settings = self.load()
-        _migrate_saved_network_auth(settings, self.args)
-        self.prompt.assert_not_called()
+        _limit_unprotected_network_address(settings, self.args)
         assert self.path.read_bytes() == before
         assert settings.server.host == self.data["server"]["host"]
 
-    def test_app_receives_notice_without_cli_prompt(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("starts", [True, False])
+    def test_app_gets_a_notice_and_the_address_in_the_file(
+        self, tmp_path, monkeypatch, starts
+    ):
         notice = tmp_path / "notice.txt"
         monkeypatch.setenv("OMLX_STARTUP_NOTICE_PATH", str(notice))
+        self.data["tls"] = {"enabled": not starts}
         self.write_settings()
-        _migrate_saved_network_auth(self.load(), self.args)
-        self.prompt.assert_not_called()
-        assert "127.0.0.1" in notice.read_text()
-
-    @pytest.mark.parametrize("interruption", [EOFError, KeyboardInterrupt])
-    def test_canceled_migration_preserves_settings(self, interruption):
-        before = self.write_settings()
-        self.prompt.side_effect = interruption
-        with pytest.raises(SystemExit):
-            _migrate_saved_network_auth(self.load(), self.args)
-        assert self.path.read_bytes() == before
+        _limit_unprotected_network_address(self.load(), self.args)
+        assert notice.exists() is starts
+        if starts:
+            self.data["server"]["host"] = "127.0.0.1"
+            self.data["version"] = "1.0"
+            assert "127.0.0.1" in notice.read_text()
+        assert json.loads(self.path.read_text()) == self.data
 
     def test_inference_opt_in_keeps_authenticated_network_bind(self):
         self.data["auth"].update(
@@ -2167,8 +2155,7 @@ class TestSavedNetworkAuthMigration:
         )
         before = self.write_settings()
         settings = self.load()
-        _migrate_saved_network_auth(settings, self.args)
-        self.prompt.assert_not_called()
+        _limit_unprotected_network_address(settings, self.args)
         assert self.path.read_bytes() == before
         assert settings.server.host == "0.0.0.0"
         assert settings.validate() == []
