@@ -97,7 +97,7 @@
   "status.clear_alltime": "Azzera",
   "status.clear_alltime_tooltip": "Azzera le metriche complessive",
   "status.clear_ssd_cache_tooltip": "Elimina tutta la cache SSD",
-  "status.clear_ssd_cache_confirm": "Eliminare tutta la cache SSD?",
+  "status.clear_ssd_cache_confirm": "Eliminare tutta la cache SSD e le risposte salvate?",
   "status.runtime_cache.observability": "Osservabilità della cache di runtime",
   "status.runtime_cache.tier_memory": "Memoria",
   "status.runtime_cache.tier_ssd": "SSD",

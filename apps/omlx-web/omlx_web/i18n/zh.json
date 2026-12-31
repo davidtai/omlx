@@ -97,7 +97,7 @@
   "status.clear_alltime": "清除",
   "status.clear_alltime_tooltip": "清除累计指标",
   "status.clear_ssd_cache_tooltip": "删除所有 SSD 缓存",
-  "status.clear_ssd_cache_confirm": "确定删除所有 SSD 缓存吗？",
+  "status.clear_ssd_cache_confirm": "确定删除所有 SSD 缓存和已存储的响应吗？",
   "status.runtime_cache.observability": "运行时缓存可观测性",
   "status.runtime_cache.tier_memory": "RAM 缓存",
   "status.runtime_cache.tier_ssd": "SSD 缓存",

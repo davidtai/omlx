@@ -97,7 +97,7 @@
   "status.clear_alltime": "초기화",
   "status.clear_alltime_tooltip": "누적 지표 초기화",
   "status.clear_ssd_cache_tooltip": "SSD 캐시 전체 삭제",
-  "status.clear_ssd_cache_confirm": "SSD 캐시를 전체 삭제할까요?",
+  "status.clear_ssd_cache_confirm": "SSD 캐시와 저장된 응답을 전체 삭제할까요?",
   "status.runtime_cache.observability": "Runtime Cache Observability",
   "status.runtime_cache.tier_memory": "Memory",
   "status.runtime_cache.tier_ssd": "SSD",

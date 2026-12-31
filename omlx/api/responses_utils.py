@@ -781,9 +781,21 @@ class ResponseStore:
         if path is None:
             return
         tmp_path = path.with_suffix(".tmp")
-        with tmp_path.open("w", encoding="utf-8") as f:
-            json.dump(record, f, ensure_ascii=False)
-        tmp_path.replace(path)
+        try:
+            with tmp_path.open("w", encoding="utf-8") as f:
+                json.dump(record, f, ensure_ascii=False)
+            tmp_path.replace(path)
+        except (OSError, ValueError) as exc:
+            # The answer is already generated, so a failed write must not lose it.
+            logger.warning(
+                "Could not write response state %s, it is lost at the next restart: %s",
+                path,
+                exc,
+            )
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError as cleanup_exc:
+                logger.warning("Could not delete %s: %s", tmp_path, cleanup_exc)
 
     def _remove_persisted_record(self, response_id: str) -> None:
         path = self._record_path(response_id)
@@ -794,7 +806,47 @@ class ResponseStore:
     def _evict_oldest(self) -> None:
         while len(self._store) > self._max_size:
             response_id, _record = self._store.popitem(last=False)
-            self._remove_persisted_record(response_id)
+            try:
+                self._remove_persisted_record(response_id)
+            except OSError as exc:
+                logger.warning(
+                    "Could not delete evicted response state %s: %s",
+                    self._record_path(response_id),
+                    exc,
+                )
+
+    def _state_files(self) -> List[Path]:
+        """Record files, with the .tmp files that an interrupted write left."""
+        if self._state_dir is None:
+            return []
+        return [
+            path
+            for path in self._state_dir.glob("*")
+            if path.suffix in (".json", ".tmp")
+        ]
+
+    def disk_usage(self) -> Tuple[int, int]:
+        """Return the number and total bytes of the files on disk."""
+        sizes = [path.stat().st_size for path in self._state_files()]
+        return len(sizes), sum(sizes)
+
+    def clear(self) -> int:
+        """Delete all records and return the number of deleted files.
+
+        Tries every file, then raises the last OSError if one stayed.
+        """
+        self._store.clear()
+        deleted = 0
+        error: Optional[OSError] = None
+        for path in self._state_files():
+            try:
+                path.unlink()
+                deleted += 1
+            except OSError as exc:
+                error = exc
+        if error is not None:
+            raise error
+        return deleted
 
     def _load_persisted_records(self) -> None:
         assert self._state_dir is not None
@@ -874,11 +926,14 @@ class ResponseStore:
         return _consolidate_system_messages(messages)
 
     def delete(self, response_id: str) -> bool:
-        """Delete a stored response. Returns True if found."""
+        """Delete a stored response. Returns True if found.
+
+        Raises OSError and keeps the record if its file cannot be deleted.
+        """
         if response_id not in self._store:
             return False
-        del self._store[response_id]
         self._remove_persisted_record(response_id)
+        del self._store[response_id]
         return True
 
     def __len__(self) -> int:

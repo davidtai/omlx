@@ -97,7 +97,7 @@
   "status.clear_alltime": "クリア",
   "status.clear_alltime_tooltip": "累計メトリクスをクリア",
   "status.clear_ssd_cache_tooltip": "SSDキャッシュをすべて削除",
-  "status.clear_ssd_cache_confirm": "SSDキャッシュをすべて削除しますか？",
+  "status.clear_ssd_cache_confirm": "SSDキャッシュと保存済みの応答をすべて削除しますか？",
   "status.runtime_cache.observability": "Runtime Cache Observability",
   "status.runtime_cache.tier_memory": "Memory",
   "status.runtime_cache.tier_ssd": "SSD",

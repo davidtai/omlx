@@ -97,7 +97,7 @@
   "status.clear_alltime": "Zurücksetzen",
   "status.clear_alltime_tooltip": "Gesamtmetriken zurücksetzen",
   "status.clear_ssd_cache_tooltip": "Gesamten SSD-Cache löschen",
-  "status.clear_ssd_cache_confirm": "Gesamten SSD-Cache löschen?",
+  "status.clear_ssd_cache_confirm": "Gesamten SSD-Cache und gespeicherte Antworten löschen?",
   "status.runtime_cache.observability": "Laufzeit-Cache überwachen",
   "status.runtime_cache.tier_memory": "Arbeitsspeicher",
   "status.runtime_cache.tier_ssd": "SSD",

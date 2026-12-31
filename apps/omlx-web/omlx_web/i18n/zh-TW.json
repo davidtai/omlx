@@ -97,7 +97,7 @@
   "status.clear_alltime": "清除",
   "status.clear_alltime_tooltip": "清除累計指標",
   "status.clear_ssd_cache_tooltip": "刪除所有SSD快取",
-  "status.clear_ssd_cache_confirm": "確定刪除所有SSD快取嗎？",
+  "status.clear_ssd_cache_confirm": "確定刪除所有SSD快取和已儲存的回應嗎？",
   "status.runtime_cache.observability": "Runtime Cache Observability",
   "status.runtime_cache.tier_memory": "Memory",
   "status.runtime_cache.tier_ssd": "SSD",
