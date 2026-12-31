@@ -2416,7 +2416,8 @@ class TestGlobalSettings:
         assert restarted.server.port == 9001
         assert restarted.server.host == saved_host
         assert restarted.auth.api_key == saved_key
-        assert ("applies to this run only" in caplog.text) is (saved_key is None)
+        hint = f"auth.api_key in {tmp_path / 'settings.json'}"
+        assert (hint in caplog.text) is (saved_key is None)
 
     def test_save_cli_overrides_hides_credential_values(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -2065,7 +2065,7 @@ class TestUnprotectedNetworkAddress:
         assert settings.validate() == []
         (line,) = capsys.readouterr().out.splitlines()
         assert "0.0.0.0" in line
-        assert "/admin" in line
+        assert f"/admin page, or as auth.api_key in {self.path})" in line
 
     @pytest.mark.parametrize(
         "case", ["cli", "env", "authenticated", "loopback"]

@@ -1499,6 +1499,10 @@ class GlobalSettings:
         default_factory=ModelIdleTimeoutSettings
     )
 
+    @property
+    def settings_file(self) -> Path:
+        return self.base_path / "settings.json"
+
     @classmethod
     def load(
         cls,
@@ -1531,10 +1535,9 @@ class GlobalSettings:
         settings = cls(base_path=resolved_base)
 
         # Load from file if exists
-        settings_file = resolved_base / "settings.json"
-        if settings_file.exists():
-            settings._load_from_file(settings_file, move_corrupt=move_corrupt)
-            logger.debug(f"Loaded settings from {settings_file}")
+        if settings.settings_file.exists():
+            settings._load_from_file(settings.settings_file, move_corrupt=move_corrupt)
+            logger.debug(f"Loaded settings from {settings.settings_file}")
 
         # Apply environment variable overrides
         settings._apply_allowed_env_overrides()
@@ -2030,7 +2033,7 @@ class GlobalSettings:
 
     def ensure_inference_auth_setting(self) -> None:
         """Add the opt-in default without persisting runtime overrides."""
-        with edit_json(self.base_path / "settings.json") as data:
+        with edit_json(self.settings_file) as data:
             _file_section(data, "auth").setdefault(
                 "allow_unauthenticated_inference", False
             )
@@ -2047,9 +2050,11 @@ class GlobalSettings:
                 saved.auth.skip_api_key_verification,
             ):
                 logger.warning(
-                    "The server address %s applies to this run only, because no "
-                    "API key is saved. Save an API key at /admin, then the address.",
+                    "The server address %s applies to this run only, because it "
+                    "needs a saved API key. Save one on the /admin page, or as "
+                    "auth.api_key in %s, then start with the address again.",
                     saved.server.host,
+                    self.settings_file,
                 )
                 saved.server.host = saved_host
 
@@ -2057,7 +2062,7 @@ class GlobalSettings:
 
     def _edit_file(self, apply: Callable[[GlobalSettings], None]) -> list[str]:
         """Apply a change to the saved settings and write only what it changed."""
-        with edit_json(self.base_path / "settings.json") as data:
+        with edit_json(self.settings_file) as data:
             saved = type(self)(base_path=self.base_path)
             saved._load_sections(data)
             before = saved.to_dict()

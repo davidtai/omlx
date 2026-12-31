@@ -110,8 +110,10 @@ def _limit_unprotected_network_address(settings, args) -> None:
     if not os.environ.get("OMLX_STARTUP_NOTICE_PATH"):
         print(
             f"Warning: the saved server address ({host}) needs API key "
-            "authentication, so this start serves 127.0.0.1 only. Set an API key "
-            "and enable authentication at /admin, then restart.",
+            "authentication, so this start serves 127.0.0.1 only. To serve other "
+            "devices, save an API key (on the /admin page, or as auth.api_key in "
+            f"{settings.settings_file}) and turn off "
+            "skip_api_key_verification, then restart.",
             flush=True,
         )
         return
