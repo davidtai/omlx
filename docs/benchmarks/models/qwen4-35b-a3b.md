@@ -3,7 +3,7 @@
 [← Back to All Models & Benchmark Index](../README.md)
 
 - **Quantization:** `oQ4e-mtp` (4-bit with MTP speculative decoding head)
-- **Tuning Status:** Tuned — the 16K/1024 A/B below ran directly on the shipped `mlx-0.33.0+quicksilver.1` wheel (`0MLX as installed by qpk`, `quicksilver@a0f39988`); the 256K–1M sweeps ran on `quicksilver@f5a732c0` (with the untuned baseline shown below for comparison)
+- **Tuning Status:** Tuned — the 16K/1024 A/B below ran on the measured `mlx-0.33.0+quicksilver.1` wheel (`0MLX as installed by qpk`, `quicksilver@a0f39988`, same Mac code as the published `0c16a248` build); the 256K–1M sweeps ran on `quicksilver@f5a732c0` (with the untuned baseline shown below for comparison)
 - **Output Parity:** Identical greedy text on `3/3` prompts at 16K (`a748f5ac1d32`, `120abd59f3eb`, `785bd3ce7b2a`) and across `256K`, `512K`, `1M`
 - **Highlight:** **+12.4%** prefill (`10,306.0` vs `9,171.5 tok/s`), **+2.4%** decode (`239.15` vs `233.56 tok/s`), **-11.3%** TTFT (`1.72` vs `1.94 s`), **-4.9%** wall time (`6.01` vs `6.32 s`), and **-0.6%** 16K peak memory on the shipped `qpk` install (faster on `3/3` prompts); **-41.8% to -71.0%** lower peak `phys_footprint` at 256K–1M (saving up to **150.78 GiB** at 1M)
 
@@ -51,7 +51,7 @@
 ## Untuned Baseline vs Tuned Decode & Why Peak Memory Drops
 
 1. **Untuned baseline (`16K*`):** Before Quicksilver's decode-order tuning, 0MLX was already **+4.6% faster on prefill** (`9,447.2` vs `9,031.0 tok/s`) and **-1.5% lower peak memory** (`36.88` vs `37.44 GiB`), while decode was **-10.0% slower** (`202.66` vs `225.10 tok/s`, `+6.4%` wall time) with `3/3` identical text.
-2. **Shipped `qpk` wheel (`16K`) & tuned sweeps (`256K–1M`):** On the exact shipped `mlx-0.33.0+quicksilver.1` wheel (`a0f39988`), `0MLX as installed by qpk` leads `stock MLX 0.33.0 with oMLX's native kernels` by **+12.4% prefill** and **+2.4% decode** (`3/3` prompts, `3/3` identical text), and leads by `+1.5%` to `+2.3%` prefill and `+6.6%` to `+10.0%` decode at 256K–1M.
+2. **Shipped `qpk` wheel (`16K`) & tuned sweeps (`256K–1M`):** On the measured `mlx-0.33.0+quicksilver.1` wheel (`a0f39988`, same Mac code as the published `0c16a248` build), `0MLX as installed by qpk` leads `stock MLX 0.33.0 with oMLX's native kernels` by **+12.4% prefill** and **+2.4% decode** (`3/3` prompts, `3/3` identical text), and leads by `+1.5%` to `+2.3%` prefill and `+6.6%` to `+10.0%` decode at 256K–1M.
 3. **Why Old peak `phys_footprint` grows `76.00 → 180.49 → 219.51 GiB` while New stays `44.24 → 52.43 → 68.73 GiB`:** On a 512 GB Mac Studio, stock Apple MLX `0.33.0`'s Metal buffer cache retains freed prefill/KV-growth buffers up to a large default cache limit unless `mx.clear_cache()` runs. Quicksilver's `MemPool` (`src/pool.zig`, shipped in wheel commit `a0f39988`) caps pooled slabs at `DEFAULT_MAX_POOL_BYTES = 16 GiB` (with `UNPOOLED_TRIM_FLOOR_BYTES = 4 GiB` for `>1 GiB` buffers and immediate `MTLResidencySet` eviction + release on final hold drop).
 
 ---
