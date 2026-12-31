@@ -1346,6 +1346,8 @@ class _DownloadSupervisor:
 
     # Shown on a row until its cancelled transfer has stopped.
     _CANCEL_NOTE = ""
+    # False when the client can work for long before its first write.
+    _HAS_STARTUP_DEADLINE = True
 
     def __init__(
         self,
@@ -1471,7 +1473,10 @@ class _DownloadSupervisor:
         task.status = DownloadStatus.CANCELLED
         task.error = self._CANCEL_NOTE
         self._persist()
-        self._writers[task_id].stop()
+        # Shutdown stops a queued download, but its row stays unfinished.
+        writer = self._writers.get(task_id)
+        if writer is not None:
+            writer.stop()
         # Only the DOWNLOADING task owns the semaphore and the transfer.
         # A pending cancel must not abort another task's transfer.
         if was_downloading:
@@ -1674,7 +1679,7 @@ class _DownloadSupervisor:
 
                 timeout = (
                     _STALL_TIMEOUT
-                    if observed_activity
+                    if observed_activity or not self._HAS_STARTUP_DEADLINE
                     else _STARTUP_STALL_TIMEOUT
                 )
                 if time.monotonic() - last_activity_at > timeout:
@@ -2597,7 +2602,9 @@ class HFDownloader(_DownloadSupervisor):
                 message = response.get("message", "unknown error")
                 raise _NonXetDownloadError(f"{error_type}: {message}")
         except asyncio.CancelledError:
-            await self._stop_subprocess(process)
+            await self._wait_for_payload(
+                asyncio.ensure_future(self._stop_subprocess(process))
+            )
             raise
         finally:
             self._fallback_processes.pop(task_id, None)

@@ -404,6 +404,8 @@ class MSDownloader(_DownloadSupervisor):
     """
 
     _CANCEL_NOTE = "Cancellation requested. Download will stop shortly."
+    # The SDK hashes every finished file before a resume writes anything.
+    _HAS_STARTUP_DEADLINE = False
 
     @staticmethod
     async def get_recommended_models(

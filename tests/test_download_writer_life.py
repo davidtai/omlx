@@ -2,6 +2,7 @@
 """A cancelled download stops writing, whatever happens to its row or folder."""
 
 import asyncio
+import sys
 import threading
 import time
 from pathlib import Path
@@ -253,6 +254,59 @@ async def test_sleep_of_the_mac_is_not_a_stall(downloader, writer, monkeypatch):
     await asyncio.sleep(0.1)
 
     assert task.status == DownloadStatus.DOWNLOADING
+    assert await downloader.cancel_download(task.task_id)
+
+
+@pytest.mark.asyncio
+async def test_modelscope_may_hash_before_its_first_write(hubs, writer, monkeypatch):
+    monkeypatch.setattr(hf, "_PROGRESS_POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(hf, "_STARTUP_STALL_TIMEOUT", 0.03)
+    task = await _start(hubs["ms"], writer)
+
+    await asyncio.sleep(0.2)
+
+    assert task.status == DownloadStatus.DOWNLOADING
+    assert await hubs["ms"].cancel_download(task.task_id)
+
+
+@pytest.mark.asyncio
+async def test_second_cancel_waits_for_the_http_fallback(hubs, tmp_path, monkeypatch):
+    """Shutdown cancels again while the child still ignores the first signal."""
+    ready = tmp_path / "ready"
+    code = (
+        "import pathlib, signal, sys, time;"
+        "signal.signal(signal.SIGINT, signal.SIG_IGN);"
+        "pathlib.Path(sys.argv[1]).touch();"
+        "time.sleep(30)"
+    )
+    spawn = asyncio.create_subprocess_exec
+    children = []
+
+    async def spawn_stubborn_child(*args, **kwargs):
+        child = await spawn(sys.executable, "-c", code, str(ready), **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(hf.asyncio, "create_subprocess_exec", spawn_stubborn_child)
+    monkeypatch.setattr(hf, "_SUBPROCESS_TERMINATE_TIMEOUT", 0.3)
+    fallback = asyncio.create_task(hubs["hf"]._run_http_fallback("t1", {}))
+    await _wait_for(ready.exists, timeout=10)
+
+    fallback.cancel()
+    await asyncio.sleep(0.05)
+    fallback.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await fallback
+
+    assert children[0].returncode is not None
+
+
+@pytest.mark.asyncio
+async def test_cancel_after_shutdown_finds_a_stopped_writer(downloader):
+    task = await downloader.start_download(REPO)
+    await downloader.shutdown()
+    await _wait_for(lambda: not downloader._writers)
+
     assert await downloader.cancel_download(task.task_id)
 
 
