@@ -86,7 +86,7 @@ async def blocked_worker():
 async def _wait_for_downloads(downloader):
     """Wait for the scheduled downloads instead of guessing their duration."""
     await asyncio.wait_for(
-        asyncio.gather(*downloader._active_tasks.values()), timeout=5
+        asyncio.gather(*(w.runner for w in downloader._writers.values())), timeout=5
     )
 
 
@@ -99,7 +99,7 @@ def _downloading_task(model_dir, *, task_id="t1", total_size=0):
         status=DownloadStatus.DOWNLOADING,
         total_size=total_size,
     )
-    downloader._tasks[task.task_id] = task
+    downloader._add_writer(task)
     return downloader, task
 
 
@@ -452,7 +452,7 @@ class TestHFDownloader:
             # Wait until the download thread is running
             await asyncio.wait_for(blocked_worker.started.wait(), timeout=5)
 
-            active_task = downloader._active_tasks[task.task_id]
+            active_task = downloader._writers[task.task_id].runner
             success = await downloader.cancel_download(task.task_id)
             assert success is True
             assert task.status == DownloadStatus.CANCELLED
@@ -466,7 +466,7 @@ class TestHFDownloader:
     @pytest.mark.asyncio
     async def test_cancelled_download_logs_cleanup_failure(self, downloader, caplog):
         task = DownloadTask(task_id="t1", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         mock_api = MagicMock()
         mock_info = MagicMock()
@@ -514,9 +514,9 @@ class TestHFDownloader:
         task = DownloadTask(
             task_id="t1", repo_id="owner/model", status=DownloadStatus.DOWNLOADING
         )
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
         active = asyncio.create_task(asyncio.sleep(10))
-        downloader._active_tasks[task.task_id] = active
+        downloader._writers[task.task_id].runner = active
 
         with patch(
             "omlx.admin.hf_downloader.abort_xet_session"
@@ -534,7 +534,7 @@ class TestHFDownloader:
     ):
         """Cancel keeps aborting until the worker returns, not just once."""
         task = DownloadTask(task_id="t1", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         mock_api = MagicMock()
         mock_info = MagicMock()
@@ -568,7 +568,7 @@ class TestHFDownloader:
             active = asyncio.create_task(
                 downloader._run_download(task.task_id, "")
             )
-            downloader._active_tasks[task.task_id] = active
+            downloader._writers[task.task_id].runner = active
             while not worker_started.is_set():
                 await asyncio.sleep(0.01)
 
@@ -589,7 +589,7 @@ class TestHFDownloader:
         task = DownloadTask(
             task_id="t1", repo_id="owner/model", status=DownloadStatus.PENDING
         )
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         with patch(
             "omlx.admin.hf_downloader.abort_xet_session"
@@ -630,7 +630,7 @@ class TestHFDownloader:
         so cancel must propagate through the per-chunk progress callback.
         """
         task = DownloadTask(task_id="t1", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         mock_api = MagicMock()
         mock_info = MagicMock()
@@ -648,7 +648,7 @@ class TestHFDownloader:
             seen["tqdm_class"] = tqdm_cls
             bar = tqdm_cls(total=100, disable=True)
             bar.update(10)
-            downloader._cancelled.add(task.task_id)
+            downloader._writers[task.task_id].cancelled.set()
             bar.update(10)  # raises _DownloadCancelled
             raise AssertionError("download should have been interrupted")
 
@@ -684,8 +684,9 @@ class TestHFDownloader:
             task = await downloader.start_download("owner/model")
             await asyncio.wait_for(blocked_worker.started.wait(), timeout=5)
 
+            writer = downloader._writers[task.task_id]
             await downloader.shutdown()
-            assert task.task_id in downloader._cancelled
+            assert writer.cancelled.is_set()
 
     @pytest.mark.asyncio
     async def test_cancel_nonexistent_returns_false(self, downloader):
@@ -860,8 +861,7 @@ class TestHFDownloader:
         metadata = staging / "model-00001-of-00002.safetensors.metadata"
         metadata.write_text("abc\ndef\n")
 
-        task = DownloadTask(task_id="t1", repo_id="owner/model")
-        downloader._cleanup_partial(task)
+        downloader._cleanup_partial(target)
 
         assert not partial.exists()
         assert metadata.exists()
@@ -882,8 +882,7 @@ class TestHFDownloader:
         sibling.mkdir()
         (sibling / "config.json").write_text("{}")
 
-        task = DownloadTask(task_id="t1", repo_id="owner/model")
-        downloader._cleanup_partial(task)
+        downloader._cleanup_partial(target)
 
         assert (target / "config.json").exists()
         assert sibling.exists()
@@ -911,7 +910,7 @@ class TestHFDownloader:
         downloader = HFDownloader(model_dir=str(model_dir))
         target, _, orphan = self._orphan_layout(model_dir)
         task = DownloadTask(task_id="t-orphan", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
         orphan_at_dry_run = []
 
         def fake_snapshot_download(**kwargs):
@@ -940,15 +939,14 @@ class TestHFDownloader:
         """A temp file stays while another writer holds a hub lock in the folder."""
         model_dir.mkdir(parents=True, exist_ok=True)
         downloader = HFDownloader(model_dir=str(model_dir))
-        _, lock, partial = self._orphan_layout(model_dir)
-        task = DownloadTask(task_id="t1", repo_id="owner/model")
+        target, lock, partial = self._orphan_layout(model_dir)
 
         with open(lock) as holder:
             fcntl.flock(holder, fcntl.LOCK_EX)
-            downloader._cleanup_partial(task, orphans_only=True)
+            downloader._cleanup_partial(target, orphans_only=True)
             assert partial.exists()
 
-        downloader._cleanup_partial(task, orphans_only=True)
+        downloader._cleanup_partial(target, orphans_only=True)
         assert not partial.exists()
 
     @pytest.mark.asyncio
@@ -957,7 +955,7 @@ class TestHFDownloader:
         model_dir.mkdir(parents=True, exist_ok=True)
         downloader = HFDownloader(model_dir=str(model_dir))
         task = DownloadTask(task_id="t-failed", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
         staging = model_dir / "owner" / "model" / ".cache" / "huggingface" / "download"
         partial = staging / "1a2b3c4d.etag.5e6f7a8b.incomplete"
 
@@ -985,7 +983,7 @@ class TestHFDownloader:
         model_dir.mkdir(parents=True, exist_ok=True)
         downloader = HFDownloader(model_dir=str(model_dir))
         task = DownloadTask(task_id="t-full", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
         dry_result = [
             SimpleNamespace(filename="a.safetensors", file_size=300, will_download=True),
         ]
@@ -1039,7 +1037,7 @@ class TestHFDownloader:
         downloader = HFDownloader(model_dir=str(model_dir))
 
         task = DownloadTask(task_id="t-fallback", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         mock_api = MagicMock()
         # 7B BF16 model: 7_000_000_000 params * 2 bytes = 14_000_000_000 bytes
@@ -1079,7 +1077,7 @@ class TestHFDownloader:
         downloader = HFDownloader(model_dir=str(model_dir))
 
         task = DownloadTask(task_id="t-no-expand", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         mock_info = MagicMock()
         mock_info.safetensors = {
@@ -1134,7 +1132,7 @@ class TestHFDownloader:
         downloader = HFDownloader(model_dir=str(model_dir))
 
         task = DownloadTask(task_id="t-u32-fallback", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         mock_api = MagicMock()
         mock_info = MagicMock()
@@ -1171,7 +1169,7 @@ class TestHFDownloader:
         downloader = HFDownloader(model_dir=str(model_dir))
 
         task = DownloadTask(task_id="t-all-files", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         mock_info = MagicMock()
         mock_info.safetensors = {"parameters": {"BF16": 5_000}, "total": 5_000}
@@ -1212,7 +1210,7 @@ class TestHFDownloader:
         downloader = HFDownloader(model_dir=str(model_dir))
 
         task = DownloadTask(task_id="t-no-st", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         mock_api = MagicMock()
         mock_info = MagicMock()
@@ -1249,7 +1247,7 @@ class TestHFDownloader:
         downloader = HFDownloader(model_dir=str(model_dir))
 
         task = DownloadTask(task_id="t-malformed", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         mock_api = MagicMock()
         mock_info = MagicMock()
@@ -1932,10 +1930,8 @@ class TestHFDownloaderRoutes:
             status=DownloadStatus.DOWNLOADING,
             files=["Q-Q8_0.gguf"],
         )
-        downloader._tasks[q8_download.task_id] = q8_download
-        downloader._active_tasks[q8_download.task_id] = asyncio.create_task(
-            asyncio.sleep(60)
-        )
+        q8_writer = downloader._add_writer(q8_download)
+        q8_writer.runner = asyncio.create_task(asyncio.sleep(60))
 
         with patch(
             "omlx.engine_pool.get_global_settings", return_value=base
@@ -3950,7 +3946,7 @@ class TestXetHTTPFallback:
     async def test_xet_error_retries_once_over_http(self, model_dir):
         downloader = HFDownloader(model_dir=str(model_dir))
         task = DownloadTask(task_id="t1", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         def fail_xet(**kwargs):
             if kwargs.get("dry_run"):
@@ -3986,7 +3982,7 @@ class TestXetHTTPFallback:
         monkeypatch.setattr(dl_module, "_PROGRESS_POLL_INTERVAL", 0.01)
         downloader = HFDownloader(model_dir=str(model_dir))
         task = DownloadTask(task_id="t1", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
         aborted = threading.Event()
         events = []
 
@@ -4025,7 +4021,7 @@ class TestXetHTTPFallback:
     async def test_http_failure_preserves_both_errors(self, model_dir):
         downloader = HFDownloader(model_dir=str(model_dir))
         task = DownloadTask(task_id="t1", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         def fail_xet(**kwargs):
             if kwargs.get("dry_run"):
@@ -4133,7 +4129,7 @@ class TestXetHTTPFallback:
         restart's progress: the replacement poll gets a fresh counter."""
         downloader = HFDownloader(model_dir=str(model_dir))
         task = DownloadTask(task_id="t1", repo_id="owner/model")
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
         seen: dict[str, object] = {}
         counters: list = []
         real_counter = hf_downloader_mod._WireCounter
@@ -4288,7 +4284,7 @@ class TestMtimeActivityDetection:
             repo_id="owner/model",
             status=DownloadStatus.DOWNLOADING,
         )
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         with patch.object(
             downloader,
@@ -5286,7 +5282,7 @@ class TestFileSelection:
             side_effect=fake_snapshot_download,
         ):
             task = await downloader.start_download("unsloth/Q-GGUF", files=files)
-            await downloader._active_tasks[task.task_id]
+            await downloader._writers[task.task_id].runner
 
         assert task.status == DownloadStatus.COMPLETED
         assert task.files == sorted(files)
@@ -5335,7 +5331,7 @@ class TestFileSelection:
             "omlx.admin.hf_downloader._get_hf_api", return_value=(api, None)
         ), patch("omlx.admin.hf_downloader.snapshot_download") as snapshot:
             task = await downloader.start_download("owner/model", files=files)
-            await downloader._active_tasks[task.task_id]
+            await downloader._writers[task.task_id].runner
 
         assert task.status == DownloadStatus.FAILED
         assert error in task.error

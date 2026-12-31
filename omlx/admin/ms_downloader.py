@@ -6,26 +6,20 @@ with directory-size-based progress polling.
 """
 
 import asyncio
-import contextlib
 import functools
 import logging
 import os
-import shutil
 import time
-import uuid
-from pathlib import Path
 from typing import Callable, Optional
 
 import requests
 
 from .hf_downloader import (
-    _ETA_WARMUP,
-    _ETA_WINDOW,
     DownloadStatus,
     DownloadTask,
-    _QueuePersistenceMixin,
-    _SpeedMeter,
-    _WireSpeedMeter,
+    _DownloadSupervisor,
+    _NoSpaceError,
+    _Writer,
     _format_model_size,
     _format_param_count,
 )
@@ -45,11 +39,6 @@ except ImportError:
 
 # Timeout for ModelScope API calls (seconds).
 _MS_API_TIMEOUT = 15
-
-# Seconds with no download progress before considering the download stalled.
-_STALL_TIMEOUT = 300
-
-_PROGRESS_POLL_INTERVAL = 0.5
 
 # Default ModelScope API base URL.
 _DEFAULT_MS_ENDPOINT = "https://modelscope.cn"
@@ -403,7 +392,7 @@ class _AbortCallback:
         pass
 
 
-class MSDownloader(_QueuePersistenceMixin):
+class MSDownloader(_DownloadSupervisor):
     """Manages ModelScope model downloads with progress tracking.
 
     Uses modelscope.snapshot_download() for actual downloads and polls
@@ -413,6 +402,8 @@ class MSDownloader(_QueuePersistenceMixin):
         model_dir: Directory where downloaded models are stored.
         on_complete: Async callback invoked when a download completes successfully.
     """
+
+    _CANCEL_NOTE = "Cancellation requested. Download will stop shortly."
 
     @staticmethod
     async def get_recommended_models(
@@ -697,29 +688,6 @@ class MSDownloader(_QueuePersistenceMixin):
             "updated_at": model_data.get("LastUpdatedTime", ""),
         }
 
-    def __init__(
-        self,
-        model_dir: str,
-        on_complete: Optional[Callable] = None,
-        tasks_file: str | Path | None = None,
-    ):
-        self._model_dir = Path(model_dir)
-        self._tasks: dict[str, DownloadTask] = {}
-        self._active_tasks: dict[str, asyncio.Task] = {}
-        self._progress_tasks: dict[str, asyncio.Task] = {}
-        self._on_complete = on_complete
-        self._cancelled: set[str] = set()
-        self._init_queue(tasks_file)
-        self._download_sem = asyncio.Semaphore(1)
-
-    @property
-    def model_dir(self) -> Path:
-        return self._model_dir
-
-    def update_model_dir(self, new_dir: str) -> None:
-        """Update the model directory path."""
-        self._model_dir = Path(new_dir)
-
     async def start_download(
         self, model_id: str, ms_token: str = ""
     ) -> DownloadTask:
@@ -750,154 +718,20 @@ class MSDownloader(_QueuePersistenceMixin):
                 "Expected format: 'owner/model' (e.g., 'qwen/Qwen2.5-7B-Instruct-MLX')"
             )
 
-        # Check for duplicate active downloads
-        for task in self._tasks.values():
-            if task.repo_id == model_id and task.status in (
-                DownloadStatus.PENDING,
-                DownloadStatus.DOWNLOADING,
-            ):
-                raise ValueError(
-                    f"Download for '{model_id}' is already in progress"
-                )
+        return self._queue_download(model_id, ms_token or "")
 
-        task_id = str(uuid.uuid4())
-        task = DownloadTask(task_id=task_id, repo_id=model_id)
-        task.token = ms_token or ""
-        self._tasks[task_id] = task
-
-        # Start download in background
-        self._active_tasks[task_id] = asyncio.create_task(
-            self._run_download(task_id, ms_token)
+    async def _on_stall(self, writer: _Writer, phase: str, timeout: float) -> None:
+        """Fail the download. A retry resumes from its partial files."""
+        task = writer.task
+        task.status = DownloadStatus.FAILED
+        task.error = (
+            f"Download stalled: no progress for {timeout}s. "
+            "Try retrying the download."
         )
-        self._persist()
-
-        logger.info(f"MS Download queued: {model_id} (task_id={task_id})")
-        return task
-
-    async def cancel_download(self, task_id: str) -> bool:
-        """Cancel an active download.
-
-        The SDK thread stops at its next chunk. Partial files stay so a
-        retry can resume them.
-
-        Args:
-            task_id: The task ID to cancel.
-
-        Returns:
-            True if the task was found and cancelled.
-        """
-        task = self._tasks.get(task_id)
-        if task is None:
-            return False
-
-        if task.status not in (DownloadStatus.PENDING, DownloadStatus.DOWNLOADING):
-            return False
-
-        # Mark as cancelled - the running thread will check this flag
-        self._cancelled.add(task_id)
-        task.status = DownloadStatus.CANCELLED
-        task.error = "Cancellation requested. Download will stop shortly."
-        self._persist()
-
-        # Stop progress polling
-        progress_task = self._progress_tasks.pop(task_id, None)
-        if progress_task and not progress_task.done():
-            progress_task.cancel()
-
-        # The task stays in _active_tasks until its worker stops writing.
-        active_task = self._active_tasks.get(task_id)
-        if active_task and not active_task.done():
-            active_task.cancel()
-
-        logger.info(f"MS Download cancelled: {task.repo_id} (task_id={task_id})")
-        return True
-
-    def remove_task(self, task_id: str) -> bool:
-        """Remove a completed, failed, or cancelled task from the list.
-
-        Args:
-            task_id: The task ID to remove.
-
-        Returns:
-            True if the task was found and removed.
-        """
-        task = self._tasks.get(task_id)
-        if task is None:
-            return False
-
-        if task.status in (DownloadStatus.PENDING, DownloadStatus.DOWNLOADING):
-            return False
-
-        del self._tasks[task_id]
-        self._cancelled.discard(task_id)
-        self._persist()
-        return True
-
-    async def retry_download(
-        self, task_id: str, ms_token: str = ""
-    ) -> DownloadTask:
-        """Retry a failed or cancelled download, resuming from existing files.
-
-        Args:
-            task_id: The task ID of the failed/cancelled download.
-            ms_token: Optional ModelScope token for private models.
-
-        Returns:
-            The new DownloadTask.
-
-        Raises:
-            ValueError: If task not found or not in retryable state.
-        """
-        old_task = self._tasks.get(task_id)
-        if old_task is None:
-            raise ValueError(f"Task not found: {task_id}")
-
-        if old_task.status not in (DownloadStatus.FAILED, DownloadStatus.CANCELLED):
-            raise ValueError(
-                f"Task {task_id} is not retryable (status: {old_task.status.value})"
-            )
-
-        model_id = old_task.repo_id
-        old_retry_count = old_task.retry_count
-
-        # Start fresh download (snapshot_download resumes from existing files).
-        # An empty retry token keeps the stored one. If it raises, the old
-        # row stays so the user can retry later.
-        new_task = await self.start_download(model_id, ms_token or old_task.token)
-        del self._tasks[task_id]
-        self._cancelled.discard(task_id)
-        new_task.retry_count = old_retry_count + 1
-        self._persist()
-        return new_task
-
-    def get_tasks(self) -> list[dict]:
-        """Return all tasks as serializable dicts, ordered by creation time."""
-        return [
-            task.to_dict()
-            for task in sorted(self._tasks.values(), key=lambda t: t.created_at)
-        ]
-
-    async def shutdown(self) -> None:
-        """Cancel all active downloads and clean up."""
-        # Keep persisted rows as pending/downloading so the next boot
-        # resumes them.
-        self._shutting_down = True
-        # Cancel all progress polling tasks
-        for task_id, progress_task in list(self._progress_tasks.items()):
-            if not progress_task.done():
-                progress_task.cancel()
-        self._progress_tasks.clear()
-
-        # Cancel all active download tasks
-        for task_id, active_task in list(self._active_tasks.items()):
-            if not active_task.done():
-                active_task.cancel()
-                task = self._tasks.get(task_id)
-                if task and task.status == DownloadStatus.DOWNLOADING:
-                    task.status = DownloadStatus.CANCELLED
-        self._active_tasks.clear()
-
-        logger.info("MS Downloader shut down")
+        logger.warning(
+            f"MS Download stalled for {task.repo_id} (task_id={task.task_id})"
+        )
+        writer.stop()
 
     async def _run_download(self, task_id: str, ms_token: str) -> None:
         """Execute a download task.
@@ -906,21 +740,15 @@ class MSDownloader(_QueuePersistenceMixin):
         then fetches file info for total size and runs snapshot_download in a
         thread while polling the target directory for progress updates.
         """
-        task = self._tasks[task_id]
+        writer = self._writers[task_id]
+        task = writer.task
 
         try:
             async with self._download_sem:
-                # Check if cancelled while waiting in queue
-                if task_id in self._cancelled:
-                    return
-
+                await self._wait_for_folder(writer)
                 task.status = DownloadStatus.DOWNLOADING
                 task.started_at = time.time()
-
-                # Preserve {owner}/{model} layout to match other tools
-                # (LMStudio, huggingface-cli) and avoid duplicate downloads
-                # when sharing a model directory.
-                target_dir = self._model_dir / task.repo_id
+                target_dir = writer.target_dir
 
                 # Get total file size for progress estimation
                 try:
@@ -940,8 +768,11 @@ class MSDownloader(_QueuePersistenceMixin):
                         "Progress estimation will be unavailable."
                     )
 
-                # Start progress polling
-                self._progress_tasks[task_id] = asyncio.create_task(
+                # Partial files count as present: the SDK resumes them.
+                present = await asyncio.to_thread(self._get_dir_size, target_dir)
+                await self._check_free_space(writer, task.total_size - present)
+
+                writer.progress = asyncio.create_task(
                     self._poll_progress(task_id, target_dir)
                 )
 
@@ -953,11 +784,7 @@ class MSDownloader(_QueuePersistenceMixin):
                 if ms_token:
                     dl_kwargs["token"] = ms_token
 
-                # Cancel, stall and shutdown all move the task out of DOWNLOADING.
-                abort = functools.partial(
-                    _AbortCallback,
-                    lambda: task.status != DownloadStatus.DOWNLOADING,
-                )
+                abort = functools.partial(_AbortCallback, writer.cancelled.is_set)
                 payload = asyncio.get_running_loop().run_in_executor(
                     None,
                     functools.partial(
@@ -966,44 +793,7 @@ class MSDownloader(_QueuePersistenceMixin):
                         progress_callbacks=[abort],
                     ),
                 )
-                try:
-                    await asyncio.shield(payload)
-                except asyncio.CancelledError:
-                    # A retry must not overlap this writer. Hold the semaphore
-                    # until the SDK thread stops, even if cancelled again.
-                    while not payload.done():
-                        with contextlib.suppress(asyncio.CancelledError):
-                            await asyncio.wait({payload})
-                    payload.exception()  # Retrieved, so asyncio does not log it.
-                    raise
-
-                # Check if cancelled while downloading - clean up downloaded files
-                if task_id in self._cancelled:
-                    logger.info(
-                        f"MS Download was cancelled during execution: {task.repo_id}. "
-                        "Cleaning up downloaded files..."
-                    )
-                    if target_dir.exists():
-                        try:
-                            shutil.rmtree(target_dir)
-                            logger.info(f"Cleaned up cancelled download: {target_dir}")
-                        except Exception as cleanup_err:
-                            logger.warning(f"Failed to clean up {target_dir}: {cleanup_err}")
-                    # Drop empty org folder left behind by the cancelled download.
-                    parent = target_dir.parent
-                    if (
-                        parent != self._model_dir
-                        and parent.exists()
-                        and not any(parent.iterdir())
-                    ):
-                        try:
-                            parent.rmdir()
-                        except OSError as cleanup_err:
-                            logger.debug(
-                                f"Could not remove empty org folder {parent}: "
-                                f"{cleanup_err}"
-                            )
-                    return
+                await self._wait_for_payload(payload)
 
                 # Success
                 task.status = DownloadStatus.COMPLETED
@@ -1034,8 +824,12 @@ class MSDownloader(_QueuePersistenceMixin):
                 DownloadStatus.FAILED,
             ):
                 task.status = DownloadStatus.CANCELLED
+        except _NoSpaceError as e:
+            task.status = DownloadStatus.FAILED
+            task.error = str(e)
+            logger.error(f"MS Download failed for {task.repo_id}: {e}")
         except Exception as e:
-            if task_id not in self._cancelled:
+            if not writer.cancelled.is_set():
                 task.status = DownloadStatus.FAILED
                 # Provide user-friendly error messages
                 err_msg = str(e)
@@ -1053,106 +847,6 @@ class MSDownloader(_QueuePersistenceMixin):
                     task.error = err_msg
                 logger.error(f"MS Download failed for {task.repo_id}: {e}")
         finally:
-            # Stop progress polling
-            progress_task = self._progress_tasks.pop(task_id, None)
-            if progress_task and not progress_task.done():
-                progress_task.cancel()
-
-            # Remove from active tasks
-            self._active_tasks.pop(task_id, None)
-
+            if writer.progress is not None:
+                writer.progress.cancel()
             self._persist()
-
-    async def _poll_progress(self, task_id: str, target_dir: Path) -> None:
-        """Poll the target directory to estimate download progress.
-
-        Uses both directory size and file modification times to detect
-        activity.
-        """
-        task = self._tasks.get(task_id)
-        if task is None:
-            return
-
-        last_size = 0
-        last_activity_at = time.time()
-        speed_meter = _SpeedMeter()
-        activity = self._get_download_activity(target_dir)
-        speed_meter.add(activity.files)
-        # Rate of the reported bytes, fed from the first moving tick to skip
-        # startup idle time.
-        eta_meter = _WireSpeedMeter(window=_ETA_WINDOW)
-        eta_started_at: float | None = None
-
-        try:
-            while task.status == DownloadStatus.DOWNLOADING:
-                await asyncio.sleep(_PROGRESS_POLL_INTERVAL)
-
-                if task.status != DownloadStatus.DOWNLOADING:
-                    break
-
-                activity = self._get_download_activity(target_dir)
-                current_size = activity.logical_size
-                latest_mtime = activity.latest_mtime_ns / 1e9
-                task.downloaded_size = current_size
-                task.speed_bps = speed_meter.add(activity.files)
-                if eta_started_at is None and task.speed_bps > 0:
-                    eta_started_at = time.monotonic()
-                if eta_started_at is not None:
-                    eta_bps = eta_meter.add(task.downloaded_size)
-                    if time.monotonic() - eta_started_at >= _ETA_WARMUP:
-                        task.eta_speed_bps = eta_bps
-
-                if task.total_size > 0:
-                    # Cap at 99% until snapshot_download confirms completion
-                    task.progress = min(
-                        (current_size / task.total_size) * 100, 99.0
-                    )
-
-                # Activity detection: size change OR file mtime change
-                if current_size != last_size:
-                    last_size = current_size
-                    last_activity_at = time.time()
-                elif latest_mtime > last_activity_at:
-                    last_activity_at = latest_mtime
-
-                # Stall detection
-                if (
-                    current_size > 0
-                    and (time.time() - last_activity_at) > _STALL_TIMEOUT
-                ):
-                    task.status = DownloadStatus.FAILED
-                    task.error = (
-                        f"Download stalled: no progress for {_STALL_TIMEOUT}s. "
-                        "Try retrying the download."
-                    )
-                    logger.warning(
-                        f"MS Download stalled for {task.repo_id} "
-                        f"(task_id={task_id})"
-                    )
-                    # Cancel the snapshot_download thread
-                    active_task = self._active_tasks.get(task_id)
-                    if active_task and not active_task.done():
-                        active_task.cancel()
-                    break
-        except asyncio.CancelledError:
-            pass
-        finally:
-            task.speed_bps = 0.0
-            task.eta_speed_bps = 0.0
-
-    @staticmethod
-    def _get_dir_size(path: Path) -> int:
-        """Calculate total size of all files in a directory."""
-        if not path.exists():
-            return 0
-        total = 0
-        try:
-            for f in path.rglob("*"):
-                if f.is_file():
-                    try:
-                        total += f.stat().st_size
-                    except OSError:
-                        pass
-        except OSError:
-            pass
-        return total

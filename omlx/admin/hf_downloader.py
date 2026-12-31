@@ -8,6 +8,7 @@ settings.json so a restart resumes interrupted downloads.
 """
 
 import asyncio
+import contextlib
 import ctypes
 import enum
 import errno
@@ -1292,8 +1293,419 @@ def _scanned_paths(path: Path, only: list[str] | None):
         yield from staging_dir.rglob("*")
 
 
-class _QueuePersistenceMixin:
-    """Restart-surviving task queue shared by the HF and MS downloaders."""
+class _NoSpaceError(RuntimeError):
+    """The download does not fit on the disk."""
+
+
+_UNFINISHED = (DownloadStatus.PENDING, DownloadStatus.DOWNLOADING)
+
+
+@dataclass(eq=False)
+class _Writer:
+    """A download that may write into its folder.
+
+    It lives until its transfer has stopped, also when its row is gone.
+    """
+
+    owner: "_DownloadSupervisor"
+    task: DownloadTask
+    model_dir: Path
+    # Read by the transfer thread, which asyncio cannot cancel. Never cleared.
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    runner: asyncio.Task | None = None
+    progress: asyncio.Task | None = None
+
+    @property
+    def target_dir(self) -> Path:
+        # {owner}/{model} matches other tools (LMStudio, huggingface-cli) and
+        # avoids duplicate downloads when sharing a model directory.
+        return self.model_dir / self.task.repo_id
+
+    def writes_to(self, folder: Path) -> bool:
+        # Both hubs and the usual macOS volume ignore case.
+        return _folder_key(self.target_dir) == _folder_key(folder)
+
+    def stop(self) -> None:
+        self.cancelled.set()
+        for running in (self.progress, self.runner):
+            if running is not None:
+                running.cancel()
+
+
+def _folder_key(folder: Path) -> str:
+    return str(folder.resolve()).casefold()
+
+
+class _DownloadSupervisor:
+    """Queue and running downloads of one hub.
+
+    The hubs share ``writers``, so one folder never has two downloads. A hub
+    implements ``start_download`` and ``_run_download``, and says how to abort
+    its transfer and what to do when it stalls.
+    """
+
+    # Shown on a row until its cancelled transfer has stopped.
+    _CANCEL_NOTE = ""
+
+    def __init__(
+        self,
+        model_dir: str,
+        on_complete: Optional[Callable] = None,
+        tasks_file: str | Path | None = None,
+        writers: dict[str, _Writer] | None = None,
+    ):
+        self._model_dir = Path(model_dir)
+        self._on_complete = on_complete
+        # None disables persistence.
+        self._tasks_file = Path(tasks_file) if tasks_file else None
+        self._shutting_down = False
+        self._restoring = False
+        self._tasks: dict[str, DownloadTask] = {}
+        self._writers = {} if writers is None else writers
+        self._download_sem = asyncio.Semaphore(1)
+
+    def _abort_transfer(self) -> None:
+        """Stop a transfer that does not read ``_Writer.cancelled``."""
+
+    async def _on_stall(self, writer: _Writer, phase: str, timeout: float) -> None:
+        raise NotImplementedError
+
+    @property
+    def model_dir(self) -> Path:
+        return self._model_dir
+
+    def _own_writers(self) -> list[_Writer]:
+        return [w for w in self._writers.values() if w.owner is self]
+
+    def update_model_dir(self, new_dir: str) -> None:
+        """Update the model directory path. A running download keeps its folder."""
+        self._model_dir = Path(new_dir)
+        for writer in self._own_writers():
+            if writer.task.status == DownloadStatus.PENDING:
+                writer.model_dir = self._model_dir
+
+    def _add_writer(self, task: DownloadTask) -> _Writer:
+        writer = _Writer(self, task, self._model_dir)
+        self._tasks[task.task_id] = task
+        self._writers[task.task_id] = writer
+        return writer
+
+    def _queue_download(
+        self, repo_id: str, token: str, files: list[str] | None = None
+    ) -> DownloadTask:
+        """Add a row and start its download in the background.
+
+        Raises:
+            ValueError: If either hub already downloads into this folder.
+        """
+        folder = self._model_dir / repo_id
+        if any(
+            w.task.status in _UNFINISHED and w.writes_to(folder)
+            for w in self._writers.values()
+        ):
+            raise ValueError(f"Download for '{repo_id}' is already in progress")
+
+        task_id = str(uuid.uuid4())
+        task = DownloadTask(task_id=task_id, repo_id=repo_id, files=files, token=token)
+        writer = self._add_writer(task)
+        writer.runner = asyncio.create_task(self._run_download(task_id, token))
+        # A runner that is cancelled before its first step never runs its own
+        # finally block.
+        writer.runner.add_done_callback(lambda _: self._writers.pop(task_id, None))
+        self._persist()
+        logger.info(f"Download queued: {repo_id} (task_id={task_id})")
+        return task
+
+    async def _wait_for_folder(self, writer: _Writer) -> None:
+        """Wait until stopped downloads have left the folder of ``writer``."""
+        while leaving := [
+            w.runner
+            for w in self._writers.values()
+            if w is not writer
+            and w.runner is not None
+            and w.task.status != DownloadStatus.PENDING
+            and w.writes_to(writer.target_dir)
+        ]:
+            await asyncio.wait(leaving)
+
+    async def _check_free_space(self, writer: _Writer, needed: int) -> None:
+        free = await asyncio.to_thread(_free_disk_bytes, writer.model_dir)
+        if free and needed > free:
+            raise _NoSpaceError(
+                f"Not enough free space in {writer.model_dir}: the download "
+                f"needs {_format_model_size(needed)}, "
+                f"{_format_model_size(free)} free."
+            )
+
+    async def _wait_for_payload(self, payload: asyncio.Future) -> None:
+        """Wait for the transfer. A cancel returns only when it has stopped."""
+        try:
+            await asyncio.shield(payload)
+        except asyncio.CancelledError:
+            while not payload.done():
+                # Shutdown cancels again.
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.wait({payload}, timeout=_REAP_INTERVAL)
+                if not payload.done():
+                    # One xet abort misses the next file, which hub starts on a
+                    # fresh session.
+                    self._abort_transfer()
+            # Retrieved, so asyncio does not log its exception.
+            await asyncio.gather(payload, return_exceptions=True)
+            raise
+
+    async def cancel_download(self, task_id: str) -> bool:
+        """Cancel an active download. Its transfer stops at the next chunk.
+
+        Args:
+            task_id: The task ID to cancel.
+
+        Returns:
+            True if the task was found and cancelled.
+        """
+        task = self._tasks.get(task_id)
+        if task is None or task.status not in _UNFINISHED:
+            return False
+
+        was_downloading = task.status == DownloadStatus.DOWNLOADING
+        task.status = DownloadStatus.CANCELLED
+        task.error = self._CANCEL_NOTE
+        self._persist()
+        self._writers[task_id].stop()
+        # Only the DOWNLOADING task owns the semaphore and the transfer.
+        # A pending cancel must not abort another task's transfer.
+        if was_downloading:
+            self._abort_transfer()
+
+        logger.info(f"Download cancelled: {task.repo_id} (task_id={task_id})")
+        return True
+
+    async def cancel_download_for_dir(
+        self, target_dir: Path, files: list[str] | None = None
+    ) -> None:
+        """Cancel the download writing into ``target_dir`` and wait for it.
+
+        With ``files``, only a download that fetches one of them is cancelled.
+        """
+        for writer in self._own_writers():
+            task = writer.task
+            if not writer.writes_to(target_dir):
+                continue
+            if files is not None and task.files is not None:
+                if not set(task.files) & set(files):
+                    continue
+            await self.cancel_download(task.task_id)
+            if writer.runner is not None:
+                await asyncio.gather(writer.runner, return_exceptions=True)
+
+    def remove_task(self, task_id: str) -> bool:
+        """Remove a completed, failed, or cancelled task from the list.
+
+        Args:
+            task_id: The task ID to remove.
+
+        Returns:
+            True if the task was found and removed.
+        """
+        task = self._tasks.get(task_id)
+        if task is None or task.status in _UNFINISHED:
+            return False
+
+        del self._tasks[task_id]
+        self._persist()
+        return True
+
+    async def retry_download(self, task_id: str, token: str = "") -> DownloadTask:
+        """Retry a failed or cancelled download, resuming from existing files.
+
+        Args:
+            task_id: The task ID of the failed/cancelled download.
+            token: Optional hub token for gated or private models.
+
+        Returns:
+            The new DownloadTask.
+
+        Raises:
+            ValueError: If task not found or not in retryable state.
+        """
+        old_task = self._tasks.get(task_id)
+        if old_task is None:
+            raise ValueError(f"Task not found: {task_id}")
+
+        if old_task.status not in (DownloadStatus.FAILED, DownloadStatus.CANCELLED):
+            raise ValueError(
+                f"Task {task_id} is not retryable (status: {old_task.status.value})"
+            )
+
+        # An empty retry token keeps the stored one. If it raises, the old
+        # row stays so the user can retry later. Only HF rows carry a file
+        # selection.
+        selection = {"files": old_task.files} if old_task.files else {}
+        new_task = await self.start_download(
+            old_task.repo_id, token or old_task.token, **selection
+        )
+        del self._tasks[task_id]
+        new_task.retry_count = old_task.retry_count + 1
+        self._persist()
+        return new_task
+
+    def get_tasks(self) -> list[dict]:
+        """Return all tasks as serializable dicts, ordered by creation time."""
+        return [
+            task.to_dict()
+            for task in sorted(self._tasks.values(), key=lambda t: t.created_at)
+        ]
+
+    async def shutdown(self) -> None:
+        """Cancel all active downloads."""
+        # Keep persisted rows as pending/downloading so the next boot
+        # resumes them.
+        self._shutting_down = True
+        for writer in self._own_writers():
+            writer.stop()
+            if writer.task.status == DownloadStatus.DOWNLOADING:
+                writer.task.status = DownloadStatus.CANCELLED
+        self._abort_transfer()
+        logger.info(f"{type(self).__name__} shut down")
+
+    async def _poll_progress(
+        self,
+        task_id: str,
+        target_dir: Path,
+        wire: _WireCounter | None = None,
+        stale: dict[str, tuple[int, int]] | None = None,
+    ) -> None:
+        """Poll the target directory to estimate download progress.
+
+        Uses both directory size and file modification times to detect
+        activity. huggingface_hub pre-allocates large files and fills them
+        in, so size alone may not change for extended periods. File mtimes
+        are updated on each write syscall and serve as a more reliable
+        liveness signal.
+
+        The wire counter covers xet's fetch phase, where bytes arrive on the
+        network long before they reach disk: it feeds progress, speed, and
+        stall liveness.
+
+        ``stale`` files are left out of the disk reading. Hub deletes them
+        before refetching, which would otherwise hide disk growth.
+        """
+        wire = wire or _WireCounter()
+        # Own copy: _stale_bytes forgets replaced files as they go.
+        stale = dict(stale or {})
+        task = self._tasks.get(task_id)
+        if task is None:
+            return
+
+        last_activity = self._get_download_activity(target_dir, task.files)
+        last_activity_at = time.monotonic()
+        observed_activity = False
+        # Prime both meters before the first sleep.
+        speed_meter = _SpeedMeter()
+        speed_meter.add(last_activity.files, now=last_activity_at)
+        wire_meter = _WireSpeedMeter()
+        wire_meter.add(wire.value, now=last_activity_at)
+        # Allocated blocks can jump ahead of the bytes written, so the readout
+        # never exceeds how fast the reported bytes move.
+        reported_meter = _WireSpeedMeter()
+        # Rate of the reported bytes, so a disk flush of fetched bytes does not
+        # count twice. Fed from the first moving tick to skip startup idle time.
+        eta_meter = _WireSpeedMeter(window=_ETA_WINDOW)
+        eta_started_at: float | None = None
+        last_wire = wire.value
+        # A resume fetches only missing bytes, so wire bytes add to this.
+        base_logical = last_activity.logical_size - _stale_bytes(
+            stale, last_activity.files
+        )
+
+        try:
+            while task.status == DownloadStatus.DOWNLOADING:
+                await asyncio.sleep(_PROGRESS_POLL_INTERVAL)
+
+                if task.status != DownloadStatus.DOWNLOADING:
+                    break
+
+                activity = self._get_download_activity(target_dir, task.files)
+                wire_now = wire.value
+                logical = activity.logical_size - _stale_bytes(stale, activity.files)
+
+                # Add wire bytes the disk has not caught up with yet.
+                disk_growth = max(0, logical - base_logical)
+                reported = logical + max(0, wire_now - disk_growth)
+                if task.total_size > 0:
+                    reported = min(reported, task.total_size)
+                    # Cap at 99% until snapshot_download confirms completion
+                    task.progress = min(
+                        (reported / task.total_size) * 100,
+                        99.0,
+                    )
+                task.downloaded_size = reported
+
+                disk_bps = speed_meter.add(activity.files)
+                wire_bps = wire_meter.add(wire_now)
+                reported_bps = reported_meter.add(task.downloaded_size)
+                # Both meters see the same payload, so never sum them.
+                task.speed_bps = min(max(disk_bps, wire_bps), reported_bps)
+                if eta_started_at is None and task.speed_bps > 0:
+                    eta_started_at = time.monotonic()
+                if eta_started_at is not None:
+                    eta_bps = eta_meter.add(task.downloaded_size)
+                    if time.monotonic() - eta_started_at >= _ETA_WARMUP:
+                        task.eta_speed_bps = eta_bps
+
+                wire_moved = wire_now > last_wire
+                last_wire = wire_now
+
+                if activity != last_activity:
+                    # A zero-byte temp file or metadata touch is not payload
+                    # progress. APFS allocated blocks increase when bytes are
+                    # actually written, including into sparse/preallocated files.
+                    if activity.allocated_size > last_activity.allocated_size:
+                        observed_activity = True
+                    last_activity = activity
+                    last_activity_at = time.monotonic()
+                    continue
+
+                if wire_moved:
+                    # Wire bytes mean the token/CAS handshake is done.
+                    observed_activity = True
+                    last_activity_at = time.monotonic()
+                    continue
+
+                timeout = (
+                    _STALL_TIMEOUT
+                    if observed_activity
+                    else _STARTUP_STALL_TIMEOUT
+                )
+                if time.monotonic() - last_activity_at > timeout:
+                    phase = "active" if observed_activity else "startup"
+                    await self._on_stall(self._writers[task_id], phase, timeout)
+                    break
+        except asyncio.CancelledError:
+            pass
+        finally:
+            task.speed_bps = 0.0
+            task.eta_speed_bps = 0.0
+
+    @staticmethod
+    def _get_dir_size(path: Path, only: list[str] | None = None) -> int:
+        """Total size of the files in a directory, or of its ``only`` paths."""
+        if not path.exists():
+            return 0
+        if only is not None:
+            files = (path / name for name in only)
+            return sum(f.stat().st_size for f in files if f.is_file())
+        total = 0
+        try:
+            for f in path.rglob("*"):
+                if f.is_file():
+                    try:
+                        total += f.stat().st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        return total
 
     @staticmethod
     def _get_download_activity(
@@ -1334,12 +1746,6 @@ class _QueuePersistenceMixin:
             latest_mtime_ns=latest_mtime_ns,
             files=files,
         )
-
-    def _init_queue(self, tasks_file: str | Path | None) -> None:
-        # None disables persistence.
-        self._tasks_file = Path(tasks_file) if tasks_file else None
-        self._shutting_down = False
-        self._restoring = False
 
     def _persist(self) -> None:
         # Skipped during restore (the file is still being read) and shutdown
@@ -1393,7 +1799,7 @@ class _QueuePersistenceMixin:
         self._persist()
 
 
-class HFDownloader(_QueuePersistenceMixin):
+class HFDownloader(_DownloadSupervisor):
     """Manages HuggingFace model downloads with progress tracking.
 
     Uses huggingface_hub.snapshot_download() for actual downloads and polls
@@ -1767,30 +2173,14 @@ class HFDownloader(_QueuePersistenceMixin):
             "is_adapter": is_adapter,
         }
 
-    def __init__(
-        self,
-        model_dir: str,
-        on_complete: Optional[Callable] = None,
-        tasks_file: str | Path | None = None,
-    ):
-        self._model_dir = Path(model_dir)
-        self._tasks: dict[str, DownloadTask] = {}
-        self._active_tasks: dict[str, asyncio.Task] = {}
-        self._progress_tasks: dict[str, asyncio.Task] = {}
-        self._on_complete = on_complete
-        self._cancelled: set[str] = set()
-        self._init_queue(tasks_file)
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         self._stalled: dict[str, _DownloadStalledError] = {}
         self._fallback_processes: dict[str, asyncio.subprocess.Process] = {}
-        self._download_sem = asyncio.Semaphore(1)
 
-    @property
-    def model_dir(self) -> Path:
-        return self._model_dir
-
-    def update_model_dir(self, new_dir: str) -> None:
-        """Update the model directory path."""
-        self._model_dir = Path(new_dir)
+    def _abort_transfer(self) -> None:
+        # A no-op without a session.
+        abort_xet_session()
 
     def has_unfinished_download(self, repo_id: str) -> bool:
         """True when the latest download of ``repo_id`` has not completed."""
@@ -1881,198 +2271,7 @@ class HFDownloader(_QueuePersistenceMixin):
                 f"Invalid repository ID: '{repo_id}'. "
                 "Expected format: 'owner/model' (e.g., 'mlx-community/Llama-3-8B-4bit')"
             )
-        files = _normalize_files(files)
-
-        # One download per repo folder; Hub resolves repo IDs case-insensitively.
-        for task in self._tasks.values():
-            if task.repo_id.lower() == repo_id.lower() and task.status in (
-                DownloadStatus.PENDING,
-                DownloadStatus.DOWNLOADING,
-            ):
-                raise ValueError(
-                    f"Download for '{repo_id}' is already in progress"
-                )
-
-        task_id = str(uuid.uuid4())
-        task = DownloadTask(task_id=task_id, repo_id=repo_id, files=files)
-        task.token = hf_token or ""
-        self._tasks[task_id] = task
-
-        # Start download in background
-        self._active_tasks[task_id] = asyncio.create_task(
-            self._run_download(task_id, hf_token)
-        )
-        self._persist()
-
-        logger.info(f"Download queued: {repo_id} (task_id={task_id})")
-        return task
-
-    async def cancel_download(self, task_id: str) -> bool:
-        """Cancel an active download.
-
-        Args:
-            task_id: The task ID to cancel.
-
-        Returns:
-            True if the task was found and cancelled.
-        """
-        task = self._tasks.get(task_id)
-        if task is None:
-            return False
-
-        if task.status not in (DownloadStatus.PENDING, DownloadStatus.DOWNLOADING):
-            return False
-
-        was_downloading = task.status == DownloadStatus.DOWNLOADING
-
-        # Mark as cancelled
-        self._cancelled.add(task_id)
-        task.status = DownloadStatus.CANCELLED
-        self._persist()
-
-        # Only the DOWNLOADING task owns the semaphore and the xet transfer.
-        # A pending cancel must not abort another task's transfer.
-        if was_downloading:
-            abort_xet_session()
-
-        # Stop progress polling
-        progress_task = self._progress_tasks.pop(task_id, None)
-        if progress_task and not progress_task.done():
-            progress_task.cancel()
-
-        # The task stays in _active_tasks until its worker stops writing.
-        active_task = self._active_tasks.get(task_id)
-        if active_task and not active_task.done():
-            active_task.cancel()
-
-        logger.info(f"Download cancelled: {task.repo_id} (task_id={task_id})")
-        return True
-
-    async def cancel_download_for_dir(
-        self, target_dir: Path, files: list[str] | None = None
-    ) -> None:
-        """Cancel the download writing into ``target_dir`` and wait for it.
-
-        With ``files``, only a download that fetches one of them is cancelled.
-        """
-        resolved = Path(target_dir).resolve()
-        for task_id, active in list(self._active_tasks.items()):
-            task = self._tasks.get(task_id)
-            if task is None or (self._model_dir / task.repo_id).resolve() != resolved:
-                continue
-            if files is not None and task.files is not None:
-                if not set(task.files) & set(files):
-                    continue
-            await self.cancel_download(task_id)
-            await asyncio.gather(active, return_exceptions=True)
-
-    def remove_task(self, task_id: str) -> bool:
-        """Remove a completed, failed, or cancelled task from the list.
-
-        Args:
-            task_id: The task ID to remove.
-
-        Returns:
-            True if the task was found and removed.
-        """
-        task = self._tasks.get(task_id)
-        if task is None:
-            return False
-
-        if task.status in (DownloadStatus.PENDING, DownloadStatus.DOWNLOADING):
-            return False
-
-        del self._tasks[task_id]
-        self._cancelled.discard(task_id)
-        self._persist()
-        return True
-
-    async def retry_download(
-        self, task_id: str, hf_token: str = ""
-    ) -> DownloadTask:
-        """Retry a failed or cancelled download, resuming from existing files.
-
-        Finalized shards are preserved on disk so snapshot_download will
-        automatically skip already-completed files.
-
-        Args:
-            task_id: The task ID of the failed/cancelled download.
-            hf_token: Optional HuggingFace token for gated models.
-
-        Returns:
-            The new DownloadTask.
-
-        Raises:
-            ValueError: If task not found or not in retryable state.
-        """
-        old_task = self._tasks.get(task_id)
-        if old_task is None:
-            raise ValueError(f"Task not found: {task_id}")
-
-        if old_task.status not in (DownloadStatus.FAILED, DownloadStatus.CANCELLED):
-            raise ValueError(
-                f"Task {task_id} is not retryable (status: {old_task.status.value})"
-            )
-
-        repo_id = old_task.repo_id
-        old_retry_count = old_task.retry_count
-
-        # Start fresh download (snapshot_download resumes from existing files).
-        # An empty retry token keeps the stored one. If it raises, the old
-        # row stays so the user can retry later.
-        new_task = await self.start_download(
-            repo_id, hf_token or old_task.token, files=old_task.files
-        )
-        del self._tasks[task_id]
-        self._cancelled.discard(task_id)
-        new_task.retry_count = old_retry_count + 1
-        self._persist()
-        return new_task
-
-    def get_tasks(self) -> list[dict]:
-        """Return all tasks as serializable dicts, ordered by creation time."""
-        return [
-            task.to_dict()
-            for task in sorted(self._tasks.values(), key=lambda t: t.created_at)
-        ]
-
-    async def shutdown(self) -> None:
-        """Cancel all active downloads and clean up."""
-        # Keep persisted rows as pending/downloading so the next boot
-        # resumes them.
-        self._shutting_down = True
-        # Cancel all progress polling tasks
-        for task_id, progress_task in list(self._progress_tasks.items()):
-            if not progress_task.done():
-                progress_task.cancel()
-        self._progress_tasks.clear()
-
-        # Cancel all active download tasks. Mark cancelled first so an
-        # in-flight snapshot_download thread aborts via its progress callback;
-        # active_task.cancel() only unblocks tasks still waiting on the semaphore.
-        for task_id, active_task in list(self._active_tasks.items()):
-            self._cancelled.add(task_id)
-            if not active_task.done():
-                active_task.cancel()
-                task = self._tasks.get(task_id)
-                if task and task.status == DownloadStatus.DOWNLOADING:
-                    task.status = DownloadStatus.CANCELLED
-        self._active_tasks.clear()
-
-        # Reap any in-flight xet transfer thread (no-op without a session).
-        abort_xet_session()
-
-        logger.info("HF Downloader shut down")
-
-    async def _reap_payload(self, payload: asyncio.Future) -> None:
-        """Abort xet until the cancelled download call returns.
-
-        One abort misses the next file, which hub starts on a fresh session.
-        """
-        while not payload.done():
-            await asyncio.sleep(_REAP_INTERVAL)
-            abort_xet_session()
-        await asyncio.gather(payload, return_exceptions=True)
+        return self._queue_download(repo_id, hf_token or "", _normalize_files(files))
 
     async def _run_download(self, task_id: str, hf_token: str) -> None:
         """Execute a download task.
@@ -2081,26 +2280,20 @@ class HFDownloader(_QueuePersistenceMixin):
         then fetches repo info for total size and runs snapshot_download in a
         thread while polling the target directory for progress updates.
         """
-        task = self._tasks[task_id]
+        writer = self._writers[task_id]
+        task = writer.task
 
         try:
             async with self._download_sem:
-                # Check if cancelled while waiting in queue
-                if task_id in self._cancelled:
-                    return
-
+                await self._wait_for_folder(writer)
                 task.status = DownloadStatus.DOWNLOADING
                 task.started_at = time.time()
-
-                # Preserve {owner}/{model} layout to match other tools
-                # (LMStudio, huggingface-cli) and avoid duplicate downloads
-                # when sharing a model directory.
-                target_dir = self._model_dir / task.repo_id
+                target_dir = writer.target_dir
 
                 # Hub never resumes leftover temp files; they only inflate progress.
                 try:
                     await asyncio.to_thread(
-                        self._cleanup_partial, task, orphans_only=True
+                        self._cleanup_partial, target_dir, orphans_only=True
                     )
                 except Exception as e:  # noqa: BLE001 - progress only
                     logger.warning(
@@ -2216,16 +2409,10 @@ class HFDownloader(_QueuePersistenceMixin):
                         f"Dry run failed for {task.repo_id}: {e}. {detail}"
                     )
 
-                free = await asyncio.to_thread(_free_disk_bytes, self._model_dir)
-                if free and needed > free:
-                    raise RuntimeError(
-                        f"Not enough free space in {self._model_dir}: the download "
-                        f"needs {_format_model_size(needed)}, "
-                        f"{_format_model_size(free)} free."
-                    )
+                await self._check_free_space(writer, needed)
 
                 wire_counter = _WireCounter()
-                self._progress_tasks[task_id] = asyncio.create_task(
+                writer.progress = asyncio.create_task(
                     self._poll_progress(task_id, target_dir, wire_counter, stale)
                 )
 
@@ -2235,7 +2422,7 @@ class HFDownloader(_QueuePersistenceMixin):
                         snapshot_download,
                         **dl_kwargs,
                         tqdm_class=_make_cancellable_tqdm(
-                            lambda: task_id in self._cancelled,
+                            writer.cancelled.is_set,
                             on_wire_bytes=wire_counter.add,
                         ),
                     ),
@@ -2244,10 +2431,7 @@ class HFDownloader(_QueuePersistenceMixin):
                 try:
                     # The HTTP fallback must not overlap this writer.
                     # A cancel holds the semaphore until the writer stops.
-                    await asyncio.shield(payload)
-                except asyncio.CancelledError:
-                    await self._reap_payload(payload)
-                    raise
+                    await self._wait_for_payload(payload)
                 except Exception as error:
                     stalled = self._stalled.pop(task_id, None)
                     if stalled is not None:
@@ -2260,7 +2444,7 @@ class HFDownloader(_QueuePersistenceMixin):
                     xet_error = self._stalled.pop(task_id, None)
 
                 if xet_error is not None:
-                    if task_id in self._cancelled:
+                    if writer.cancelled.is_set():
                         raise _DownloadCancelled()
                     logger.warning(
                         "Xet download failed for %s: %s. "
@@ -2268,12 +2452,10 @@ class HFDownloader(_QueuePersistenceMixin):
                         task.repo_id,
                         xet_error,
                     )
-                    progress_task = self._progress_tasks.pop(task_id, None)
-                    if progress_task and not progress_task.done():
-                        progress_task.cancel()
+                    writer.progress.cancel()
                     # The HTTP worker refetches the payload, so xet's wire
                     # bytes do not carry over.
-                    self._progress_tasks[task_id] = asyncio.create_task(
+                    writer.progress = asyncio.create_task(
                         self._poll_progress(task_id, target_dir, _WireCounter(), stale)
                     )
                     try:
@@ -2289,7 +2471,7 @@ class HFDownloader(_QueuePersistenceMixin):
                         ) from error
 
                 # Check if cancelled while downloading
-                if task_id in self._cancelled:
+                if writer.cancelled.is_set():
                     return
 
                 if remote_names is not None:
@@ -2340,7 +2522,7 @@ class HFDownloader(_QueuePersistenceMixin):
             ):
                 task.status = DownloadStatus.CANCELLED
             try:
-                self._cleanup_partial(task)
+                self._cleanup_partial(writer.target_dir)
             except Exception as e:
                 logger.error(
                     f"Failed to clean up cancelled download {task.repo_id}: {e}"
@@ -2363,7 +2545,7 @@ class HFDownloader(_QueuePersistenceMixin):
         except Exception as e:
             # Do not clobber an earlier terminal error or a user cancellation.
             if (
-                task_id not in self._cancelled
+                not writer.cancelled.is_set()
                 and task.status != DownloadStatus.FAILED
             ):
                 task.status = DownloadStatus.FAILED
@@ -2371,22 +2553,16 @@ class HFDownloader(_QueuePersistenceMixin):
                 logger.error(f"Download failed for {task.repo_id}: {e}")
                 # A killed HTTP fallback child skips hub's own temp file cleanup.
                 try:
-                    self._cleanup_partial(task, orphans_only=True)
+                    self._cleanup_partial(writer.target_dir, orphans_only=True)
                 except Exception as cleanup_error:
                     logger.error(
                         f"Failed to clean up failed download {task.repo_id}: "
                         f"{cleanup_error}"
                     )
         finally:
-            # Stop progress polling
-            progress_task = self._progress_tasks.pop(task_id, None)
-            if progress_task and not progress_task.done():
-                progress_task.cancel()
+            if writer.progress is not None:
+                writer.progress.cancel()
             self._stalled.pop(task_id, None)
-
-            # Remove from active tasks
-            self._active_tasks.pop(task_id, None)
-
             self._persist()
 
     async def _run_http_fallback(
@@ -2457,173 +2633,32 @@ class HFDownloader(_QueuePersistenceMixin):
                 return
             await process.wait()
 
-    async def _poll_progress(
-        self,
-        task_id: str,
-        target_dir: Path,
-        wire: _WireCounter | None = None,
-        stale: dict[str, tuple[int, int]] | None = None,
-    ) -> None:
-        """Poll the target directory to estimate download progress.
-
-        Uses both directory size and file modification times to detect
-        activity. huggingface_hub pre-allocates large files and fills them
-        in, so size alone may not change for extended periods. File mtimes
-        are updated on each write syscall and serve as a more reliable
-        liveness signal.
-
-        The wire counter covers xet's fetch phase, where bytes arrive on the
-        network long before they reach disk: it feeds progress, speed, and
-        stall liveness.
-
-        ``stale`` files are left out of the disk reading. Hub deletes them
-        before refetching, which would otherwise hide disk growth.
-        """
-        wire = wire or _WireCounter()
-        # Own copy: _stale_bytes forgets replaced files as they go.
-        stale = dict(stale or {})
-        task = self._tasks.get(task_id)
-        if task is None:
-            return
-
-        last_activity = self._get_download_activity(target_dir, task.files)
-        last_activity_at = time.monotonic()
-        observed_activity = False
-        # Prime both meters before the first sleep.
-        speed_meter = _SpeedMeter()
-        speed_meter.add(last_activity.files, now=last_activity_at)
-        wire_meter = _WireSpeedMeter()
-        wire_meter.add(wire.value, now=last_activity_at)
-        # Allocated blocks can jump ahead of the bytes written, so the readout
-        # never exceeds how fast the reported bytes move.
-        reported_meter = _WireSpeedMeter()
-        # Rate of the reported bytes, so a disk flush of fetched bytes does not
-        # count twice. Fed from the first moving tick to skip startup idle time.
-        eta_meter = _WireSpeedMeter(window=_ETA_WINDOW)
-        eta_started_at: float | None = None
-        last_wire = wire.value
-        # A resume fetches only missing bytes, so wire bytes add to this.
-        base_logical = last_activity.logical_size - _stale_bytes(
-            stale, last_activity.files
+    async def _on_stall(self, writer: _Writer, phase: str, timeout: float) -> None:
+        """Stop the stalled transport. ``_run_download`` retries once over HTTP."""
+        task_id = writer.task.task_id
+        process = self._fallback_processes.get(task_id)
+        stalled = _DownloadStalledError(
+            transport="HTTP fallback" if process else "Xet",
+            phase=phase,
+            timeout=timeout,
         )
-
-        try:
-            while task.status == DownloadStatus.DOWNLOADING:
-                await asyncio.sleep(_PROGRESS_POLL_INTERVAL)
-
-                if task.status != DownloadStatus.DOWNLOADING:
-                    break
-
-                activity = self._get_download_activity(target_dir, task.files)
-                wire_now = wire.value
-                logical = activity.logical_size - _stale_bytes(stale, activity.files)
-
-                # Add wire bytes the disk has not caught up with yet.
-                disk_growth = max(0, logical - base_logical)
-                reported = logical + max(0, wire_now - disk_growth)
-                if task.total_size > 0:
-                    reported = min(reported, task.total_size)
-                    # Cap at 99% until snapshot_download confirms completion
-                    task.progress = min(
-                        (reported / task.total_size) * 100,
-                        99.0,
-                    )
-                task.downloaded_size = reported
-
-                disk_bps = speed_meter.add(activity.files)
-                wire_bps = wire_meter.add(wire_now)
-                reported_bps = reported_meter.add(task.downloaded_size)
-                # Both meters see the same payload, so never sum them.
-                task.speed_bps = min(max(disk_bps, wire_bps), reported_bps)
-                if eta_started_at is None and task.speed_bps > 0:
-                    eta_started_at = time.monotonic()
-                if eta_started_at is not None:
-                    eta_bps = eta_meter.add(task.downloaded_size)
-                    if time.monotonic() - eta_started_at >= _ETA_WARMUP:
-                        task.eta_speed_bps = eta_bps
-
-                wire_moved = wire_now > last_wire
-                last_wire = wire_now
-
-                if activity != last_activity:
-                    # A zero-byte temp file or metadata touch is not payload
-                    # progress. APFS allocated blocks increase when bytes are
-                    # actually written, including into sparse/preallocated files.
-                    if activity.allocated_size > last_activity.allocated_size:
-                        observed_activity = True
-                    last_activity = activity
-                    last_activity_at = time.monotonic()
-                    continue
-
-                if wire_moved:
-                    # Wire bytes mean the token/CAS handshake is done.
-                    observed_activity = True
-                    last_activity_at = time.monotonic()
-                    continue
-
-                timeout = (
-                    _STALL_TIMEOUT
-                    if observed_activity
-                    else _STARTUP_STALL_TIMEOUT
-                )
-                if time.monotonic() - last_activity_at > timeout:
-                    phase = "active" if observed_activity else "startup"
-                    process = self._fallback_processes.get(task_id)
-                    transport = "HTTP fallback" if process else "Xet"
-                    stalled = _DownloadStalledError(
-                        transport=transport,
-                        phase=phase,
-                        timeout=timeout,
-                    )
-                    self._stalled[task_id] = stalled
-                    logger.warning(
-                        "%s for %s (task_id=%s)",
-                        stalled,
-                        task.repo_id,
-                        task_id,
-                    )
-                    if process is not None:
-                        await self._stop_subprocess(process)
-                    else:
-                        abort_xet_session()
-                    break
-        except asyncio.CancelledError:
-            pass
-        finally:
-            task.speed_bps = 0.0
-            task.eta_speed_bps = 0.0
+        self._stalled[task_id] = stalled
+        logger.warning(
+            "%s for %s (task_id=%s)", stalled, writer.task.repo_id, task_id
+        )
+        if process is not None:
+            await self._stop_subprocess(process)
+        else:
+            abort_xet_session()
 
     @staticmethod
-    def _get_dir_size(path: Path, only: list[str] | None = None) -> int:
-        """Total size of the files in a directory, or of its ``only`` paths."""
-        if not path.exists():
-            return 0
-        if only is not None:
-            files = (path / name for name in only)
-            return sum(f.stat().st_size for f in files if f.is_file())
-        total = 0
-        try:
-            for f in path.rglob("*"):
-                if f.is_file():
-                    try:
-                        total += f.stat().st_size
-                    except OSError:
-                        pass
-        except OSError:
-            pass
-        return total
-
-    def _cleanup_partial(
-        self, task: DownloadTask, *, orphans_only: bool = False
-    ) -> None:
+    def _cleanup_partial(target_dir: Path, *, orphans_only: bool = False) -> None:
         """Remove hub's partial files and keep finished files for resume.
 
         ``.metadata`` files stay so a retry can skip files it already verified.
         With ``orphans_only``, files stay while any hub lock here is held.
         """
-        staging_dir = (
-            self._model_dir / task.repo_id / ".cache" / "huggingface" / "download"
-        )
+        staging_dir = target_dir / ".cache" / "huggingface" / "download"
         if not staging_dir.is_dir():
             return
         # List first: a live writer already holds the lock of any file seen now.
