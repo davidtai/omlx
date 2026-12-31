@@ -42,7 +42,7 @@ class ClusterRegistry:
         self.migrated_from: int | None = None
         try:
             self._load()
-        except ValueError as exc:
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
             # A corrupt optional cluster file must never prevent the local
             # oMLX server and GUI from starting. Fail closed: activate none.
             self._deployments = {}

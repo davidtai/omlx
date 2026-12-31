@@ -7449,7 +7449,12 @@ async def clear_alltime_stats(is_admin: bool = Depends(require_admin)):
     """Clear all-time server metrics and delete persisted stats file."""
     from ..server_metrics import get_server_metrics
 
-    get_server_metrics().clear_alltime_metrics()
+    try:
+        get_server_metrics().clear_alltime_metrics()
+    except OSError as e:
+        raise HTTPException(
+            status_code=503, detail=f"Failed to delete the saved statistics: {e}"
+        ) from e
     return {"status": "ok"}
 
 

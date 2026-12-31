@@ -478,6 +478,10 @@ class CacheSettings:
     unavailable_ssd_cache_dir: Path | None = field(
         default=None, init=False, repr=False, compare=False
     )
+    # Runtime-only: the same for {base_path}/cache, which has no configured name.
+    default_ssd_cache_dir_unavailable: bool = field(
+        default=False, init=False, repr=False, compare=False
+    )
 
     def get_gdn_snapshot_storage(self) -> str:
         """Return the user-facing GDN storage policy."""
@@ -529,8 +533,10 @@ class CacheSettings:
         return base_path / "cache"
 
     def is_ssd_cache_dir_unavailable(self) -> bool:
-        """Return whether the configured SSD cache dir was unavailable at startup."""
-        return bool(self.ssd_cache_dir) and (
+        """Return whether the SSD cache dir in use was unavailable at startup."""
+        if not self.ssd_cache_dir:
+            return self.default_ssd_cache_dir_unavailable
+        return (
             Path(self.ssd_cache_dir).expanduser().resolve()
             == self.unavailable_ssd_cache_dir
         )
@@ -2090,20 +2096,13 @@ class GlobalSettings:
         """Create necessary directories if they don't exist."""
         from .model_discovery import model_directory_access_error
 
-        # Required directories - fatal if creation fails
-        required = [
-            self.base_path,
-            self.logging.get_log_dir(self.base_path),
-        ]
-
-        for directory in required:
-            if not directory.exists():
-                try:
-                    directory.mkdir(parents=True, exist_ok=True)
-                    logger.debug(f"Created directory: {directory}")
-                except OSError as e:
-                    logger.error(f"Failed to create directory {directory}: {e}")
-                    raise
+        for directory in (self.base_path, self.logging.get_log_dir(self.base_path)):
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                logger.warning(
+                    f"Cannot create {directory}, nothing is saved there: {e}"
+                )
 
         # SSD cache - turn the SSD cache off until restart when the configured
         # dir is unavailable. Writing to another disk could fill it unnoticed.
@@ -2111,9 +2110,8 @@ class GlobalSettings:
         try:
             cache_dir.mkdir(parents=True, exist_ok=True)
         except OSError as e:
-            if cache_dir == self.base_path / "cache":
-                logger.error(f"Failed to create directory {cache_dir}: {e}")
-                raise
+            if not self.cache.ssd_cache_dir:
+                self.cache.default_ssd_cache_dir_unavailable = True
             if self.cache.unavailable_ssd_cache_dir != cache_dir:
                 logger.warning(
                     f"SSD cache directory unavailable, SSD cache is off until "

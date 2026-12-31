@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
+from .utils.json_store import corrupt_backup_path, read_json_object, replace_file
+
 if TYPE_CHECKING:
     from .usage_history import UsageHistory
 
@@ -39,6 +41,8 @@ class ServerMetrics:
     def __init__(self, stats_path: Optional[Path] = None):
         self._lock = threading.Lock()
         self._stats_path = stats_path
+        # The file could not be read, so a save would replace unknown content.
+        self._stats_unread = False
         self.usage_history: UsageHistory | None = None
         self._history_record_failed = False
 
@@ -91,42 +95,67 @@ class ServerMetrics:
 
     def _load_alltime(self) -> None:
         """Load all-time stats from disk. Called once during __init__."""
-        if not self._stats_path or not self._stats_path.exists():
+        if not self._stats_path:
             return
+
+        def counters(saved: Dict[str, Any], prefix: str = "") -> Dict[str, Any]:
+            return {
+                key: type(zero)(saved.get(prefix + key, zero))
+                for key, zero in self._new_model_counters().items()
+            }
+
         try:
-            with open(self._stats_path) as f:
-                data = json.load(f)
-            self._alltime_prompt_tokens = int(data.get("total_prompt_tokens", 0))
-            self._alltime_completion_tokens = int(
-                data.get("total_completion_tokens", 0)
+            data = read_json_object(self._stats_path)
+            total = counters(data, "total_")
+            per_model = {
+                model_id: counters(saved)
+                for model_id, saved in data.get("per_model", {}).items()
+            }
+        except OSError as e:
+            logger.warning(
+                "Cannot read %s, all-time stats are not saved in this run: %s",
+                self._stats_path,
+                e,
             )
-            self._alltime_cached_tokens = int(data.get("total_cached_tokens", 0))
-            self._alltime_requests = int(data.get("total_requests", 0))
-            self._alltime_prefill_duration = float(
-                data.get("total_prefill_duration", 0.0)
-            )
-            self._alltime_generation_duration = float(
-                data.get("total_generation_duration", 0.0)
-            )
-            per_model = data.get("per_model", {})
-            for model_id, counters in per_model.items():
-                self._alltime_per_model[model_id] = {
-                    "prompt_tokens": int(counters.get("prompt_tokens", 0)),
-                    "completion_tokens": int(counters.get("completion_tokens", 0)),
-                    "cached_tokens": int(counters.get("cached_tokens", 0)),
-                    "requests": int(counters.get("requests", 0)),
-                    "prefill_duration": float(counters.get("prefill_duration", 0.0)),
-                    "generation_duration": float(
-                        counters.get("generation_duration", 0.0)
-                    ),
-                }
+            self._stats_unread = True
+            return
+        except (AttributeError, OverflowError, TypeError, ValueError) as e:
+            self._set_corrupt_stats_aside(e)
+            return
+        self._alltime_prompt_tokens = total["prompt_tokens"]
+        self._alltime_completion_tokens = total["completion_tokens"]
+        self._alltime_cached_tokens = total["cached_tokens"]
+        self._alltime_requests = total["requests"]
+        self._alltime_prefill_duration = total["prefill_duration"]
+        self._alltime_generation_duration = total["generation_duration"]
+        self._alltime_per_model = per_model
+        if data:
             logger.info("Loaded all-time stats from %s", self._stats_path)
-        except (json.JSONDecodeError, TypeError, KeyError, ValueError, OSError) as e:
-            logger.warning("Failed to load all-time stats from %s: %s", self._stats_path, e)
+
+    def _set_corrupt_stats_aside(self, reason: Exception) -> None:
+        assert self._stats_path is not None
+        backup = corrupt_backup_path(self._stats_path)
+        try:
+            self._stats_path.replace(backup)
+            logger.warning(
+                "All-time stats start at zero: %s is corrupt (%s), moved to %s",
+                self._stats_path,
+                reason,
+                backup,
+            )
+        except OSError as e:
+            logger.warning(
+                "%s is corrupt (%s) and cannot be moved, all-time stats are not "
+                "saved in this run: %s",
+                self._stats_path,
+                reason,
+                e,
+            )
+            self._stats_unread = True
 
     def save_alltime(self) -> None:
         """Save all-time stats to disk. Thread-safe."""
-        if not self._stats_path:
+        if not self._stats_path or self._stats_unread:
             return
         with self._lock:
             data = {
@@ -141,10 +170,7 @@ class ServerMetrics:
             self._last_save_time = time.time()
         try:
             self._stats_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = self._stats_path.with_suffix(".json.tmp")
-            with open(tmp_path, "w") as f:
-                json.dump(data, f, indent=2)
-            tmp_path.replace(self._stats_path)
+            replace_file(self._stats_path, json.dumps(data, indent=2).encode("utf-8"))
         except OSError as e:
             logger.warning("Failed to save all-time stats to %s: %s", self._stats_path, e)
 
@@ -355,8 +381,14 @@ class ServerMetrics:
             self._per_model.clear()
 
     def clear_alltime_metrics(self) -> None:
-        """Clear all-time metrics and delete the persisted file. Thread-safe."""
+        """Delete the persisted file and clear all-time metrics. Thread-safe.
+
+        Raises OSError and keeps the metrics if the file cannot be deleted.
+        """
         with self._lock:
+            if self._stats_path:
+                self._stats_path.unlink(missing_ok=True)
+                self._stats_unread = False
             self._alltime_prompt_tokens = 0
             self._alltime_completion_tokens = 0
             self._alltime_cached_tokens = 0
@@ -364,13 +396,6 @@ class ServerMetrics:
             self._alltime_prefill_duration = 0.0
             self._alltime_generation_duration = 0.0
             self._alltime_per_model.clear()
-        if self._stats_path and self._stats_path.exists():
-            try:
-                self._stats_path.unlink()
-            except OSError as e:
-                logger.warning(
-                    "Failed to delete stats file %s: %s", self._stats_path, e
-                )
 
 
 # Global singleton

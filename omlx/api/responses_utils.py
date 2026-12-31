@@ -729,8 +729,15 @@ class ResponseStore:
         self._max_size = max_size
         self._state_dir = Path(state_dir).expanduser().resolve() if state_dir else None
         if self._state_dir:
-            self._state_dir.mkdir(parents=True, exist_ok=True)
-            self._load_persisted_records()
+            try:
+                self._state_dir.mkdir(parents=True, exist_ok=True)
+                self._load_persisted_records()
+            except OSError as exc:
+                logger.warning(
+                    "Cannot use %s, stored responses stay in memory: %s",
+                    self._state_dir,
+                    exc,
+                )
 
     @property
     def state_dir(self) -> Optional[Path]:
@@ -861,14 +868,17 @@ class ResponseStore:
                 response_id = raw.get("response_id") or raw.get(
                     "public_response", {}
                 ).get("id")
-                if not response_id:
+                if not response_id or not isinstance(response_id, str):
                     raise ValueError("missing response_id")
-                loaded.append(self._normalize_record(response_id, raw))
-            except (OSError, ValueError, json.JSONDecodeError) as exc:
+                record = self._normalize_record(response_id, raw)
+                if not isinstance(record["created_at"] or 0, (int, float)):
+                    raise ValueError("created_at is not a number")
+                loaded.append(record)
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
                 logger.warning("Skipping corrupt response state file %s: %s", path, exc)
 
         loaded.sort(
-            key=lambda record: (record.get("created_at", 0), record["response_id"])
+            key=lambda record: (record["created_at"] or 0, record["response_id"])
         )
         for record in loaded:
             self._store[record["response_id"]] = record

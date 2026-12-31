@@ -124,7 +124,7 @@ class StrategyBenchmarkStore:
         self.load_error: str | None = None
         try:
             self._load()
-        except ValueError as exc:
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
             self.load_error = str(exc)
 
     def _load(self) -> None:

@@ -1501,6 +1501,26 @@ class TestServeCommandFunctions:
         file_logging.assert_not_called()
         assert list((tmp_path / "logs").iterdir()) == []
 
+    def test_serve_starts_when_the_log_file_cannot_be_opened(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        with self._reserve_port() as listener:
+            host, port = listener.getsockname()
+        settings = self._make_settings(tmp_path, host=host, port=port)
+        reached = MagicMock(side_effect=SystemExit)
+        settings.get_effective_model_dirs = reached
+        settings.ensure_directories = lambda: None
+        (tmp_path / "logs").write_text("not a folder")
+        args = self._make_serve_args(tmp_path, host=host, port=port)
+        monkeypatch.setattr("omlx.settings.init_settings", lambda **kwargs: settings)
+        monkeypatch.setattr("faulthandler.enable", lambda *args, **kwargs: None)
+
+        with pytest.raises(SystemExit):
+            serve_command(args)
+
+        reached.assert_called()
+        assert "logs are not saved in this run" in capsys.readouterr().out
+
     def test_serve_logs_cli_flags_saved_to_settings(
         self, tmp_path, monkeypatch, caplog
     ):
