@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for failed saves and unreadable content in the model settings files."""
 
+import errno
 import json
+import os
 
 import pytest
 from fastapi import FastAPI
@@ -10,6 +12,7 @@ from fastapi.testclient import TestClient
 from omlx import server
 from omlx.admin import routes as admin_routes
 from omlx.model_settings import ModelSettings, ModelSettingsManager
+from omlx.utils import json_store
 from tests.test_admin_profiles_api import client  # noqa: F401
 
 
@@ -121,6 +124,90 @@ def test_a_failed_save_changes_nothing(tmp_path, lock, change):
 
     assert state(manager) == before
     assert state(ModelSettingsManager(tmp_path)) == before
+
+
+def test_a_full_disk_changes_no_file(tmp_path, monkeypatch):
+    manager = ModelSettingsManager(tmp_path)
+    _add_profile(manager)
+    manager.apply_profile("a", "fast")
+    files = (manager.profiles_file, manager.settings_file)
+    before = [file.read_bytes() for file in files]
+    write = json_store._write_temporary
+    space = 3
+
+    def fill_disk(path, content, temporaries):
+        nonlocal space
+        if not space:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        space -= 1
+        return write(path, content, temporaries)
+
+    monkeypatch.setattr(json_store, "_write_temporary", fill_disk)
+    with pytest.raises(OSError, match="No space left"):
+        manager.update_profile("a", "fast", new_name="new")
+
+    assert [file.read_bytes() for file in files] == before
+    assert manager.get_profile("a", "fast")
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_the_log_names_a_file_that_cannot_be_restored(tmp_path, monkeypatch, caplog):
+    manager = ModelSettingsManager(tmp_path)
+    _add_profile(manager)
+    manager.apply_profile("a", "fast")
+    replace = os.replace
+    written = []
+
+    def fail(source, target):
+        if target == manager.settings_file:
+            raise OSError("first error")
+        if target in written:
+            raise OSError("restore error")
+        written.append(target)
+        replace(source, target)
+
+    monkeypatch.setattr("omlx.utils.json_store.os.replace", fail)
+    with pytest.raises(OSError, match="first error"):
+        manager.update_profile("a", "fast", new_name="new")
+    assert f"Could not restore {manager.profiles_file}" in caplog.text
+
+
+def test_two_managers_keep_the_changes_of_each_other(tmp_path):
+    first, second = ModelSettingsManager(tmp_path), ModelSettingsManager(tmp_path)
+    first.set_settings("a", ModelSettings(top_k=1))
+    second.set_settings("b", ModelSettings(top_k=2))
+    first.save_template("t", "T", None, {})
+    second.save_template("u", "U", None, {})
+
+    restarted = ModelSettingsManager(tmp_path)
+    assert set(restarted.get_all_settings()) == {"a", "b"}
+    assert {t["name"] for t in restarted.list_templates()} == {"t", "u"}
+
+
+def test_a_returned_record_is_a_copy(tmp_path):
+    manager = ModelSettingsManager(tmp_path)
+    manager.set_settings("a", ModelSettings(chat_template_kwargs={"x": 1}))
+    _add_profile(manager)
+    manager.save_template("t", "T", None, {"temperature": 0.1})
+
+    manager.get_settings("a").chat_template_kwargs["x"] = 2
+    manager.get_profile("a", "fast")["settings"]["temperature"] = 2
+    manager.list_profiles("a")[0]["settings"]["temperature"] = 2
+    manager.get_template("t")["settings"]["temperature"] = 2
+    manager.list_templates()[0]["settings"]["temperature"] = 2
+
+    assert manager.get_settings("a").chat_template_kwargs == {"x": 1}
+    assert manager.get_profile("a", "fast")["settings"] == {"temperature": 0.1}
+    assert manager.get_template("t")["settings"] == {"temperature": 0.1}
+
+
+def test_two_damaged_files_in_one_second_keep_two_copies(tmp_path):
+    manager = ModelSettingsManager(tmp_path)
+    for content in ("{one", "{two"):
+        manager.settings_file.write_text(content)
+        manager.set_settings("a", ModelSettings())
+    backups = tmp_path.glob("model_settings.json.corrupt-*")
+    assert sorted(backup.read_text() for backup in backups) == ["{one", "{two"]
 
 
 def test_a_failed_migration_keeps_the_profiles(tmp_path, lock):

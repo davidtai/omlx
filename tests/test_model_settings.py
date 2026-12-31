@@ -591,11 +591,11 @@ class TestModelSettingsManager:
         manager.set_settings("second", ModelSettings(temperature=0.3))
         before = manager.get_all_settings()
 
-        def fail_write(path, content):
+        def fail_write(*args):
             raise OSError("disk full")
 
         with monkeypatch.context() as patch:
-            patch.setattr("omlx.utils.json_store.replace_file", fail_write)
+            patch.setattr("omlx.utils.json_store._write_temporary", fail_write)
             with pytest.raises(OSError, match="disk full"):
                 manager.set_settings("second", ModelSettings(is_default=True))
 

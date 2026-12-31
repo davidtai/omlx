@@ -7,7 +7,6 @@ flags, and metadata.
 
 import copy
 import hashlib
-import json
 import logging
 import threading
 from dataclasses import dataclass, field, fields
@@ -545,6 +544,51 @@ _TEMPLATE_STORE = _Store(
 )
 
 
+def _detach_missing_references(
+    settings: dict, profiles: dict, templates: dict
+) -> tuple[int, int]:
+    """Clear references to missing templates and profiles in the three documents.
+
+    Returns how many of each were cleared. Raises ValueError for a document of
+    a newer version or with records of another shape.
+    """
+    for data, store in (
+        (settings, _MODEL_STORE),
+        (profiles, _PROFILE_STORE),
+        (templates, _TEMPLATE_STORE),
+    ):
+        # Older versions load unchanged; only a newer build's format is refused.
+        if data.get("version", 1) > store.version:
+            raise ValueError(f"Unsupported storage format of the {store.key}")
+        records = data.get(store.key, {})
+        if not isinstance(records, dict) or any(
+            not isinstance(record, dict) for record in records.values()
+        ):
+            raise ValueError(f"Invalid records in the {store.key}")
+
+    per_model_profiles = profiles.get("profiles", {})
+    known_templates = templates.get("templates", {})
+    detached = cleared = 0
+    for per_model in per_model_profiles.values():
+        for profile in per_model.values():
+            if not isinstance(profile, dict):
+                raise ValueError("Invalid model profile record")
+            source = profile.get("source_template")
+            if source is not None and source not in known_templates:
+                profile["source_template"] = None
+                detached += 1
+    for model_id, record in settings.get("models", {}).items():
+        active = record.get("active_profile_name")
+        if active is not None and active not in per_model_profiles.get(model_id, {}):
+            record["active_profile_name"] = None
+            cleared += 1
+    return detached, cleared
+
+
+def _copy_settings(settings: "ModelSettings") -> "ModelSettings":
+    return ModelSettings.from_dict(copy.deepcopy(settings.to_dict()))
+
+
 class SettingsSaveError(OSError):
     """Model settings, profiles or templates could not be saved; nothing changed."""
 
@@ -1068,93 +1112,26 @@ class ModelSettingsManager:
 
     def _repair_profile_references(self) -> None:
         """Detach missing references without changing saved settings or IDs."""
-        originals = {}
-        documents = {}
+        paths = [self.settings_file, self.profiles_file, self.templates_file]
         try:
-            for path, key, version in (
-                (self.settings_file, "models", SETTINGS_VERSION),
-                (self.profiles_file, "profiles", PROFILES_VERSION),
-                (self.templates_file, "templates", TEMPLATES_VERSION),
-            ):
-                if path.exists():
-                    originals[path] = path.read_bytes()
-                    document = json.loads(originals[path])
-                else:
-                    document = {"version": version, key: {}}
-                # Older versions load unchanged; only a newer build's format is skipped.
-                if (
-                    not isinstance(document, dict)
-                    or document.get("version", 1) > version
-                ):
-                    raise ValueError(f"Unsupported profile storage format: {path.name}")
-                records = document.get(key, {})
-                if not isinstance(records, dict) or any(
-                    not isinstance(record, dict) for record in records.values()
-                ):
-                    raise ValueError(f"Invalid profile records: {path.name}")
-                documents[path] = document
-
-            profiles = documents[self.profiles_file].get("profiles", {})
-            templates = documents[self.templates_file].get("templates", {})
-            settings = documents[self.settings_file].get("models", {})
-            detached = cleared = 0
-            for model_profiles in profiles.values():
-                for profile in model_profiles.values():
-                    if not isinstance(profile, dict):
-                        raise ValueError("Invalid model profile record")
-                    source = profile.get("source_template")
-                    if source is not None and source not in templates:
-                        profile["source_template"] = None
-                        detached += 1
-            for model_id, model_settings in settings.items():
-                active = model_settings.get("active_profile_name")
-                if active is not None and active not in profiles.get(model_id, {}):
-                    model_settings["active_profile_name"] = None
-                    cleared += 1
+            documents = [read_json_object(path) for path in paths]
+            if not any(_detach_missing_references(*documents)):
+                return
         except (OSError, ValueError, TypeError) as error:
             logger.warning("Skipped profile reference repair: %s", error)
             return
 
-        changed = []
-        if detached:
-            changed.append(self.profiles_file)
-        if cleared:
-            changed.append(self.settings_file)
-        if not changed:
-            return
-
-        digest = hashlib.sha256()
-        for path, content in originals.items():
-            digest.update(path.name.encode("utf-8") + b"\0")
-            digest.update(len(content).to_bytes(8, "big"))
-            digest.update(content)
-        backup = self.base_path / f"profile-reference-backup-{digest.hexdigest()}"
-        written = []
+        backup = None
         try:
-            backup.mkdir(exist_ok=True)
-            for path, content in originals.items():
-                target = backup / path.name
-                if not target.exists():
-                    self._write_profile_repair(target, content)
-                if target.read_bytes() != content:
-                    raise OSError(f"Profile backup does not match original: {target}")
-            for path in changed:
-                content = json.dumps(
-                    documents[path], indent=2, ensure_ascii=False
-                ).encode("utf-8")
-                self._write_profile_repair(path, content)
-                written.append(path)
-        except OSError:
-            try:
-                for path in written:
-                    self._write_profile_repair(path, originals[path])
-            except OSError:
-                logger.exception(
-                    "Profile reference repair rollback failed; recover originals from %s",
-                    backup,
-                )
-                raise
-            logger.exception("Profile reference repair failed; original files retained")
+            with edit_json_files(paths, ensure_ascii=False) as documents:
+                backup = self._back_up([path for path in paths if path.exists()])
+                detached, cleared = _detach_missing_references(*documents)
+        except (OSError, ValueError, TypeError):
+            logger.exception(
+                "Profile reference repair failed; the next start tries again. "
+                "Backup of the original files: %s",
+                backup,
+            )
             return
         logger.info(
             "Repaired profile references: %d detached copies, %d cleared active references; backup: %s",
@@ -1163,10 +1140,23 @@ class ModelSettingsManager:
             backup,
         )
 
-    @staticmethod
-    def _write_profile_repair(path: Path, content: bytes) -> None:
-        """Replace one raw document atomically, including when rolling back."""
-        replace_file(path, content)
+    def _back_up(self, paths: list[Path]) -> Path:
+        """Copy the files to a folder that is named after their content."""
+        contents = {path.name: path.read_bytes() for path in paths}
+        digest = hashlib.sha256()
+        for name, content in contents.items():
+            digest.update(name.encode("utf-8") + b"\0")
+            digest.update(len(content).to_bytes(8, "big"))
+            digest.update(content)
+        backup = self.base_path / f"profile-reference-backup-{digest.hexdigest()}"
+        backup.mkdir(exist_ok=True)
+        for name, content in contents.items():
+            target = backup / name
+            if not target.exists():
+                replace_file(target, content)
+            if target.read_bytes() != content:
+                raise OSError(f"Profile backup does not match original: {target}")
+        return backup
 
     @staticmethod
     def _read_store(path: Path, store: _Store) -> tuple[dict, bool]:
@@ -1291,7 +1281,7 @@ class ModelSettingsManager:
             if model_id in self._settings:
                 # Return a copy to prevent external modification
                 settings = self._settings[model_id]
-                return ModelSettings.from_dict(settings.to_dict())
+                return _copy_settings(settings)
 
             return ModelSettings()
 
@@ -1380,7 +1370,7 @@ class ModelSettingsManager:
         """
         with self._lock:
             updated = self._settings.copy()
-            updated[model_id] = ModelSettings.from_dict(settings.to_dict())
+            updated[model_id] = _copy_settings(settings)
             if settings.is_default:
                 for mid, current in self._settings.items():
                     if mid != model_id and current.is_default:
@@ -1461,7 +1451,7 @@ class ModelSettingsManager:
         """
         with self._lock:
             return {
-                model_id: ModelSettings.from_dict(settings.to_dict())
+                model_id: _copy_settings(settings)
                 for model_id, settings in self._settings.items()
             }
 
@@ -1733,7 +1723,7 @@ class ModelSettingsManager:
                 for profile in profiles.values():
                     if not profile.get("expose_as_model"):
                         continue
-                    item = dict(profile)
+                    item = copy.deepcopy(profile)
                     item["model_id"] = self._display_profile_model_id_locked(
                         base_model_id, profile
                     )
@@ -1764,7 +1754,7 @@ class ModelSettingsManager:
             per_model = self._profiles.get(model_id, {})
             return [
                 {
-                    **p,
+                    **copy.deepcopy(p),
                     "model_id": self._display_profile_model_id_locked(model_id, p),
                     "has_engine_fields": self._has_engine_fields(p),
                 }
@@ -1773,7 +1763,7 @@ class ModelSettingsManager:
 
     def get_profile(self, model_id: str, name: str) -> Optional[dict]:
         with self._lock:
-            return dict(self._profiles.get(model_id, {}).get(name, {})) or None
+            return copy.deepcopy(self._profiles.get(model_id, {}).get(name)) or None
 
     def save_profile(
         self,
@@ -1834,7 +1824,7 @@ class ModelSettingsManager:
                     else None
                 ),
             )
-            return dict(profile_record)
+            return copy.deepcopy(profile_record)
 
     def update_profile(
         self,
@@ -1915,7 +1905,7 @@ class ModelSettingsManager:
                     else None
                 ),
             )
-            return dict(profile)
+            return copy.deepcopy(profile)
 
     def _with_active_profile(
         self, model_id: str, old_name: str, new_name: str | None
@@ -1962,7 +1952,7 @@ class ModelSettingsManager:
                 model_id, name, profile_settings, settings_sanitizer
             )
             self._commit(settings={**self._settings, model_id: new_settings})
-            return ModelSettings.from_dict(new_settings.to_dict())
+            return _copy_settings(new_settings)
 
     def _applied_profile_settings_locked(
         self,
@@ -2058,7 +2048,7 @@ class ModelSettingsManager:
                 ),
                 settings={**self._settings, model_id: applied},
             )
-            return ModelSettings.from_dict(applied.to_dict())
+            return _copy_settings(applied)
 
     # ==================== Templates ====================
 
@@ -2123,12 +2113,11 @@ class ModelSettingsManager:
         # user templates do so via the preset bundle, not an `is_builtin`
         # flag on this response.
         with self._lock:
-            return [dict(t) for t in self._templates.values()]
+            return copy.deepcopy(list(self._templates.values()))
 
     def get_template(self, name: str) -> Optional[dict]:
         with self._lock:
-            u = self._templates.get(name)
-            return dict(u) if u is not None else None
+            return copy.deepcopy(self._templates.get(name))
 
     def save_template(
         self,
@@ -2144,7 +2133,7 @@ class ModelSettingsManager:
             self._commit(
                 templates=self._with_template(name, display_name, description, settings)
             )
-            return dict(self._templates[name])
+            return copy.deepcopy(self._templates[name])
 
     def update_template(
         self,
@@ -2179,7 +2168,7 @@ class ModelSettingsManager:
                 del templates[name]
                 profiles = self._profiles_with_source(name, target)
             self._commit(templates=templates, profiles=profiles)
-            return dict(template)
+            return copy.deepcopy(template)
 
     def delete_template(self, name: str) -> bool:
         with self._lock:
