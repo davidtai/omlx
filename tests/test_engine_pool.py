@@ -5545,6 +5545,71 @@ class TestEnginePoolInUseLease:
         await asyncio.wait_for(pending, timeout=1)
 
     @pytest.mark.asyncio
+    async def test_unload_wait_returns_after_the_lease_ends(self):
+        pool = _make_pool(ceiling=0)
+        entry = self._loaded_entry("leased")
+        entry.in_use = 1
+        pool._entries = {"leased": entry}
+
+        async def unload(model_id):
+            assert entry.in_use == 0
+            entry.engine = None
+
+        pool._unload_engine = AsyncMock(side_effect=unload)
+        request = asyncio.create_task(
+            pool.request_unload("leased", abort_active=False, wait_s=5)
+        )
+        await asyncio.sleep(0.15)
+        assert not request.done()
+
+        # Raises when the waiting call still holds the pool lock.
+        await asyncio.wait_for(pool.release_engine("leased"), timeout=1)
+
+        assert await asyncio.wait_for(request, timeout=1) is True
+        pool._unload_engine.assert_awaited_once_with("leased")
+
+    @pytest.mark.asyncio
+    async def test_unload_stays_queued_when_the_wait_is_over(self):
+        pool = _make_pool(ceiling=0)
+        entry = self._loaded_entry("leased")
+        entry.in_use = 1
+        pool._entries = {"leased": entry}
+        pool._unload_engine = AsyncMock()
+
+        unloaded = await pool.request_unload("leased", abort_active=False, wait_s=0.05)
+
+        assert unloaded is False
+        pool._unload_engine.assert_not_awaited()
+        teardown = pool._pending_unload_tasks["leased"]
+        assert not teardown.done()
+        await pool.release_engine("leased")
+        await asyncio.wait_for(teardown, timeout=1)
+        pool._unload_engine.assert_awaited_once_with("leased")
+
+    @pytest.mark.asyncio
+    async def test_unload_aborts_a_request_that_starts_after_the_first_abort(self):
+        pool = _make_pool(ceiling=0)
+        entry = self._loaded_entry("leased")
+        entry.in_use = 1
+        running = set()
+
+        async def abort_all(**_):
+            if running:
+                running.clear()
+                entry.in_use = 0
+
+        entry.engine.has_active_requests.side_effect = lambda: bool(running)
+        entry.engine.abort_all_requests = AsyncMock(side_effect=abort_all)
+        pool._entries = {"leased": entry}
+        pool._unload_engine = AsyncMock()
+
+        assert await pool.request_unload("leased") is False
+        running.add("late")
+
+        await asyncio.wait_for(pool._pending_unload_tasks["leased"], timeout=1)
+        pool._unload_engine.assert_awaited_once_with("leased")
+
+    @pytest.mark.asyncio
     async def test_pending_unload_skips_teardown_already_in_progress(self):
         """A direct unload that already started satisfies the pending marker."""
         pool = _make_pool(ceiling=0)

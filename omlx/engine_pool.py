@@ -2938,6 +2938,10 @@ class EnginePool:
                     return
                 if await self._unload_pending_if_idle_locked(model_id):
                     return
+                if entry.abort_requested:
+                    # A request that held a lease before the first abort can
+                    # enter the scheduler after it.
+                    await self._abort_requests_for_unload(entry, model_id)
             await asyncio.sleep(0.1)
 
     async def request_unload(
@@ -2946,6 +2950,7 @@ class EnginePool:
         *,
         reason: str = "manual unload",
         abort_active: bool = True,
+        wait_s: float = 0.0,
     ) -> bool:
         """Unload now when idle, otherwise abort and unload after quiescence.
 
@@ -2953,6 +2958,8 @@ class EnginePool:
         False when teardown was queued. New acquisitions are rejected while the
         pending marker is installed, so the engine can drain deterministically.
         With ``abort_active=False`` in-flight work and leases finish first.
+        ``wait_s`` bounds how long the call waits for a queued teardown, which
+        stays queued when the time is over.
         """
         async with self._lock:
             entry = self._entries.get(model_id)
@@ -2983,7 +2990,13 @@ class EnginePool:
                 "Queued unload for model '%s' until active scheduler work drains",
                 model_id,
             )
+            teardown = self._pending_unload_tasks[model_id]
+
+        if wait_s <= 0:
             return False
+        await asyncio.wait({teardown}, timeout=wait_s)
+        entry = self._entries.get(model_id)
+        return entry is None or entry.engine is None
 
     async def _abort_requests_for_unload(
         self, entry: EngineEntry, model_id: str
