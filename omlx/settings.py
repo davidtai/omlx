@@ -22,17 +22,19 @@ Usage:
 from __future__ import annotations
 
 import errno
-import json
 import logging
 import math
 import os
 import shutil
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from .config import parse_size
+from .utils.json_store import edit_json, file_lock, read_json_object
+from .utils.network import is_valid_bind_host, network_auth_error
 from .utils.tls import normalize_tls_path, tls_config_error
 
 if TYPE_CHECKING:
@@ -1199,6 +1201,26 @@ class IntegrationSettings:
         )
 
 
+_SECTIONS = {
+    "server": ServerSettings,
+    "model": ModelSettings,
+    "memory": MemorySettings,
+    "scheduler": SchedulerSettings,
+    "cache": CacheSettings,
+    "auth": AuthSettings,
+    "mcp": MCPSettings,
+    "huggingface": HuggingFaceSettings,
+    "modelscope": ModelScopeSettings,
+    "network": NetworkSettings,
+    "tls": TLSSettings,
+    "sampling": SamplingSettings,
+    "logging": LoggingSettings,
+    "claude_code": ClaudeCodeSettings,
+    "integrations": IntegrationSettings,
+    "ui": UISettings,
+    "usage": UsageSettings,
+    "idle_timeout": ModelIdleTimeoutSettings,
+}
 _CREDENTIAL_SECTIONS = frozenset({"auth", "network", "huggingface", "modelscope"})
 
 
@@ -1260,6 +1282,8 @@ class GlobalSettings:
         cls,
         base_path: str | Path | None = None,
         cli_args: Any | None = None,
+        *,
+        move_corrupt: bool = False,
     ) -> GlobalSettings:
         """
         Load settings with priority hierarchy: CLI > env > file > defaults.
@@ -1269,6 +1293,8 @@ class GlobalSettings:
                 OMLX_BASE_PATH env var, the macOS app's bootstrap file,
                 then ~/.omlx).
             cli_args: Argparse namespace with CLI arguments.
+            move_corrupt: Rename a settings file that is not valid. Only the
+                server start does this.
 
         Returns:
             Loaded GlobalSettings instance.
@@ -1285,7 +1311,7 @@ class GlobalSettings:
         # Load from file if exists
         settings_file = resolved_base / "settings.json"
         if settings_file.exists():
-            settings._load_from_file(settings_file)
+            settings._load_from_file(settings_file, move_corrupt=move_corrupt)
             logger.debug(f"Loaded settings from {settings_file}")
 
         # Apply environment variable overrides
@@ -1297,86 +1323,65 @@ class GlobalSettings:
 
         return settings
 
-    def _load_from_file(self, path: Path) -> None:
+    def _load_from_file(self, path: Path, *, move_corrupt: bool) -> None:
         """
         Load settings from a JSON file.
 
         Args:
             path: Path to the settings JSON file.
+            move_corrupt: Rename a file that is not valid.
         """
         try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-
-            # Check version for future migrations
-            version = data.get("version", "1.0")
-            if version != SETTINGS_VERSION:
-                logger.info(
-                    f"Settings file version {version} differs from "
-                    f"current {SETTINGS_VERSION}, migrating..."
-                )
-
-            # Load each section
-            if "server" in data:
-                self.server = ServerSettings.from_dict(data["server"])
-            if "model" in data:
-                self.model = ModelSettings.from_dict(data["model"])
-            if "memory" in data:
-                self.memory = MemorySettings.from_dict(data["memory"])
-            if "scheduler" in data:
-                self.scheduler = SchedulerSettings.from_dict(data["scheduler"])
-            if "cache" in data:
-                self.cache = CacheSettings.from_dict(data["cache"])
-            if "auth" in data:
-                self.auth = AuthSettings.from_dict(data["auth"])
-            if "mcp" in data:
-                self.mcp = MCPSettings.from_dict(data["mcp"])
-            if "huggingface" in data:
-                self.huggingface = HuggingFaceSettings.from_dict(data["huggingface"])
-            if "modelscope" in data:
-                self.modelscope = ModelScopeSettings.from_dict(data["modelscope"])
-            if "network" in data:
-                self.network = NetworkSettings.from_dict(data["network"])
-            if "tls" in data:
-                self.tls = TLSSettings.from_dict(data["tls"])
-            if "sampling" in data:
-                self.sampling = SamplingSettings.from_dict(data["sampling"])
-            if "logging" in data:
-                self.logging = LoggingSettings.from_dict(data["logging"])
-            if "claude_code" in data:
-                self.claude_code = ClaudeCodeSettings.from_dict(data["claude_code"])
-            if "integrations" in data:
-                self.integrations = IntegrationSettings.from_dict(data["integrations"])
-            if "ui" in data:
-                self.ui = UISettings.from_dict(data["ui"])
-            if "usage" in data:
-                self.usage = UsageSettings.from_dict(data["usage"])
-            if "idle_timeout" in data:
-                self.idle_timeout = ModelIdleTimeoutSettings.from_dict(
-                    data["idle_timeout"]
-                )
-
-        except json.JSONDecodeError as e:
-            # A corrupt settings file silently reverting the server to
-            # defaults is security-relevant (auth.api_key lives here), so
-            # preserve the evidence and be loud instead of a debug-level shrug.
-            backup = path.with_name(
-                f"{path.name}.corrupt-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-            )
-            try:
-                os.replace(path, backup)
-                logger.error(
-                    f"Settings file {path} is corrupt ({e}); moved it to "
-                    f"{backup} and continuing with defaults. Restore it or "
-                    "reconfigure, otherwise API-key auth may be disabled."
-                )
-            except OSError:
-                logger.error(
-                    f"Settings file {path} is corrupt ({e}) and could not be "
-                    "moved aside; continuing with defaults."
-                )
+            data = read_json_object(path)
+        except ValueError as e:
+            if not move_corrupt:
+                logger.error(f"{e}; continuing with defaults.")
+                return
+            data = self._move_corrupt_file(path)
         except OSError as e:
             logger.warning(f"Failed to read settings file {path}: {e}")
+            return
+
+        # Check version for future migrations
+        version = data.get("version", "1.0")
+        if version != SETTINGS_VERSION:
+            logger.info(
+                f"Settings file version {version} differs from "
+                f"current {SETTINGS_VERSION}, migrating..."
+            )
+        self._load_sections(data)
+
+    @staticmethod
+    def _move_corrupt_file(path: Path) -> dict[str, Any]:
+        """Rename a corrupt file, or return its content if it was repaired meanwhile."""
+        # A corrupt settings file silently reverting the server to
+        # defaults is security-relevant (auth.api_key lives here), so
+        # preserve the evidence and be loud instead of a debug-level shrug.
+        backup = path.with_name(
+            f"{path.name}.corrupt-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        )
+        try:
+            with file_lock(path):
+                try:
+                    return read_json_object(path)
+                except ValueError as e:
+                    os.replace(path, backup)
+                    logger.error(
+                        f"{e}; moved it to {backup} and continuing with defaults. "
+                        "Restore it or reconfigure, otherwise API-key auth may be "
+                        "disabled."
+                    )
+        except OSError as e:
+            logger.error(
+                f"Settings file {path} is corrupt and could not be moved aside "
+                f"({e}); continuing with defaults."
+            )
+        return {}
+
+    def _load_sections(self, data: dict[str, Any]) -> None:
+        for name, section in _SECTIONS.items():
+            if name in data:
+                setattr(self, name, section.from_dict(data[name]))
 
     def _apply_env_overrides(self) -> None:
         """Apply OMLX_* environment variable overrides."""
@@ -1726,93 +1731,77 @@ class GlobalSettings:
 
         return effective
 
-    def save(self) -> None:
-        """Save current settings to the settings file."""
-        self.ensure_directories()
+    def update(self, changes: dict[str, Any]) -> None:
+        """Save the named ``"section.field"`` values, then apply them here."""
 
-        data = {
-            "version": SETTINGS_VERSION,
-            "server": self.server.to_dict(),
-            "model": self.model.to_dict(),
-            "memory": self.memory.to_dict(),
-            "scheduler": self.scheduler.to_dict(),
-            "cache": self.cache.to_dict(),
-            "auth": self.auth.to_dict(),
-            "mcp": self.mcp.to_dict(),
-            "huggingface": self.huggingface.to_dict(),
-            "modelscope": self.modelscope.to_dict(),
-            "network": self.network.to_dict(),
-            "tls": self.tls.to_dict(),
-            "sampling": self.sampling.to_dict(),
-            "logging": self.logging.to_dict(),
-            "claude_code": self.claude_code.to_dict(),
-            "integrations": self.integrations.to_dict(),
-            "ui": self.ui.to_dict(),
-            "usage": self.usage.to_dict(),
-            "idle_timeout": self.idle_timeout.to_dict(),
+        def apply(settings: GlobalSettings) -> None:
+            for name, value in changes.items():
+                section, field_name = name.split(".")
+                setattr(getattr(settings, section), field_name, value)
+
+        self._edit_file(apply)
+        apply(self)
+
+    def changes_since(self, before: GlobalSettings) -> dict[str, Any]:
+        """Return the values that differ from ``before``, named as for ``update``."""
+        return {
+            f"{section}.{item.name}": value
+            for section in _SECTIONS
+            for item in fields(getattr(self, section))
+            if (value := getattr(getattr(self, section), item.name))
+            != getattr(getattr(before, section), item.name)
         }
-
-        self._save_data(data)
 
     def ensure_inference_auth_setting(self) -> None:
         """Add the opt-in default without persisting runtime overrides."""
-        path = self.base_path / "settings.json"
-        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        auth = data.setdefault("auth", {})
-        if "allow_unauthenticated_inference" in auth:
-            return
-        auth["allow_unauthenticated_inference"] = False
-        self.base_path.mkdir(parents=True, exist_ok=True)
-        self._save_data(data)
-
-    def save_setting(
-        self, section: str, key: str, value: bool | int | float | str | None
-    ) -> None:
-        """Set and persist one saved value without persisting runtime overrides."""
-        setattr(getattr(self, section), key, value)
-        path = self.base_path / "settings.json"
-        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        data.setdefault(section, {})[key] = value
-        self._save_data(data)
-
-    def _save_data(self, data: dict[str, Any]) -> None:
-        settings_file = self.base_path / "settings.json"
-        # Write to a temp file and rename so a crash or a concurrent
-        # writer can never leave a torn settings.json (same pattern as
-        # ModelSettingsManager._save). The rename also carries the temp
-        # file's 0o600 mode onto the destination. The temp name embeds the
-        # pid: with a shared name, two processes saving at once interleave
-        # inside the same temp file and the rename publishes the mix.
-        temp_file = settings_file.with_name(
-            f"{settings_file.name}.{os.getpid()}.tmp"
-        )
-        try:
-            with os.fdopen(
-                os.open(temp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
-                "w",
-                encoding="utf-8",
-            ) as f:
-                json.dump(data, f, indent=2)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(temp_file, settings_file)
-            logger.info(f"Saved settings to {settings_file}")
-        except OSError as e:
-            logger.error(f"Failed to save settings to {settings_file}: {e}")
-            temp_file.unlink(missing_ok=True)
-            raise
+        with edit_json(self.base_path / "settings.json") as data:
+            data.setdefault("auth", {}).setdefault(
+                "allow_unauthenticated_inference", False
+            )
 
     def save_cli_overrides(self, args: Any) -> list[str]:
-        """Persist explicit non-secret CLI configuration without freezing env state."""
-        persisted = type(self)(base_path=self.base_path)
-        settings_file = self.base_path / "settings.json"
-        if settings_file.exists():
-            persisted._load_from_file(settings_file)
-        before = persisted.to_dict()
-        persisted._apply_cli_overrides(args, include_api_key=False)
-        changes = _describe_setting_changes(before, persisted.to_dict())
-        persisted.save()
-        return changes
+        """Save the CLI configuration, except the API key and an address that needs it."""
+
+        def apply(saved: GlobalSettings) -> None:
+            saved_host = saved.server.host
+            saved._apply_cli_overrides(args, include_api_key=False)
+            if saved.server.host != saved_host and network_auth_error(
+                saved.server.host,
+                saved.auth.api_key,
+                saved.auth.skip_api_key_verification,
+            ):
+                logger.warning(
+                    "The server address %s applies to this run only, because no "
+                    "API key is saved. Save an API key at /admin, then the address.",
+                    saved.server.host,
+                )
+                saved.server.host = saved_host
+
+        return self._edit_file(apply)
+
+    def _edit_file(self, apply: Callable[[GlobalSettings], None]) -> list[str]:
+        """Apply a change to the saved settings and write only what it changed."""
+        with edit_json(self.base_path / "settings.json") as data:
+            saved = type(self)(base_path=self.base_path)
+            saved._load_sections(data)
+            before = saved.to_dict()
+            apply(saved)
+            after = saved.to_dict()
+            for section in _SECTIONS:
+                changed = {
+                    key: value
+                    for key, value in after[section].items()
+                    if value != before[section][key]
+                }
+                if "gdn_ssd_split_enabled" in changed:
+                    # Without the mode, the switch alone reads as a fixed choice.
+                    changed["gdn_snapshot_storage"] = after[section][
+                        "gdn_snapshot_storage"
+                    ]
+                if changed:
+                    data.setdefault("version", SETTINGS_VERSION)
+                    data.setdefault(section, {}).update(changed)
+        return _describe_setting_changes(before, after)
 
     def ensure_directories(self) -> None:
         """Create necessary directories if they don't exist."""
@@ -1889,8 +1878,6 @@ class GlobalSettings:
             errors.append(f"Invalid TLS port: {self.tls.port} (must be 1-65535)")
         elif self.tls.enabled and self.tls.port == self.server.port:
             errors.append("TLS port must differ from the local HTTP port")
-
-        from .utils.network import is_valid_bind_host, network_auth_error
 
         host_parts = (
             [
@@ -2279,7 +2266,9 @@ def init_settings(
         The initialized GlobalSettings instance.
     """
     global _global_settings
-    _global_settings = GlobalSettings.load(base_path=base_path, cli_args=cli_args)
+    _global_settings = GlobalSettings.load(
+        base_path=base_path, cli_args=cli_args, move_corrupt=True
+    )
     logger.info(f"Initialized settings with base_path: {_global_settings.base_path}")
     return _global_settings
 

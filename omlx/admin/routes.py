@@ -1865,14 +1865,18 @@ _ms_downloader = None
 _oq_manager = None
 _hf_uploader = None
 
-# One save at a time: _save_data writes through a pid-named temp file.
-_settings_save_lock = asyncio.Lock()
+# Held from reading a setting to saving the value that depends on it.
+_settings_lock = asyncio.Lock()
 
 
-async def _save_global_settings_async(global_settings) -> None:
-    """Persist global settings off the event loop, serialized."""
-    async with _settings_save_lock:
-        await asyncio.to_thread(global_settings.save)
+async def _update_settings(global_settings, changes: dict[str, Any]) -> None:
+    """Save the changes off the event loop and answer 500 when that fails."""
+    try:
+        await asyncio.to_thread(global_settings.update, changes)
+    except (OSError, ValueError) as e:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to save settings: {e}"
+        ) from e
 
 
 def set_admin_getters(
@@ -2239,12 +2243,6 @@ async def setup_api_key(
             detail="Initial API key setup is only available over loopback.",
         )
 
-    if global_settings and global_settings.auth.api_key:
-        raise HTTPException(
-            status_code=400,
-            detail="API key is already configured. Use settings to change it.",
-        )
-
     if request.api_key != request.api_key_confirm:
         raise HTTPException(status_code=400, detail="API keys do not match")
 
@@ -2252,13 +2250,14 @@ async def setup_api_key(
     if not is_valid:
         raise HTTPException(status_code=400, detail=error_msg)
 
-    global_settings.auth.api_key = request.api_key
-    _server_state.api_key = request.api_key
-
-    try:
-        await _save_global_settings_async(global_settings)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to save settings: {e}")
+    async with _settings_lock:
+        if global_settings.auth.api_key:
+            raise HTTPException(
+                status_code=400,
+                detail="API key is already configured. Use settings to change it.",
+            )
+        await _update_settings(global_settings, {"auth.api_key": request.api_key})
+        _server_state.api_key = request.api_key
 
     logger.info("API key configured via initial setup")
 
@@ -2387,23 +2386,17 @@ async def create_sub_key(
             status_code=400, detail="Sub key cannot be the same as the main key"
         )
 
-    for sk in global_settings.auth.sub_keys:
-        if sk.key and compare_keys(request.key, sk.key):
-            raise HTTPException(status_code=400, detail="This key already exists")
-
     entry = SubKeyEntry(
         key=request.key,
         name=request.name or "",
         created_at=datetime.now(UTC).isoformat(),
     )
-    global_settings.auth.sub_keys.append(entry)
-
-    try:
-        await _save_global_settings_async(global_settings)
-    except Exception as e:
-        # Rollback
-        global_settings.auth.sub_keys.pop()
-        raise HTTPException(status_code=500, detail=f"Failed to save settings: {e}")
+    async with _settings_lock:
+        sub_keys = global_settings.auth.sub_keys
+        for sk in sub_keys:
+            if sk.key and compare_keys(request.key, sk.key):
+                raise HTTPException(status_code=400, detail="This key already exists")
+        await _update_settings(global_settings, {"auth.sub_keys": [*sub_keys, entry]})
 
     logger.info(f"Sub key created: {request.name or '(unnamed)'}")
     return {"success": True, "sub_key": entry.to_dict()}
@@ -2428,19 +2421,16 @@ async def delete_sub_key(
     if global_settings is None:
         raise HTTPException(status_code=503, detail="Server not initialized")
 
-    # Find and remove the key
-    for i, sk in enumerate(global_settings.auth.sub_keys):
-        if sk.key and compare_keys(request.key, sk.key):
-            removed = global_settings.auth.sub_keys.pop(i)
-            try:
-                await _save_global_settings_async(global_settings)
-            except Exception as e:
-                global_settings.auth.sub_keys.insert(i, removed)
-                raise HTTPException(
-                    status_code=500, detail=f"Failed to save settings: {e}"
+    async with _settings_lock:
+        sub_keys = global_settings.auth.sub_keys
+        for i, sk in enumerate(sub_keys):
+            if sk.key and compare_keys(request.key, sk.key):
+                await _update_settings(
+                    global_settings,
+                    {"auth.sub_keys": sub_keys[:i] + sub_keys[i + 1 :]},
                 )
-            logger.info(f"Sub key deleted: {sk.name or '(unnamed)'}")
-            return {"success": True}
+                logger.info(f"Sub key deleted: {sk.name or '(unnamed)'}")
+                return {"success": True}
 
     raise HTTPException(status_code=404, detail="Sub key not found")
 
@@ -5259,8 +5249,10 @@ async def remove_transformers_runtime(is_admin: bool = Depends(require_admin)):
         global_settings.integrations.transformers_engine_enabled
         and pytorch_version() is None
     ):
-        global_settings.integrations.transformers_engine_enabled = False
-        await _save_global_settings_async(global_settings)
+        async with _settings_lock:
+            await _update_settings(
+                global_settings, {"integrations.transformers_engine_enabled": False}
+            )
     return _transformers_status(global_settings)
 
 
@@ -5316,8 +5308,10 @@ async def remove_latest_transformers(is_admin: bool = Depends(require_admin)):
         global_settings.integrations.latest_transformers_enabled
         and latest.installed() is None
     ):
-        global_settings.integrations.latest_transformers_enabled = False
-        await _save_global_settings_async(global_settings)
+        async with _settings_lock:
+            await _update_settings(
+                global_settings, {"integrations.latest_transformers_enabled": False}
+            )
     return _transformers_status(global_settings)
 
 
@@ -5634,6 +5628,8 @@ async def update_global_settings(
                 "the server first."
             ),
         )
+
+    before = copy.deepcopy(global_settings)
 
     # Track which settings were applied at runtime
     runtime_applied: list[str] = []
@@ -6799,10 +6795,15 @@ async def update_global_settings(
             )
         raise HTTPException(status_code=400, detail=errors)
 
-    # Persist to file
+    # The page sends every field, so only a changed value is a user's choice. A
+    # key counts even if it equals a key from the command line or environment.
+    changes = global_settings.changes_since(before)
+    if request.api_key is not None:
+        changes["auth.api_key"] = request.api_key
     try:
-        await _save_global_settings_async(global_settings)
-    except Exception as e:
+        async with _settings_lock:
+            await asyncio.to_thread(global_settings.update, changes)
+    except (OSError, ValueError) as e:
         if previous_embedding_batch_size is not None:
             global_settings.scheduler.embedding_batch_size = (
                 previous_embedding_batch_size
@@ -6992,11 +6993,10 @@ async def claude_desktop_restore(
     # reality after a direct restore call (not just via the settings PATCH).
     global_settings = _get_global_settings()
     if global_settings is not None and global_settings.claude_code.desktop_enabled:
-        global_settings.claude_code.desktop_enabled = False
-        try:
-            global_settings.save()
-        except Exception as e:
-            logger.warning("Failed to persist desktop_enabled after restore: %s", e)
+        async with _settings_lock:
+            await _update_settings(
+                global_settings, {"claude_code.desktop_enabled": False}
+            )
     return {
         "success": True,
         "configured": bool(desktop.is_configured()),

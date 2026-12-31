@@ -174,11 +174,6 @@ async def test_admin_update_applies_idle_window(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "omlx.server", fake_server)
     monkeypatch.setattr(admin_routes, "_get_global_settings", lambda: settings)
 
-    async def save(_settings):
-        return None
-
-    monkeypatch.setattr(admin_routes, "_save_global_settings_async", save)
-
     result = await admin_routes.update_global_settings(
         admin_routes.GlobalSettingsRequest(gpu_keep_warm_idle_window=3600),
         is_admin=True,

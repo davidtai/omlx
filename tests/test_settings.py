@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for omlx.settings module."""
 
+import ast
+import errno
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from argparse import Namespace
 from pathlib import Path
@@ -12,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import omlx.settings
 from omlx.settings import (
     BURST_DECODE_MODES,
     DEFAULT_BURST_DECODE_MODE,
@@ -920,11 +924,9 @@ class TestMCPSettings:
     def test_global_settings_save_load_round_trip_preserves_expose_tools(
         self, tmp_path
     ):
-        """save()/load() keep the MCP expose toggle across restarts."""
+        """update()/load() keep the MCP expose toggle across restarts."""
         gs = GlobalSettings(base_path=tmp_path)
-        gs.mcp.config_path = "/mcp.json"
-        gs.mcp.expose_tools = False
-        gs.save()
+        gs.update({"mcp.config_path": "/mcp.json", "mcp.expose_tools": False})
 
         restored = GlobalSettings.load(base_path=tmp_path)
         assert restored.mcp.config_path == "/mcp.json"
@@ -932,41 +934,50 @@ class TestMCPSettings:
 
     def test_global_settings_save_load_defaults_expose_tools_true(self, tmp_path):
         """Legacy settings files without expose_tools default to True."""
-        gs = GlobalSettings(base_path=tmp_path)
-        gs.save()
-
-        settings_file = tmp_path / "settings.json"
-        data = json.loads(settings_file.read_text())
-        del data["mcp"]["expose_tools"]
-        settings_file.write_text(json.dumps(data))
+        (tmp_path / "settings.json").write_text(
+            json.dumps({"mcp": {"config_path": "/mcp.json"}})
+        )
 
         restored = GlobalSettings.load(base_path=tmp_path)
         assert restored.mcp.expose_tools is True
 
-    def test_global_settings_save_is_atomic(self, tmp_path):
-        """save() must never leave a temp file or a torn settings.json."""
+    def test_failed_update_changes_nothing(self, tmp_path, monkeypatch):
         gs = GlobalSettings(base_path=tmp_path)
-        gs.save()
-
+        gs.update({"server.port": 9001})
         settings_file = tmp_path / "settings.json"
-        assert settings_file.exists()
-        json.loads(settings_file.read_text())  # parses cleanly
+        before = settings_file.read_bytes()
+
+        def disk_full(descriptor):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(os, "fsync", disk_full)
+        with pytest.raises(OSError, match="No space left"):
+            gs.update({"server.port": 9002})
+
+        assert gs.server.port == 9001
+        assert settings_file.read_bytes() == before
         assert not list(tmp_path.glob("settings.json*.tmp"))
-        if os.name == "posix":
-            assert (settings_file.stat().st_mode & 0o777) == 0o600
 
-    def test_global_settings_corrupt_file_is_moved_aside(self, tmp_path):
-        """A corrupt settings.json is preserved as evidence, not silently eaten."""
+    @pytest.mark.parametrize(
+        "content",
+        [b'{"server": {"port": 9999}}garbage-tail', b"\xff\xfe", b'["a list"]'],
+    )
+    def test_only_the_server_start_moves_a_corrupt_file(self, tmp_path, content):
         settings_file = tmp_path / "settings.json"
-        settings_file.write_text('{"server": {"port": 9999}}garbage-tail')
+        settings_file.write_bytes(content)
 
-        restored = GlobalSettings.load(base_path=tmp_path)
+        assert GlobalSettings.load(base_path=tmp_path).server.port == 8000
+        with pytest.raises(ValueError, match=r"settings\.json"):
+            GlobalSettings(base_path=tmp_path).update({"server.port": 9001})
+        assert settings_file.read_bytes() == content
 
-        assert restored.server.port == 8000  # defaults, not the torn file
+        try:
+            assert init_settings(base_path=tmp_path).server.port == 8000
+        finally:
+            reset_settings()
         assert not settings_file.exists()
-        backups = list(tmp_path.glob("settings.json.corrupt-*"))
-        assert len(backups) == 1
-        assert "garbage-tail" in backups[0].read_text()
+        (backup,) = tmp_path.glob("settings.json.corrupt-*")
+        assert backup.read_bytes() == content
 
 
 class TestUsageSettings:
@@ -984,8 +995,7 @@ class TestUsageSettings:
 
     def test_global_settings_save_load_round_trip(self, tmp_path):
         gs = GlobalSettings(base_path=tmp_path)
-        gs.usage.usage_history = False
-        gs.save()
+        gs.update({"usage.usage_history": False})
         data = json.loads((tmp_path / "settings.json").read_text())
         assert data["usage"] == {"usage_history": False}
         assert gs.to_dict()["usage"] == {"usage_history": False}
@@ -994,12 +1004,7 @@ class TestUsageSettings:
 
     def test_legacy_settings_file_defaults_on(self, tmp_path):
         """Settings files written before the toggle existed keep recording."""
-        gs = GlobalSettings(base_path=tmp_path)
-        gs.save()
-        settings_file = tmp_path / "settings.json"
-        data = json.loads(settings_file.read_text())
-        del data["usage"]
-        settings_file.write_text(json.dumps(data))
+        (tmp_path / "settings.json").write_text(json.dumps({"server": {"port": 9000}}))
         assert GlobalSettings.load(base_path=tmp_path).usage.usage_history is True
 
     @pytest.mark.parametrize(
@@ -1015,8 +1020,7 @@ class TestUsageSettings:
     )
     def test_env_override(self, tmp_path, monkeypatch, value, expected):
         gs = GlobalSettings(base_path=tmp_path)
-        gs.usage.usage_history = not expected
-        gs.save()
+        gs.update({"usage.usage_history": not expected})
         monkeypatch.setenv("OMLX_USAGE_HISTORY", value)
         assert GlobalSettings.load(base_path=tmp_path).usage.usage_history is expected
 
@@ -1526,9 +1530,7 @@ class TestGlobalSettings:
             assert settings.auth.api_key == "secret"
             assert settings.mcp.config_path == "/mcp.json"
 
-    def test_load_and_save_migrates_v060_gdn_sidecar_precision(
-        self, tmp_path, monkeypatch
-    ):
+    def test_load_ignores_v060_gdn_sidecar_precision(self, tmp_path, monkeypatch):
         """A v0.6.0 settings file resets its persisted lossy default."""
         monkeypatch.delenv("OMLX_GDN_SIDECAR_STATE_DTYPE", raising=False)
         settings_file = tmp_path / "settings.json"
@@ -1547,10 +1549,10 @@ class TestGlobalSettings:
         settings = GlobalSettings.load(base_path=tmp_path)
         assert settings.cache.gdn_sidecar_state_dtype == "fp32"
 
-        settings.save()
+        settings.update({"cache.gdn_sidecar_state_dtype": "int8"})
         persisted_cache = json.loads(settings_file.read_text())["cache"]
-        assert "gdn_sidecar_state_dtype" not in persisted_cache
-        assert persisted_cache["gdn_sidecar_precision"] == "fp32"
+        assert persisted_cache["gdn_sidecar_precision"] == "int8"
+        assert GlobalSettings.load(base_path=tmp_path).cache == settings.cache
 
     def test_load_nonexistent_file_uses_defaults(self):
         """Test loading with no settings file uses defaults."""
@@ -1569,44 +1571,76 @@ class TestGlobalSettings:
             # Should use defaults due to parse error
             assert settings.server.port == 8000
 
-    def test_save(self):
-        """Test saving settings to file."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            settings = GlobalSettings(base_path=Path(tmpdir))
-            settings.server.port = 9001
-            settings.auth.api_key = "saved-key"
-            settings.save()
+    def test_update_writes_only_the_named_fields(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("OMLX_API_KEY", "env-key")
+        settings_file = tmp_path / "settings.json"
+        saved = {
+            "version": "1.0",
+            "custom": {"keep": True},
+            "server": {"port": 9000, "unknown": 1},
+        }
+        settings_file.write_text(json.dumps(saved))
+        args = Namespace(port=9001, max_concurrent_requests=4)
+        settings = GlobalSettings.load(base_path=tmp_path, cli_args=args)
 
-            # Verify file was created
-            settings_file = Path(tmpdir) / "settings.json"
-            assert settings_file.exists()
+        settings.update({"server.log_level": "debug"})
 
-            # Verify content
-            data = json.loads(settings_file.read_text())
-            assert data["version"] == "1.0"
-            assert data["server"]["port"] == 9001
-            assert data["auth"]["api_key"] == "saved-key"
+        saved["server"]["log_level"] = "debug"
+        assert json.loads(settings_file.read_text()) == saved
+        assert settings.server.log_level == "debug"
+        assert settings.server.port == 9001
 
-    @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions only")
-    def test_save_restricts_settings_file_permissions(self):
+    def test_update_keeps_a_field_that_another_process_saved(self, tmp_path):
+        settings = GlobalSettings.load(base_path=tmp_path)
+        GlobalSettings(base_path=tmp_path).update({"sampling.top_k": 7})
+
+        settings.update({"sampling.temperature": 0.7})
+        settings.update({"sampling.temperature": 1.0})
+
+        data = json.loads((tmp_path / "settings.json").read_text())
+        assert data["sampling"] == {"top_k": 7, "temperature": 1.0}
+
+    def test_updates_from_two_processes_are_not_lost(self, tmp_path):
+        script = (
+            "import sys; from omlx.settings import GlobalSettings\n"
+            "settings = GlobalSettings.load(base_path=sys.argv[1])\n"
+            "for value in range(1, 101):\n"
+            "    settings.update({sys.argv[2]: value})\n"
+        )
+        writers = [
+            subprocess.Popen([sys.executable, "-c", script, str(tmp_path), name])
+            for name in ("sampling.top_k", "sampling.max_tokens")
+        ]
+        assert [writer.wait() for writer in writers] == [0, 0]
+
+        data = json.loads((tmp_path / "settings.json").read_text())
+        assert data["sampling"] == {"top_k": 100, "max_tokens": 100}
+
+    @pytest.mark.parametrize("name", ["enabled", "hot_cache_only"])
+    def test_cache_update_keeps_the_automatic_gdn_policy(self, tmp_path, name):
+        (tmp_path / "settings.json").write_text(json.dumps({"cache": {}}))
+        settings = GlobalSettings.load(base_path=tmp_path)
+
+        settings.update({f"cache.{name}": name != "enabled"})
+
+        assert GlobalSettings.load(base_path=tmp_path).cache == settings.cache
+
+    def test_update_restricts_settings_file_permissions(self, tmp_path):
         """Credential-bearing settings are readable only by their owner."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            settings = GlobalSettings(base_path=Path(tmpdir))
-            settings.save()
+        settings = GlobalSettings(base_path=tmp_path)
+        settings.update({"server.port": 9001})
+        settings_file = tmp_path / "settings.json"
+        assert settings_file.stat().st_mode & 0o777 == 0o600
 
-            settings_file = Path(tmpdir) / "settings.json"
-            assert settings_file.stat().st_mode & 0o777 == 0o600
-
-            settings_file.chmod(0o644)
-            settings.save()
-            assert settings_file.stat().st_mode & 0o777 == 0o600
+        settings_file.chmod(0o644)
+        settings.update({"server.port": 9002})
+        assert settings_file.stat().st_mode & 0o777 == 0o600
 
     def test_save_and_load_cors_origins(self):
         """Test saving and loading cors_origins through settings file."""
         with tempfile.TemporaryDirectory() as tmpdir:
             settings = GlobalSettings(base_path=Path(tmpdir))
-            settings.server.cors_origins = ["https://chat.example.com"]
-            settings.save()
+            settings.update({"server.cors_origins": ["https://chat.example.com"]})
 
             loaded = GlobalSettings.load(base_path=tmpdir)
             assert loaded.server.cors_origins == ["https://chat.example.com"]
@@ -1647,12 +1681,11 @@ class TestGlobalSettings:
             settings = GlobalSettings.load(base_path=tmpdir)
             assert settings.server.cors_origins == ["*"]
 
-    def test_save_creates_directory(self):
-        """Test save creates base directory if needed."""
+    def test_update_creates_directory(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             base = Path(tmpdir) / "nested" / "omlx"
             settings = GlobalSettings(base_path=base)
-            settings.save()
+            settings.update({"server.port": 9001})
 
             assert base.exists()
             assert (base / "settings.json").exists()
@@ -1698,7 +1731,7 @@ class TestGlobalSettings:
         settings.cache.ssd_cache_max_size = "180GB"
 
         settings.ensure_directories()
-        settings.ensure_directories()  # e.g. save() keeps the SSD cache off
+        settings.ensure_directories()
 
         assert not (tmp_path / "omlx" / "cache").exists()
         assert settings.cache.to_dict()["ssd_cache_dir"] == str(configured)
@@ -2337,9 +2370,7 @@ class TestGlobalSettings:
         with tempfile.TemporaryDirectory() as tmpdir:
             base_path = Path(tmpdir)
             stored = GlobalSettings(base_path=base_path)
-            stored.auth.api_key = "stored-key"
-            stored.cache.enabled = True
-            stored.save()
+            stored.update({"auth.api_key": "stored-key"})
 
             args = Namespace(port=8765, api_key="cli-key")
             with patch.dict(
@@ -2360,10 +2391,7 @@ class TestGlobalSettings:
     def test_save_cli_overrides_reports_changed_settings(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             base_path = Path(tmpdir)
-            stored = GlobalSettings(base_path=base_path)
-            stored.save()
-
-            args = Namespace(no_cache=True, port=stored.server.port)
+            args = Namespace(no_cache=True, port=GlobalSettings().server.port)
             runtime = GlobalSettings.load(base_path=base_path, cli_args=args)
 
             assert runtime.save_cli_overrides(args) == [
@@ -2371,6 +2399,24 @@ class TestGlobalSettings:
                 "cache.gdn_ssd_split_enabled: True -> False",
             ]
             assert runtime.save_cli_overrides(args) == []
+
+    @pytest.mark.parametrize(
+        ("saved_key", "saved_host"), [(None, "127.0.0.1"), ("saved-key", "0.0.0.0")]
+    )
+    def test_network_address_is_saved_only_with_a_saved_key(
+        self, tmp_path, caplog, saved_key, saved_host
+    ):
+        GlobalSettings(base_path=tmp_path).update({"auth.api_key": saved_key})
+        args = Namespace(host="0.0.0.0", port=9001, api_key="cli-key")
+        runtime = GlobalSettings.load(base_path=tmp_path, cli_args=args)
+
+        runtime.save_cli_overrides(args)
+
+        restarted = GlobalSettings.load(base_path=tmp_path)
+        assert restarted.server.port == 9001
+        assert restarted.server.host == saved_host
+        assert restarted.auth.api_key == saved_key
+        assert ("applies to this run only" in caplog.text) is (saved_key is None)
 
     def test_save_cli_overrides_hides_credential_values(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -2779,8 +2825,7 @@ class TestSettingsEdgeCases:
         """Test saving settings with unicode in values."""
         with tempfile.TemporaryDirectory() as tmpdir:
             settings = GlobalSettings(base_path=Path(tmpdir))
-            settings.auth.api_key = "key-with-unicode-\u4e2d\u6587"
-            settings.save()
+            settings.update({"auth.api_key": "key-with-unicode-\u4e2d\u6587"})
 
             # Reload and verify
             loaded = GlobalSettings.load(base_path=tmpdir)
@@ -3126,7 +3171,7 @@ class TestClaudeCodeRouteIntegration:
     """Integration tests for the settings chain: dataclass <-> dict <-> routes."""
 
     def test_claude_code_to_dict_has_five_keys(self):
-        """to_dict must include all five keys so GlobalSettings.save() persists them."""
+        """to_dict must include all five keys so GlobalSettings.update() saves them."""
         s = ClaudeCodeSettings(
             mode="local",
             opus_model="mlx-community/Qwen3-30B-A3B-4bit",
@@ -3243,7 +3288,7 @@ class TestClaudeCodeRouteIntegration:
         from omlx.integrations import claude_desktop
 
         gs = GlobalSettings(base_path=tmp_path)
-        gs.claude_code.desktop_enabled = True
+        gs.update({"claude_code.desktop_enabled": True})
         monkeypatch.setattr(admin_routes, "_get_global_settings", lambda: gs)
         monkeypatch.setattr(claude_desktop, "restore", lambda: True)
         monkeypatch.setattr(claude_desktop, "is_configured", lambda: False)
@@ -3338,8 +3383,7 @@ class TestUISettings:
             "blocks": [{"id": "serving_stats", "x": 0, "y": 0, "w": 12}],
         }
         gs = GlobalSettings(base_path=tmp_path)
-        gs.ui.dashboard_layout = layout
-        gs.save()
+        gs.update({"ui.dashboard_layout": layout})
 
         restored = GlobalSettings.load(base_path=tmp_path)
         assert restored.ui.dashboard_layout == layout
@@ -3539,6 +3583,19 @@ class TestDashboardLayoutRoute:
 
         with pytest.raises(pydantic.ValidationError):
             DashboardLayoutRequest.model_validate(self._layout(width="huge"))
+
+
+def test_only_the_settings_module_names_the_settings_file():
+    package = Path(omlx.settings.__file__).parent
+    users = {
+        str(path.relative_to(package))
+        for path in package.rglob("*.py")
+        if "settings.json" in (source := path.read_text(encoding="utf-8"))
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Constant) and node.value == "settings.json"
+    }
+    # integrations/pi.py writes the settings of another program.
+    assert users == {"settings.py", "integrations/pi.py"}
 
 
 @pytest.mark.parametrize("value", ["false", "true", 0, 1, None])
