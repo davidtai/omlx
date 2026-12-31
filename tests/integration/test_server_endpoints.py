@@ -6,6 +6,7 @@ Tests the FastAPI endpoints using TestClient with mocked EnginePool and Engine
 to verify request/response formats without loading actual models.
 """
 
+import asyncio
 import errno
 import json
 import os
@@ -28,6 +29,7 @@ from omlx.engine.base import BaseEngine
 from omlx.engine.decision import DecisionEngine
 from omlx.engine.embedding import EmbeddingEngine
 from omlx.engine.reranker import RerankerEngine
+from omlx.exceptions import RequestAbortedError
 from omlx.mcp.types import MCPToolResult
 from omlx.models.decision import DecisionContextLengthError, DecisionRequestError
 from omlx.server import _cache_kwargs
@@ -325,7 +327,7 @@ class MockEnginePool:
         self._entries: Dict[str, Any] = {}
         self.get_engine_calls: List[Dict[str, Any]] = []
         self.release_calls: List[str] = []
-        self.abort_requested_models: set[str] = set()
+        self.abort_reasons: dict[str, str] = {}
 
     @property
     def model_count(self) -> int:
@@ -395,8 +397,8 @@ class MockEnginePool:
         self.release_calls.append(model_id)
         return None
 
-    def is_abort_requested(self, model_id: str) -> bool:
-        return model_id in self.abort_requested_models
+    def get_abort_requested_reason(self, model_id: str) -> str | None:
+        return self.abort_reasons.get(model_id)
 
 
 @pytest.fixture
@@ -3797,6 +3799,143 @@ def test_responses_preserve_thinking_model_follows_rendered_prompt(
         assert final == expected
     else:
         assert _nonstream_channels("responses", response.json()) == expected
+
+
+class TestAbortAfterResponseStart:
+    """An abort after the status 200 ends the body with an error (#2317)."""
+
+    _CHAT = {
+        "model": "test-model",
+        "max_tokens": 16,
+        "messages": [{"role": "user", "content": "Hi"}],
+    }
+    _STREAMS = {
+        "chat": ("/v1/chat/completions", _CHAT),
+        "chat-progress": ("/v1/chat/completions", {**_CHAT, "return_progress": True}),
+        "completions": ("/v1/completions", {"model": "test-model", "prompt": "Hi"}),
+        "completions-progress": (
+            "/v1/completions",
+            {"model": "test-model", "prompt": "Hi", "return_progress": True},
+        ),
+        "anthropic": ("/v1/messages", _CHAT),
+        "responses": ("/v1/responses", {"model": "test-model", "input": "Hi"}),
+    }
+
+    @pytest.fixture
+    def abort_at_response_start(self, mock_engine_pool, monkeypatch):
+        """Abort after the route's last check and before the first piece."""
+        from omlx import server
+
+        call = server._CleanupStreamingResponse.__call__
+
+        def install(reason: str) -> None:
+            async def aborted_call(response, scope, receive, send):
+                mock_engine_pool.abort_reasons["test-model"] = reason
+                await call(response, scope, receive, send)
+
+            monkeypatch.setattr(
+                server._CleanupStreamingResponse, "__call__", aborted_call
+            )
+
+        return install
+
+    @pytest.mark.parametrize("api", _STREAMS)
+    @pytest.mark.parametrize(
+        "reason,text",
+        [
+            ("manual unload", "this model is being unloaded"),
+            ("hard memory pressure", "memory pressure"),
+        ],
+    )
+    def test_stream_ends_with_an_error(
+        self,
+        client,
+        mock_llm_engine,
+        mock_engine_pool,
+        abort_at_response_start,
+        api,
+        reason,
+        text,
+    ):
+        scheduled = []
+
+        async def stream(*args, **kwargs):
+            scheduled.append(kwargs)
+            yield MockGenerationOutput(new_text="Hello")
+
+        mock_llm_engine.stream_chat = stream
+        mock_llm_engine.stream_generate = stream
+        abort_at_response_start(reason)
+        path, body = self._STREAMS[api]
+
+        response = client.post(path, json={**body, "stream": True})
+
+        assert response.status_code == 200
+        frames = [f for f in response.text.split("\n\n") if f and f[0] != ":"]
+        if api == "responses":
+            event, data = frames[-1].split("\n")
+            assert event == "event: response.failed"
+            message = json.loads(data.removeprefix("data: "))["response"]["error"][
+                "message"
+            ]
+        else:
+            if api == "anthropic":
+                event, data = frames[-2].split("\n")
+                assert event == "event: error"
+                assert frames[-1].startswith("event: message_stop")
+            else:
+                data = frames[-2]
+                assert frames[-1] == "data: [DONE]"
+            message = json.loads(data.removeprefix("data: "))["error"]["message"]
+        assert text in message
+        assert scheduled == []
+        assert mock_engine_pool.release_calls == ["test-model"]
+
+    def test_json_body_reports_the_engine_abort(
+        self,
+        client,
+        mock_llm_engine,
+        mock_engine_pool,
+        abort_at_response_start,
+        monkeypatch,
+    ):
+        message = "Request aborted because model 'test-model' is being unloaded"
+
+        async def chat(messages, **kwargs):
+            while not mock_engine_pool.abort_reasons:
+                await asyncio.sleep(0.01)
+            raise RequestAbortedError(message)
+
+        mock_llm_engine.chat = chat
+        monkeypatch.setattr("omlx.server._JSON_KEEPALIVE_GRACE_S", 0.05)
+        abort_at_response_start("manual unload")
+
+        response = client.post("/v1/chat/completions", json=self._CHAT)
+
+        assert response.status_code == 200
+        assert response.json()["error"]["message"] == message
+        assert mock_engine_pool.release_calls == ["test-model"]
+
+    def test_decision_finishes_when_unloaded_before_the_response_starts(
+        self, client, mock_engine_pool, mock_decision_engine, monkeypatch
+    ):
+        model = "test-clef-model"
+        mock_engine_pool._entries[model] = SimpleNamespace(engine_type="decision")
+        systemone = mock_decision_engine.systemone
+
+        async def unloaded_systemone(plan):
+            mock_engine_pool.abort_reasons[model] = "manual unload"
+            await asyncio.sleep(0.2)
+            return await systemone(plan)
+
+        mock_decision_engine.systemone = unloaded_systemone
+        monkeypatch.setattr("omlx.server._JSON_KEEPALIVE_GRACE_S", 0.05)
+
+        response = client.post("/v1/systemone", json=TestSystemOneEndpoint._BODY)
+
+        assert response.text.startswith(" ")
+        assert response.json()["answers"]["urgent"] == {"type": "noul", "noul": 0.75}
+        assert mock_engine_pool.release_calls == [model]
 
 
 class TestCacheStoreHeader:
