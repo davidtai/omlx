@@ -14,6 +14,27 @@ NATIVE_KERNEL_PACKAGES = (
 )
 
 
+def has_kernel(package: str, name: str) -> bool:
+    """Single availability query across all custom_kernels packages.
+
+    Returns True when ``name`` is available in ``package`` either through the
+    compiled native extension or through a pure ``mx.fast.metal_kernel`` port.
+    """
+    if package not in NATIVE_KERNEL_PACKAGES:
+        raise ValueError(f"unknown custom_kernels package: {package!r}")
+    fast = importlib.import_module(f"{__name__}.{package}.fast")
+    return bool(fast.has_kernel(name))
+
+
+def all_ported_kernels() -> dict[str, frozenset[str]]:
+    """Authoritative registry of every ``mx.fast.metal_kernel``-ported kernel name."""
+    ported: dict[str, frozenset[str]] = {}
+    for package in NATIVE_KERNEL_PACKAGES:
+        fast = importlib.import_module(f"{__name__}.{package}.fast")
+        ported[package] = frozenset(fast.ported_kernels())
+    return ported
+
+
 def native_kernel_status() -> dict[str, dict[str, object]]:
     """Report availability of every optional native kernel extension.
 

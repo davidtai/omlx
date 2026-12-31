@@ -2091,6 +2091,10 @@ _GATHERED_BATCH_MAX_QUERY = 16
 _MTP_ONE_ROW_STEP: ContextVar[bool] = ContextVar(
     "omlx_qwen4_mtp_one_row_step", default=False
 )
+# Set during cache-only prefill chunks (skip_logits=True, no hidden/layer captures)
+# so the final QSA layer writes its KV and indexer caches without eagerly running
+# discarded attention, O-projection, MoE, hyper-connections, and final mixer.
+_SKIP_LOGITS: ContextVar[bool] = ContextVar("omlx_qwen4_skip_logits", default=False)
 
 
 def _fused_tile(rows: int) -> tuple[int, int, bool]:
@@ -3689,6 +3693,85 @@ class Qwen4ExpAttention(Qwen3_5Attention):
             if target_verify
             else self.o_proj(output * mx.sigmoid(gate))
         )
+
+    def update_cache_only(
+        self,
+        x: mx.array,
+        mask: Optional[mx.array] = None,
+        cache: Optional[Any] = None,
+        position_ids: Optional[mx.array] = None,
+    ) -> bool:
+        """Update KV and indexer caches for a cache-only final-layer prefill chunk.
+
+        Returns True when the cache was updated (skipping query projection,
+        attention, and O-projection); returns False without mutating the cache
+        for unsupported cache or batch shapes so the caller falls back cleanly.
+        """
+        if not (
+            isinstance(cache, (QSAKVCache, QSAQuantizedKVCache))
+            and x.ndim == 3
+            and x.shape[0] == 1
+            and isinstance(cache.offset, int)
+        ):
+            return False
+        batch, length, _ = x.shape
+        past_len = cache.offset
+        gathered = self._gathered_text_prefill_eligible(
+            x, mask, cache, position_ids, None, False
+        )
+        if gathered:
+            text_position_ids, rotary_position_ids = _split_text_mrope_positions(
+                position_ids, batch, length, past_len, keep_planes=True
+            )
+            cache._omlx_last_prefill_gathered = True
+        else:
+            rotary_position_ids = (
+                position_ids
+                if position_ids is not None
+                else mx.tile(
+                    mx.expand_dims(mx.arange(past_len, past_len + length), axis=0),
+                    (3, 1, 1),
+                )
+            )
+            text_position_ids = (
+                position_ids
+                if position_ids is not None
+                else self.indexer._default_position_ids(batch, past_len, length)
+            )
+            if length > 1:
+                cache._omlx_last_prefill_gathered = False
+
+        keys = self.k_norm(
+            self.k_proj(x).reshape(batch, length, self.num_key_value_heads, -1)
+        ).transpose(0, 2, 1, 3)
+        values = self.v_proj(x).reshape(
+            batch, length, self.num_key_value_heads, -1
+        ).transpose(0, 2, 1, 3)
+        _, keys = self.rotary_emb.apply_rotary(
+            keys[:, :1], keys, rotary_position_ids, unsqueeze_dim=1
+        )
+        cache.update_and_fetch(keys, values)
+
+        projected = self.indexer.index_qk_proj(x).reshape(
+            batch,
+            length,
+            self.indexer.n_heads + self.indexer.kv_heads,
+            self.indexer.head_dim,
+        )
+        raw_index_keys = projected[:, :, self.indexer.n_heads :].squeeze(2)
+        cache.update_indexer(raw_index_keys, text_position_ids)
+        if (
+            gathered
+            or (past_len + length) // self.indexer.compress_ratio
+            > self.indexer.block_topk
+        ):
+            cache.pooled_indexer_keys(
+                self.indexer.compress_ratio,
+                self.indexer.k_layernorm,
+                self.indexer._apply_rope,
+                cache_tag=self.indexer,
+            )
+        return True
 
     def __call__(
         self,
@@ -6605,6 +6688,47 @@ class Qwen4ExpDecoderLayer(nn.Module):
         self.attn_hyper_connection = Qwen4ExpGatedResidual(config)
         self.mlp_hyper_connection = Qwen4ExpGatedResidual(config)
 
+    def update_cache_only(
+        self,
+        hidden_states: mx.array,
+        input_ids: mx.array,
+        mask: Optional[mx.array],
+        cache: Optional[Any],
+        position_ids: Optional[mx.array],
+        write=None,
+    ) -> bool:
+        """Final-layer cache-only pass for skip_logits prefill chunks."""
+        if self.is_linear or not (
+            isinstance(cache, (QSAKVCache, QSAQuantizedKVCache))
+            and hidden_states.ndim == 3
+            and hidden_states.shape[0] == 1
+            and isinstance(cache.offset, int)
+        ):
+            return False
+        if "ple" in self:
+            if write is not None:
+                hidden_states = _hc_write(hidden_states, *write)
+                write = None
+            hidden_states = hidden_states + packed_rows.by_request(
+                self["ple"],
+                hidden_states,
+                input_ids,
+                cache,
+                mask,
+                target_verify=False,
+            )
+        mixed, _, _ = self["attn_hyper_connection"](
+            hidden_states,
+            target_verify=False,
+            write=write,
+        )
+        return self["self_attn"].update_cache_only(
+            mixed,
+            mask=mask,
+            cache=cache,
+            position_ids=position_ids,
+        )
+
     def __call__(
         self,
         hidden_states: mx.array,
@@ -6849,6 +6973,26 @@ class Qwen4ExpModel(nn.Module):
         layout = packed_rows.current()
         if layout is not None:
             hidden_states = layout.pack(hidden_states)[None]
+        prompt_priming_active = False
+        if inputs_embeds is None and gdn_sink is None and not _MTP_ONE_ROW_STEP.get():
+            host_ref = getattr(self, "_omlx_mtp_prime_host", None)
+            host = host_ref() if host_ref is not None else None
+            if host is not None:
+                from omlx.patches.mlx_lm_mtp import prompt_priming
+
+                prompt_priming_active = bool(
+                    prompt_priming.capture_eligible(host, cache)
+                )
+        last_layer_cache_only = (
+            _SKIP_LOGITS.get()
+            and cache is not None
+            and not capture
+            and hidden_sink is None
+            and not target_verify
+            and layout is None
+            and not prompt_priming_active
+        )
+        last_index = len(self.layers) - 1
         first = 0
         front = _VERIFY_FRONT.get()
         if (
@@ -6874,6 +7018,20 @@ class Qwen4ExpModel(nn.Module):
                         block, layer_cache
                     )
                 layer_mask = fa_masks[type(layer_cache)]
+            if (
+                last_layer_cache_only
+                and index == last_index
+                and not layer.is_linear
+                and layer.update_cache_only(
+                    hidden_states,
+                    inputs,
+                    mask=layer_mask,
+                    cache=layer_cache,
+                    position_ids=position_ids,
+                    write=write,
+                )
+            ):
+                return hidden_states
             hidden_states = layer(
                 hidden_states,
                 inputs,
@@ -7138,6 +7296,48 @@ class Qwen4ExpMTPModule(nn.Module):
             return self.hyper_connection_mixer(hidden_states, write=write)
         return self.hyper_connection_mixer(hidden_states), hidden_states
 
+    def update_cache_only(
+        self,
+        hidden_states: mx.array,
+        next_token_ids: mx.array,
+        embed_tokens,
+        cache=None,
+    ) -> bool:
+        """Update MTP head caches during prompt priming without running attention/MoE/mixer."""
+        if (
+            cache is None
+            or len(self.layers) != 1
+            or len(cache) != 1
+            or hidden_states.ndim not in (3, 4)
+            or hidden_states.shape[0] != 1
+        ):
+            return False
+        layer_cache = cache[0]
+        if not (
+            isinstance(layer_cache, (QSAKVCache, QSAQuantizedKVCache))
+            and isinstance(layer_cache.offset, int)
+        ):
+            return False
+        hidden_states = self.fuse_inputs(
+            embed_tokens(next_token_ids),
+            hidden_states,
+        )
+        mask = _create_qwen3_5_attention_mask(hidden_states, layer_cache)
+        offset = layer_cache.offset
+        positions = mx.maximum(mx.array(offset), 0).reshape(-1, 1)
+        positions = positions + mx.arange(hidden_states.shape[1])[None]
+        position_ids = mx.broadcast_to(positions, hidden_states.shape[:2])
+        return bool(
+            self.layers[0].update_cache_only(
+                hidden_states,
+                next_token_ids,
+                mask=mask,
+                cache=layer_cache,
+                position_ids=position_ids,
+                write=None,
+            )
+        )
+
 
 _SAMPLED_MULTI_ROW_FROM = (
     6 if is_nax_available() or 0 < get_apple_gpu_generation() < 15 else math.inf
@@ -7245,6 +7445,14 @@ class LanguageModel(Qwen3_5LanguageModel):
             else None
         )
         step = _MTP_ONE_ROW_STEP.set(True) if one_row_step else None
+        skip_logits_only = (
+            bool(kwargs.get("skip_logits", False))
+            and not return_hidden
+            and kwargs.get("capture_layer_ids") is None
+            and not observe
+            and not bool(kwargs.get("speculative_verify", False))
+        )
+        skip_tok = _SKIP_LOGITS.set(True) if skip_logits_only else None
         try:
             with (
                 half_products.scope(0 if inputs is None else inputs.shape[-1]),
@@ -7265,6 +7473,8 @@ class LanguageModel(Qwen3_5LanguageModel):
                 self._discard_ple_snapshots(cache or [])
             raise
         finally:
+            if skip_tok is not None:
+                _SKIP_LOGITS.reset(skip_tok)
             if step is not None:
                 _MTP_ONE_ROW_STEP.reset(step)
 
@@ -7345,6 +7555,25 @@ class LanguageModel(Qwen3_5LanguageModel):
         if return_hidden:
             return logits, hc_hidden
         return logits
+
+    def mtp_update_cache_only(
+        self,
+        hidden_states,
+        next_token_ids,
+        mtp_cache,
+        **kwargs,
+    ) -> bool:
+        if kwargs:
+            return False
+        mtp = self.get_mtp_module()
+        if mtp is None:
+            return False
+        return mtp.update_cache_only(
+            hidden_states,
+            next_token_ids,
+            self.model.embed_tokens,
+            mtp_cache,
+        )
 
     # Logits are lm_head(mixer output); draft chains may score candidates themselves.
     mtp_forward._omlx_lm_head_logits = True

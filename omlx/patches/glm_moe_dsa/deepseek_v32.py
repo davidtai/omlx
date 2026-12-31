@@ -211,6 +211,24 @@ class Indexer(nn.Module):
 
         return None
 
+    def update_cache_only(self, x: mx.array, cache: Optional[Any] = None) -> bool:
+        """Advance the indexer KV cache without query projections or top-k scoring."""
+        if (
+            cache is None
+            or x.ndim != 3
+            or x.shape[0] != 1
+            or not isinstance(getattr(cache, "offset", None), int)
+        ):
+            return False
+        b, s, _ = x.shape
+        fused_kw = self._fused_wk_weights_proj(x)
+        k = self.wk(x) if fused_kw is None else fused_kw[0]
+        k = self.k_norm(k)
+        k = mx.reshape(k, (b, 1, s, self.head_dim))
+        k = self.rope(k, offset=cache.offset)
+        cache.update_and_fetch(k, mx.zeros([b, 1, s, 0]))
+        return True
+
     def __call__(
         self,
         x: mx.array,

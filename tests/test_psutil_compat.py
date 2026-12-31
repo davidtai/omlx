@@ -123,3 +123,68 @@ def test_vm_stats_rejects_oversized_kernel_requirement():
         patch.object(psutil_compat, "_MACH_HOST", 123),
     ):
         assert psutil_compat.get_macos_vm_stats() is None
+
+
+def test_read_sysctl_int_parses_4_and_8_byte_values():
+    import sys
+
+    def _make_libc(payload: bytes, rc: int = 0):
+        class FakeLibc:
+            def sysctlbyname(self, name, buf, size_ptr, newp, newlen):
+                assert newp is None and newlen == 0
+                buf[: len(payload)] = payload
+                size_ptr._obj.value = len(payload)
+                return rc
+
+        return FakeLibc()
+
+    with patch.object(
+        psutil_compat,
+        "_libc",
+        _make_libc((114688).to_bytes(4, sys.byteorder, signed=True)),
+    ):
+        assert psutil_compat.read_sysctl_int("iogpu.wired_limit_mb") == 114688
+
+    big = 512 * 1024**3
+    with patch.object(
+        psutil_compat,
+        "_libc",
+        _make_libc(big.to_bytes(8, sys.byteorder, signed=True)),
+    ):
+        assert psutil_compat.read_sysctl_int("hw.memsize") == big
+
+    with patch.object(
+        psutil_compat,
+        "_libc",
+        _make_libc((-1).to_bytes(4, sys.byteorder, signed=True)),
+    ):
+        assert psutil_compat.read_sysctl_int("iogpu.wired_limit_mb") == -1
+
+    with patch.object(psutil_compat, "_libc", _make_libc(b"\x01\x02", rc=0)):
+        assert psutil_compat.read_sysctl_int("weird.short") is None
+
+    with patch.object(psutil_compat, "_libc", _make_libc(b"\x00" * 4, rc=-1)):
+        assert psutil_compat.read_sysctl_int("missing.key") is None
+
+    with patch.object(psutil_compat, "_libc", None):
+        assert psutil_compat.read_sysctl_int("hw.memsize") is None
+
+
+def test_read_sysctl_int_live_macos():
+    import subprocess
+    import sys
+
+    if sys.platform != "darwin":
+        pytest.skip("macOS-only sysctlbyname check")
+    memsize = psutil_compat.read_sysctl_int("hw.memsize")
+    assert memsize == psutil_compat.get_total_memory()
+    assert psutil_compat.read_sysctl_int("omlx.definitely.nonexistent.key") is None
+    cli = subprocess.run(
+        ["/usr/sbin/sysctl", "-n", "iogpu.wired_limit_mb"],
+        capture_output=True,
+        text=True,
+        timeout=2,
+    )
+    if cli.returncode == 0:
+        expected = int(cli.stdout.strip())
+        assert psutil_compat.read_sysctl_int("iogpu.wired_limit_mb") == expected

@@ -1134,7 +1134,7 @@ class TestPatchedLoadModelTrustRemoteCode:
 
         from mlx_lm.utils import load_model
 
-        with pytest.raises(ValueError, match="trust_remote_code=True"):
+        with pytest.raises(ValueError, match="Enable Trust Remote Code"):
             load_model(tmp_path, strict=False, lazy=True)
 
         assert not (tmp_path / "executed.txt").exists()
@@ -1162,7 +1162,7 @@ class TestPatchedLoadModelTrustRemoteCode:
         load_weights = MagicMock(side_effect=AssertionError("weights were opened"))
         monkeypatch.setattr(utils_patch, "_load_safetensors", load_weights)
 
-        with pytest.raises(ValueError, match="trust_remote_code=True"):
+        with pytest.raises(ValueError, match="Enable Trust Remote Code"):
             utils.load_model(tmp_path, lazy=True)
 
         load_weights.assert_not_called()

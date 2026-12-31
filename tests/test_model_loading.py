@@ -153,37 +153,148 @@ class TestRemoteCodePreflight:
         assert tokenizer_load.call_args.args[1]["trust_remote_code"] is False
 
     def test_pinned_tokenizer_code_loads_without_trust(self, tmp_path, monkeypatch):
-        code = (
-            b"from transformers import PreTrainedTokenizerFast\n"
-            b"class T(PreTrainedTokenizerFast):\n"
-            b"    def grammar(self):\n"
-            b"        import omlx_absent_module\n"
-        )
-        (tmp_path / "tokenization_x.py").write_bytes(code)
-        (tmp_path / "helper.py").write_bytes(code.replace(b"omlx_absent_module", b"os"))
+        import omlx.patches.trusted_remote_code as trc
+
+        # Model folder's Python files must NEVER be executed even when their hashes
+        # match TRUSTED_REMOTE_CODE; 0MLX loads the reviewed vendored class directly.
+        sentinel_code = b"raise RuntimeError('model folder python must not execute')\n"
+        (tmp_path / "tokenization_ernie.py").write_bytes(sentinel_code)
+        (tmp_path / "encoding_ernie.py").write_bytes(sentinel_code)
+        (tmp_path / "decoding_ernie.py").write_bytes(sentinel_code)
         Tokenizer(models.WordLevel({"a": 0}, unk_token="a")).save(
             str(tmp_path / "tokenizer.json")
         )
         config = tmp_path / "tokenizer_config.json"
         tokenizer_config = (
-            '{"tokenizer_class": "T", "auto_map": {"AutoTokenizer": [null, "%s"]}}'
+            '{"tokenizer_class": "ErnieChatTokenizer", '
+            '"auto_map": {"AutoTokenizer": ["%s", null]}}'
         )
-        config.write_text(tokenizer_config % "tokenization_x.T")
-        monkeypatch.setitem(TRUSTED_REMOTE_CODE, hashlib.sha256(code).hexdigest(), "")
+        config.write_text(tokenizer_config % "tokenization_ernie.ErnieChatTokenizer")
+
+        fake_digests = {
+            "tokenization_ernie.py": trc._ERNIE_TOK_32B7,
+            "encoding_ernie.py": trc._ERNIE_ENC_32B7,
+            "decoding_ernie.py": trc._ERNIE_DEC_32B7,
+        }
+        monkeypatch.setattr(
+            trc,
+            "_file_sha256",
+            lambda p: fake_digests.get(p.name, hashlib.sha256(p.read_bytes()).hexdigest()),
+        )
+
         tokenizer = AutoTokenizer.from_pretrained(tmp_path, trust_remote_code=False)
-        assert type(tokenizer).__name__ == "T"
+        assert type(tokenizer).__name__ == "ErnieChatTokenizer"
+        assert (
+            type(tokenizer).__module__
+            == "omlx.patches._pinned_tokenizers.tokenization_ernie"
+        )
         from_pretrained = vars(AutoProcessor)["from_pretrained"]
         install_auto_processor_patch("unused", object)
         try:
             processor = AutoProcessor.from_pretrained(tmp_path, trust_remote_code=False)
         finally:
             AutoProcessor.from_pretrained = from_pretrained
-        assert type(processor).__name__ == "T"
+        assert type(processor).__name__ == "ErnieChatTokenizer"
 
-        for ref in ("org/repo--tokenization_x.T", "helper.T"):
+        # Unknown auto_map ref or external repo ref must be refused.
+        for ref in ("org/repo--tokenization_ernie.ErnieChatTokenizer", "helper.T"):
             config.write_text(tokenizer_config % ref)
             with pytest.raises(ValueError, match="oMLX has not pinned"):
                 AutoTokenizer.from_pretrained(tmp_path, trust_remote_code=False)
+
+        # An extra unpinned Python file in a pinned folder must be refused.
+        config.write_text(tokenizer_config % "tokenization_ernie.ErnieChatTokenizer")
+        (tmp_path / "extra_unpinned.py").write_bytes(b"class T: pass\n")
+        with pytest.raises(ValueError, match="unpinned Python file"):
+            AutoTokenizer.from_pretrained(tmp_path, trust_remote_code=False)
+
+    def test_qwen4_per_revision_vendored_dispatch(self, tmp_path, monkeypatch):
+        import omlx.patches.trusted_remote_code as trc
+
+        cases = [
+            (
+                "42b50dc5",
+                trc._QWEN4_TOK_42B5,
+                trc._QWEN4_ENC_42B5,
+                "omlx.patches._pinned_tokenizers.tokenization_qwen4_5c39c60c",
+                "omlx.patches._pinned_tokenizers.encoding_qwen4_87779bb0",
+            ),
+            (
+                "42b50dc5_lf",
+                trc._QWEN4_TOK_42B5_LF,
+                trc._QWEN4_ENC_42B5,
+                "omlx.patches._pinned_tokenizers.tokenization_qwen4_5c39c60c",
+                "omlx.patches._pinned_tokenizers.encoding_qwen4_87779bb0",
+            ),
+            (
+                "e4636e21_66faf226",
+                trc._QWEN4_TOK_E463,
+                trc._QWEN4_ENC_66FA,
+                "omlx.patches._pinned_tokenizers.tokenization_qwen4_5c39c60c",
+                "omlx.patches._pinned_tokenizers.encoding_qwen4_65b904c1",
+            ),
+            (
+                "e4636e21_66faf226_lf",
+                trc._QWEN4_TOK_E463_LF,
+                trc._QWEN4_ENC_66FA_LF,
+                "omlx.patches._pinned_tokenizers.tokenization_qwen4_5c39c60c",
+                "omlx.patches._pinned_tokenizers.encoding_qwen4_65b904c1",
+            ),
+            (
+                "unsloth_72f35932",
+                trc._QWEN4_TOK_UNSLOTH,
+                trc._QWEN4_ENC_42B5,
+                "omlx.patches._pinned_tokenizers.tokenization_qwen4_e0c51e62",
+                "omlx.patches._pinned_tokenizers.encoding_qwen4_87779bb0",
+            ),
+        ]
+        for label, tok_sha, enc_sha, want_tok_mod, want_enc_mod in cases:
+            folder = tmp_path / label
+            folder.mkdir()
+            (folder / "tokenization_qwen4.py").write_bytes(b"raise RuntimeError('no')\n")
+            (folder / "encoding_qwen4.py").write_bytes(b"raise RuntimeError('no')\n")
+            (folder / "tokenizer_config.json").write_text(
+                '{"auto_map": {"AutoTokenizer": ["tokenization_qwen4.Qwen4Tokenizer", null]}}'
+            )
+            digests = {
+                "tokenization_qwen4.py": tok_sha,
+                "encoding_qwen4.py": enc_sha,
+            }
+            monkeypatch.setattr(trc, "_file_sha256", lambda p, d=digests: d[p.name])
+            resolved = trc._resolve_vendored_class(folder, "AutoTokenizer")
+            assert resolved is not None
+            cls, ref = resolved
+            assert ref == "tokenization_qwen4.Qwen4Tokenizer"
+            assert cls.__module__ == want_tok_mod
+            assert cls._chat_encoder_cls.__module__ == want_enc_mod
+
+        # AutoProcessor with LF-normalized encoding_qwen4.py also resolves cleanly.
+        proc_folder = tmp_path / "proc_lf"
+        proc_folder.mkdir()
+        (proc_folder / "processing_qwen4.py").write_bytes(b"raise RuntimeError('no')\n")
+        (proc_folder / "encoding_qwen4.py").write_bytes(b"raise RuntimeError('no')\n")
+        (proc_folder / "processor_config.json").write_text(
+            '{"auto_map": {"AutoProcessor": "processing_qwen4.Qwen4VLProcessor"}}'
+        )
+        proc_digests = {
+            "processing_qwen4.py": trc._QWEN4_PROC_42B5,
+            "encoding_qwen4.py": trc._QWEN4_ENC_66FA_LF,
+        }
+        monkeypatch.setattr(
+            trc, "_file_sha256", lambda p, d=proc_digests: d[p.name]
+        )
+        resolved_proc = trc._resolve_vendored_class(proc_folder, "AutoProcessor")
+        assert resolved_proc is not None
+        proc_cls, proc_ref = resolved_proc
+        assert proc_ref == "processing_qwen4.Qwen4VLProcessor"
+        assert (
+            proc_cls.__module__
+            == "omlx.patches._pinned_tokenizers.processing_qwen4_8dc71255"
+        )
+        assert (
+            proc_cls._chat_encoder_cls.__module__
+            == "omlx.patches._pinned_tokenizers.encoding_qwen4_65b904c1"
+        )
 
     def test_safe_metadata_does_not_load_the_tokenizer_twice(
         self, tmp_path, monkeypatch

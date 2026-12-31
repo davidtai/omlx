@@ -225,6 +225,11 @@ def serve_command(args):
 
     from ._version import __version__
     from . import process_title
+    from .backend_guard import (
+        QuicksilverBackendRequiredError,
+        is_quicksilver_mlx,
+        require_quicksilver_backend,
+    )
     from .integrations.base import bracket_host
     from .settings import (
         GRACEFUL_SHUTDOWN_TIMEOUT_S,
@@ -239,6 +244,14 @@ def serve_command(args):
         is_console_handler,
     )
 
+    try:
+        mlx_ver = require_quicksilver_backend(
+            allow_stock_mlx=bool(getattr(args, "allow_stock_mlx", False))
+        )
+    except QuicksilverBackendRequiredError as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
+
     process_title.set_process_title()
 
     try:
@@ -246,15 +259,22 @@ def serve_command(args):
     except ImportError:
         build_number = None
 
-    # Print version banner
+    backend_label = (
+        f"Quicksilver (mlx {mlx_ver})"
+        if is_quicksilver_mlx(mlx_ver)
+        else f"stock MLX ({mlx_ver or 'unknown'}, explicit opt-in)"
+    )
+
+    # Print version banner (flush so redirected/piped logs show the backend line immediately)
     print("\033[33moMLX - LLM inference, optimized for your Mac\033[0m")
-    print("\033[33m├─ https://github.com/jundot/omlx\033[0m")
+    print("\033[33m├─ https://github.com/quicksilver-ai/omlx\033[0m")
+    print(f"\033[33m├─ Backend: {backend_label}\033[0m")
     if build_number:
         print(f"\033[33m├─ Version: {__version__}\033[0m")
         print(f"\033[33m└─ Build: {build_number}\033[0m")
     else:
         print(f"\033[33m└─ Version: {__version__}\033[0m")
-    print()
+    print(flush=True)
 
     # Initialize global settings first (to get log_level from file if not specified)
     settings = init_settings(base_path=args.base_path, cli_args=args)
@@ -937,6 +957,12 @@ def _stop_app_server(timeout: float) -> int:
     return 1
 
 
+def _brew_service_name() -> str:
+    if "/zeromlx/" in sys.prefix or Path(sys.argv[0]).name == "0mlx":
+        return "zeromlx"
+    return "omlx"
+
+
 def _run_brew_services(command: str) -> int:
     import shutil
     import subprocess
@@ -945,15 +971,25 @@ def _run_brew_services(command: str) -> int:
     if not brew:
         print("Homebrew is not available on PATH.")
         return 1
-    result = subprocess.run([brew, "services", command, "omlx"])
+    result = subprocess.run([brew, "services", command, _brew_service_name()])
     return result.returncode
 
 
 def lifecycle_command(args) -> int:
     """Run background lifecycle commands for the current installation."""
+    from .backend_guard import (
+        QuicksilverBackendRequiredError,
+        require_quicksilver_backend,
+    )
     from .utils.install import is_app_bundle, is_homebrew
 
     command = args.command
+    if command in {"start", "restart"}:
+        try:
+            require_quicksilver_backend(allow_stock_mlx=False)
+        except QuicksilverBackendRequiredError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     timeout = getattr(args, "timeout", 60.0)
     no_wait = getattr(args, "no_wait", False)
 
@@ -992,7 +1028,7 @@ def lifecycle_command(args) -> int:
 
     if command == "start":
         print("Background start is available for the macOS app and Homebrew installs.")
-        print("For this install, run foreground server mode with: omlx serve")
+        print("For this install, run foreground server mode with: 0mlx serve")
     else:
         print("Background stop/restart requires the macOS app or Homebrew service.")
     return 1
@@ -1271,26 +1307,26 @@ def cluster_command(args) -> int:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="omlx: Production-ready LLM server for Apple Silicon",
+        description="0MLX: Production-ready LLM server for Apple Silicon",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  omlx serve mlx-community/Llama-3.2-3B-Instruct-4bit --port 8000
-  omlx launch codex --model qwen3.5
+  0mlx serve --model-dir ~/models --port 8000
+  0mlx launch codex --model qwen3.5
         """,
     )
     parser.add_argument(
         "--version",
         action="version",
         version=__version__,
-        help="Print the oMLX version and exit",
+        help="Print the 0MLX version and exit",
     )
     subparsers = parser.add_subparsers(dest="command", help="Commands")
 
     for name, help_text in (
-        ("start", "Start oMLX as a managed background server"),
-        ("stop", "Stop the managed background oMLX server"),
-        ("restart", "Restart the managed background oMLX server"),
+        ("start", "Start 0MLX as a managed background server"),
+        ("stop", "Stop the managed background 0MLX server"),
+        ("restart", "Restart the managed background 0MLX server"),
     ):
         lifecycle_parser = subparsers.add_parser(
             name,
@@ -1549,6 +1585,11 @@ Example directory structure:
         action="store_true",
         help="Serve the inference and admin APIs without the web UI. "
         "Not saved to settings; same as OMLX_HEADLESS=1",
+    )
+    serve_parser.add_argument(
+        "--allow-stock-mlx",
+        action="store_true",
+        help="Explicitly allow running on stock Apple MLX instead of Quicksilver",
     )
 
     # Launch command

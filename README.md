@@ -6,28 +6,25 @@
   </picture>
 </p>
 
-<h1 align="center">oMLX</h1>
-<p align="center"><b>LLM inference, optimized for your Mac</b><br>Continuous batching and tiered KV caching, managed directly from your menu bar.</p>
+<h1 align="center">0MLX (<code>quicksilver-ai/omlx</code>)</h1>
+<p align="center"><b>Quicksilver's fork of oMLX — LLM inference on Apple Silicon with continuous batching and tiered KV caching</b><br>Runs on <a href="https://github.com/quicksilver-ai/quicksilver">Quicksilver</a> (<code>libquicksilver.dylib</code> via hash-pinned prebuilt <code>mlx-0.33.0+quicksilver.1</code> wheels) through <code>qpk</code> without Zig or full Xcode builds.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License">
   <img src="https://img.shields.io/badge/python-3.11--3.13-green" alt="Python 3.11-3.13">
-  <img src="https://img.shields.io/badge/platform-Apple%20Silicon-black?logo=apple" alt="Apple Silicon">
-</p>
-
-<p align="center">
-  <a href="mailto:junkim.dot@gmail.com">junkim.dot@gmail.com</a> · <a href="https://omlx.ai/me">https://omlx.ai/me</a>
+  <img src="https://img.shields.io/badge/platform-Apple%20Silicon%20macOS%2027.2%2B-black?logo=apple" alt="Apple Silicon">
 </p>
 
 <p align="center">
   <a href="#install">Install</a> ·
+  <a href="#benchmarks--tested-models">Benchmarks</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#features">Features</a> ·
   <a href="#models">Models</a> ·
-  <a href="#cli-configuration">CLI Configuration</a> ·
-  <a href="https://omlx.ai/benchmarks">Benchmarks</a> ·
-  <a href="https://omlx.ai">oMLX.ai</a>
+  <a href="#cli-configuration">CLI Configuration</a>
 </p>
+
+> **About 0MLX (`quicksilver-ai/omlx`):** 0MLX is Quicksilver's fork of upstream [oMLX](https://github.com/jundot/omlx). Custom Metal kernels are ported to `mx.fast.metal_kernel` so 0MLX runs without full Xcode C++ extension builds, and 0MLX runs against Quicksilver's drop-in `mlx` runtime (`libquicksilver.dylib`, `0.33.0+quicksilver.1`) by default. 0MLX fails closed if stock Apple MLX or `mlx-metal` is detected unless you explicitly opt into stock MLX with `--allow-stock-mlx` or `ZEROMLX_ALLOW_STOCK_MLX=1`. The primary CLI command is **`0mlx`** (`omlx` remains installed as a compatibility alias in Python/pip installs).
 
 <p align="center">
   <b>English</b> ·
@@ -40,54 +37,163 @@
 ---
 
 <p align="center">
-  <img src="docs/images/omlx_dashboard.png" alt="oMLX Admin Dashboard" width="800">
+  <img src="docs/images/omlx_dashboard.png" alt="0MLX Admin Dashboard" width="800">
 </p>
-
-> *Every LLM server I tried made me choose between convenience and control. I wanted to pin everyday models in memory, auto-swap heavier ones on demand, set context limits - and manage it all from a menu bar.*
->
-> *oMLX persists KV cache across a hot in-memory tier and cold SSD tier - even when context changes mid-conversation, all past context stays cached and reusable across requests, making local LLMs practical for real coding work with tools like Claude Code. That's why I built it.*
 
 ## Install
 
-### macOS App
+### 1. Install 0MLX via `qpk` (Recommended)
 
-Install with Homebrew (no tap needed):
+Install `qpk` (Quicksilver's package manager) and then install `0mlx` directly from GitHub:
 
 ```bash
-brew install --cask omlx
+# 1. Install or upgrade qpk to 0.7.0 or newer (if not already installed)
+brew install quicksilver-ai/tap/qpk
+# Or via the signed installer script:
+# curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
+
+# 2. Install 0MLX (provisions hash-pinned Python dependencies + prebuilt Quicksilver MLX wheel;
+#    resolves the signed `omlx-v0.8.10` Quickpack release)
+qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.10
+
+# 3. Serve any supported model directory on Quicksilver (libquicksilver.dylib)
+0mlx serve --model-dir ~/models
 ```
 
-Or download the `.dmg` from [Releases](https://github.com/jundot/omlx/releases), drag to Applications, done. The app includes in-app auto-update, so future upgrades are just one click. The macOS app also installs a lightweight `~/.omlx/bin/omlx` CLI shim so terminal commands and Apple Shortcuts can control the app-managed server.
+Requires **qpk 0.7.0+**, Apple Silicon on **macOS 27.2+**, and Python 3.11–3.13 (`python@3.12` recommended). Dependencies are SHA-256 hash-pinned in `packages/omlx/qpk-requirements.txt` (and release wheel checksums are published with `SHA256SUMS.sig` on `quicksilver-ai/quicksilver`). No Zig toolchain or full Xcode install is required. The `qpk` package is **API-only** (`/v1/*`, `/health`, no `/admin` web UI); install via Homebrew (`quicksilver-ai/tap/zeromlx`) if you want the offline `/admin` and `/admin/chat` web UI. On macOS older than 27.2, `ZEROMLX_ALLOW_STOCK_MLX=1` (the env var only, not `--allow-stock-mlx`) only helps with a user-installed stock Apple MLX, not with the shipped Quicksilver wheel (which refuses `<27.2` unconditionally). The core hash-pinned closure covers LLM/VLM serving and does not bundle optional `[audio]` (`spacy`, `misaki`, `en_core_web_sm` for Kokoro English TTS) or `[cluster]` (`zeroconf`) extras.
 
-### Homebrew
+### 2. Install 0MLX via Homebrew
+
+Install `zeromlx` from Quicksilver's Homebrew tap (`quicksilver-ai/homebrew-tap`):
 
 ```bash
-brew tap jundot/omlx https://github.com/jundot/omlx
-brew install jundot/omlx/omlx --with-custom-kernel   # With native custom kernels (needs full Xcode)
-# No full Xcode? brew install jundot/omlx/omlx installs without the kernels
+brew install quicksilver-ai/tap/zeromlx
 
 # Upgrade to the latest version
-brew update && brew upgrade jundot/omlx/omlx
+brew update && brew upgrade zeromlx
 
-# Run as a background service (auto-restarts on crash)
-omlx start
+# Run as a managed background service (auto-restarts on crash; serves ~/.omlx/models until `0mlx serve --model-dir ~/models` has run once)
+0mlx start
 
-# Optional: MCP (Model Context Protocol) support, then restart to load it
-/opt/homebrew/opt/omlx/libexec/bin/pip install mcp
-omlx restart
+# Or run in the foreground
+0mlx serve --model-dir ~/models
 ```
 
-### From Source
+With the full name, Homebrew trusts only this formula, and it can ask you to confirm. If Homebrew later refuses to load the formula because the tap is not trusted, run `brew trust --formula quicksilver-ai/tap/zeromlx` and try again.
+
+> **Note:** The Homebrew formula installs the prebuilt Quicksilver MLX wheel and uses the same hash-pinned core lock as `qpk`, without the optional `[audio]` packages for Kokoro English TTS (`spacy`, `misaki`, `en_core_web_sm`) and `[cluster]` (`zeroconf`). Unlike the `qpk` package, it includes the offline `/admin` web UI. Optional Homebrew flags:
+> - `--with-grammar`: install `xgrammar` for grammar-constrained structured output (resolves `xgrammar`, `apache-tvm-ffi`, and `torch` ~2 GB from PyPI outside the hash-pinned core lock).
+> - Optional MCP support: `$(brew --prefix zeromlx)/libexec/bin/pip install mcp && 0mlx restart`.
+>
+> Homebrew formula names cannot start with a digit in Ruby, so the formula is named `zeromlx` (`Formula/zeromlx.rb`) and installs the `0mlx` command.
+
+### 3. Build Quicksilver MLX from Source (Advanced)
+
+If you want to build `libquicksilver.dylib` and the Python binding yourself instead of using the hash-pinned prebuilt wheels:
+
+**Requirements:** Apple Silicon Mac (macOS 27.2+ for M5 Metal 4 NAX), Python 3.11–3.13, Zig 0.17.1, and Clang (`xcode-select --install`).
+
+#### Step 1 — Clone and install 0MLX
 
 ```bash
-git clone https://github.com/jundot/omlx.git
+git clone https://github.com/quicksilver-ai/omlx.git
 cd omlx
-make install                # Editable install with the web UI and native custom kernels
-# No full Xcode? make install-no-kernels installs without the kernels
-make mcp                    # Optional: MCP support, restart `omlx serve` to load it
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+# Remove stock mlx and mlx-metal before installing a Quicksilver MLX wheel
+pip uninstall -y mlx mlx-metal
 ```
 
-Requires macOS 15.0+ (Sequoia), Python 3.11–3.13, and Apple Silicon (M1/M2/M3/M4/M5).
+#### Step 2 — Build `libquicksilver.dylib` and the Quicksilver MLX Python binding
+
+In a sibling workspace directory (with the `.venv` above still active):
+
+```bash
+# Build libquicksilver with the MLX-compatible C ABI
+git clone https://github.com/quicksilver-ai/quicksilver.git
+cd quicksilver
+zig build lib -Doptimize=ReleaseFast -Dexport-mlx-abi=true
+
+# Check out the exact mlx-c headers commit pinned by scripts/check-mlx-abi.sh
+git clone https://github.com/ml-explore/mlx-c.git ../mlx-c
+git -C ../mlx-c checkout 3a6834635226a4c3d72135ade8a5cbc8fd2cfd76
+
+# Build the Python binding against libquicksilver.dylib (requires nanobind 3.1.0)
+pip install nanobind==3.1.0
+bindings/mlx/build.sh \
+  --mlx-c "$PWD/../mlx-c" \
+  --python "$(which python3)" \
+  --qs "$PWD/zig-out/lib/libquicksilver.dylib" \
+  --out "$PWD/bindings/mlx/build"
+```
+
+#### Step 3 — Verify and launch `0mlx` on Quicksilver
+
+```bash
+export PYTHONPATH="$PWD/bindings/mlx/build/qs"
+
+# Verify Quicksilver is active (prints 0.33.0+quicksilver)
+python3 -c "import mlx.core as mx; print(mx.__version__)"
+
+# Start the server
+0mlx serve --model-dir ~/models
+```
+
+Open another terminal and confirm the server responds:
+
+```bash
+curl http://localhost:8000/v1/models
+```
+
+The OpenAI-compatible API listens on `http://localhost:8000/v1`, and the built-in web UI is at `http://localhost:8000/admin`.
+
+### 4. Opt-In Stock MLX (Foreground Only)
+
+0MLX refuses to silently fall back to stock Apple MLX. If you want to compare against stock Apple MLX `0.33.0` from a source checkout, opt in explicitly:
+
+```bash
+git clone https://github.com/quicksilver-ai/omlx.git
+cd omlx
+pip install -e .
+0mlx serve --allow-stock-mlx --model-dir ~/models
+# Or: ZEROMLX_ALLOW_STOCK_MLX=1 0mlx serve --model-dir ~/models
+```
+
+---
+
+## Benchmarks & Tested Models
+
+Measured on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** comparing **Old** (stock oMLX + Apple MLX `0.33.0` + compiled native `_ext`) vs **New** (`0mlx` on Quicksilver `libquicksilver.dylib`, zero native `_ext`). Both arms measure peak memory with the same OS metric: macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`).
+
+> **Note on tuned vs untuned models & where 0MLX is slower:**
+> On tuned models with the shipped `mlx-0.33.0+quicksilver.1` wheel (such as Qwen4 35B A3B as installed by `qpk`: **+12.4%** prefill, **+2.4%** decode, **-0.6%** peak memory, `3/3` identical text, faster on every prompt), 0MLX beats stock MLX `0.33.0` with oMLX's native kernels on both prefill and decode at 16K. At longer contexts some tuned models decode slower (listed below). Models running out of the box on 0MLX / Quicksilver **without** per-model custom tuning are typically **faster on prefill** and **use less memory** (especially at long context, where Quicksilver's `16 GiB` bounded `MemPool` keeps OS `phys_footprint` below stock MLX's large default Metal buffer cache), with **slightly slower decode** until model-specific decode tuning is applied. Plainly, 0MLX is slower than stock MLX `0.33.0` with oMLX's native kernels in these measured cases:
+> - **Untuned decode:** Qwen4 35B untuned baseline (`-10.0%` decode, `202.66` vs `225.10 tok/s`, `+6.4%` wall time; flipped to `+2.4%` at 16K and `+8.1%` at 64K on the shipped `qpk` wheel), Inkling 2 Mini 16K pre-tuning sweep (`-0.9%`) and 512K/1M tail (`-0.6%` / `-0.7%`), Muse Glimmer 1.5 30B (`-0.4%` / `-0.5%` decode and `-3.5%` / `-0.6%` / `-1.2%` prefill across 16K/64K/256K while lowering peak memory `-3.3%` to `-18.0%`), and NemoChonk Nano 95B at 64K/256K (`-1.2%` / `-3.5%` decode while speeding up prefill `+7.2%` / `+4.3%` and cutting peak memory `-3.4%` / `-3.6%`).
+> - **Qwen 3.8 Flash at 128K (tuned):** `-1.9%` decode and `+1.0%` wall time (single run), while prefill is `+2.8%` faster and peak memory `-5.2%` lower.
+> - **GLM-5.3 Flash long-context & memory:** `+0.4%` to `+0.9%` peak memory across 16K–256K, and `-2.7%` / `-3.3%` prefill (`-2.3%` decode at 256K) on 64K/256K `spec off`.
+> - **DeepSeek-V4.1-Flash (pre-PR #4 16K prefill):** `-9.1%` (`2,083` vs `2,291 tok/s`) prior to merging the zero-ext `packed_sparse_attention` Metal port; post-PR #4 on `0mlx 0.8.10` the text is identical at 64K and 256K, but the speed is **not decided** ([why](docs/benchmarks/models/deepseek-v41-flash.md)).
+
+<p align="center">
+  <img src="docs/benchmarks/charts/overview-indexed-delta.svg" alt="Old vs New 16K Indexed Comparison (Stock oMLX = 100)" width="880">
+</p>
+
+### 16K / 1024 Interleaved A/B Summary (New vs Old — Click Any Model for Full Report)
+
+| Model | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Notes |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md) *(qpk wheel)* | New / Old | **10,306.0** / 9,171.5 (+12.4%) | **239.15** / 233.56 (+2.4%) | **1.72** / 1.94 | **6.01** / 6.32 | **76.6** / 76.6 | **37.66** / 37.87 (-0.6%) | `0MLX as installed by qpk` vs `stock MLX 0.33.0 with oMLX's native kernels`; 3/3 identical text |
+| [**Qwen4 35B A3B**](docs/benchmarks/models/qwen4-35b-a3b.md) *(untuned)* | New / Old | **9,447.2** / 9,031.0 (+4.6%) | 202.66 / 225.10 (-10.0%) | **1.88** / 1.97 | 6.93 / 6.51 | 78.3 / 78.3 | **36.88** / 37.44 (-1.5%) | Pre-tuning baseline (`oMLX 0.8.5`) |
+| [**Qwen 3.8 Flash**](docs/benchmarks/models/qwen38-flash.md) | New / Old | **5,385.7** / 4,617.0 (+16.6%) | **131.09** / 128.31 (+2.2%) | **3.30** / 3.85 | **11.12** / 11.84 | 69.7 / 69.8 | **107.67** / 107.86 (-0.2%) | 3/3 identical text |
+| [**NemoChonk Nano 95B**](docs/benchmarks/models/nemochonk-nano-95b.md) | New / Old | **5,101** / 4,511 (+13.1%) | **135.4** / 130.7 (+3.6%) | n/r | n/r | n/r | **58.4** / 59.6 (-2.0%) | `2.00` vs `2.19 tok/rnd` under adaptive `dspark` |
+| [**GLM-5.3 Flash**](docs/benchmarks/models/glm-53-flash.md) *(spec off)* | New / Old | **2,060.9** / 1,938.8 (+6.3%) | **54.37** / 54.27 (+0.2%) | **7.99** / 8.49 | **26.80** / 27.34 | - / - | 119.74 / 119.16 (+0.5%) | 3/3 identical text |
+| [**DeepSeek-V4.1-Flash**](docs/benchmarks/models/deepseek-v41-flash.md) *(pre-PR #4)* | New / Old | 2,083 / 2,291 (-9.1%) | **83.4** / 81.4 (+2.5%) | n/r | n/r | 82.6 / 83.8 | 331 / 331 (0.0%) | Pre-PR #4 16K; post-PR #4 speed not decided |
+| [**Muse Glimmer 1.5 30B**](docs/benchmarks/models/muse-glimmer-15-30b.md) *(untuned)* | New / Old | 2,027.4 / 2,101.7 (-3.5%) | 47.42 / 47.62 (-0.4%) | 8.25 / 7.95 | 29.82 / 29.43 | - / - | **21.23** / 21.96 (-3.3%) | 3/3 identical text (`omlx 0.8.10`) |
+
+*Source commits and full context sweeps (16K–1M across all 7 tested models): see the [**full benchmark index and charts →**](docs/benchmarks/README.md).*
+
+### macOS App (Upstream oMLX)
+
+If you prefer upstream oMLX's menu bar app on stock MLX, download the `.dmg` from [upstream Releases](https://github.com/jundot/omlx/releases) and drag it to Applications.
 
 > **Note on native custom kernels:** GLM-5.2, MiniMax M3, and Qwen3.5 need them.
 > Without them those families silently fall back to much slower generic paths --
@@ -120,36 +226,36 @@ Launch oMLX from your Applications folder. The Welcome screen guides you through
 ### CLI
 
 ```bash
-# Managed background server (macOS app or Homebrew install)
-omlx start
-omlx stop
-omlx restart
+# Managed background server (Homebrew install)
+0mlx start
+0mlx stop
+0mlx restart
 
 # Foreground server attached to this terminal
-omlx serve --model-dir ~/models
+0mlx serve --model-dir ~/models
 ```
 
 The server discovers LLMs, VLMs, embedding models, and rerankers from subdirectories automatically. Any OpenAI-compatible client can connect to `http://localhost:8000/v1`. A built-in chat UI is also available at `http://localhost:8000/admin/chat`.
 
 ### Homebrew Service
 
-If you installed via Homebrew, you can run oMLX as a managed background service:
+If you installed via `brew install quicksilver-ai/tap/zeromlx`, you can run 0MLX as a managed background service:
 
 ```bash
-omlx start                    # Start via brew services
-omlx stop                     # Stop
-omlx restart                  # Restart
+0mlx start                       # Start via brew services
+0mlx stop                        # Stop
+0mlx restart                     # Restart
 
-brew services start omlx    # Start (auto-restarts on crash)
-brew services stop omlx     # Stop
-brew services restart omlx  # Restart
-brew services info omlx     # Check status
+brew services start zeromlx      # Start (auto-restarts on crash)
+brew services stop zeromlx       # Stop
+brew services restart zeromlx    # Restart
+brew services info zeromlx       # Check status
 ```
 
-The service runs `omlx serve` with zero-config defaults (`~/.omlx/models`, port 8000). `omlx start`, `omlx stop`, and `omlx restart` are the portable lifecycle commands; Homebrew installs delegate them to `brew services`. To customize, run `omlx serve --model-dir /your/path` once to persist settings to `~/.omlx/settings.json`.
+The service runs `0mlx serve` with zero-config defaults (`~/.omlx/models`, port 8000). `0mlx start`, `0mlx stop`, and `0mlx restart` are the portable lifecycle commands; Homebrew installs delegate them to `brew services`. To customize, run `0mlx serve --model-dir /your/path` once to persist settings to `~/.omlx/settings.json`.
 
 Logs are written to two locations:
-- **Service log**: `$(brew --prefix)/var/log/omlx.log` (stdout/stderr)
+- **Service log**: `$(brew --prefix)/var/log/0mlx.log` (stdout/stderr)
 - **Server log**: `~/.omlx/logs/server.log` (structured application log)
 
 ## Features
@@ -262,11 +368,11 @@ Set up OpenClaw, OpenCode, Codex, Hermes Agent, Copilot, Pi, Oh My Pi, Mistral V
   <img src="docs/images/omlx_integrations.png" alt="oMLX Integrations" width="720">
 </p>
 
-`omlx launch codex` and `omlx launch codex_app` give Codex a catalog of every chat model on the server, so you switch models with `/model` or the app's model picker. `--model`, the saved Codex model, or the server default picks the starting model. This needs Codex 0.148 or newer; relaunch after you add or remove models.
+`0mlx launch codex` and `0mlx launch codex_app` give Codex a catalog of every chat model on the server, so you switch models with `/model` or the app's model picker. `--model`, the saved Codex model, or the server default picks the starting model. This needs Codex 0.148 or newer; relaunch after you add or remove models.
 
-`omlx launch copilot` gives Copilot CLI a catalog of every chat model on the server, so you switch models with `/model`. `--model`, the saved Copilot model, or the server default picks the starting model. The catalog goes into Copilot's `providers.json` next to your other providers, and the file is kept at `0600` because it holds the server's API key. This needs Copilot CLI 1.0.83 or newer; relaunch after you add or remove models.
+`0mlx launch copilot` gives Copilot CLI a catalog of every chat model on the server, so you switch models with `/model`. `--model`, the saved Copilot model, or the server default picks the starting model. The catalog goes into Copilot's `providers.json` next to your other providers, and the file is kept at `0600` because it holds the server's API key. This needs Copilot CLI 1.0.83 or newer; relaunch after you add or remove models.
 
-Install [Mistral Vibe](https://github.com/mistralai/mistral-vibe) 2.26.0 or newer with `uv tool install mistral-vibe`, then run `omlx launch vibe` to select a local model, or `omlx launch vibe --model <model-id>`. Vibe's provider, model, API-key reference and context window are configured for that process through its `VIBE_*` environment overrides. Existing `config.toml`, `VIBE_HOME`, tool permissions and cloud configuration are preserved. Pass Vibe arguments after `--`, for example `omlx launch vibe --model <model-id> -- --resume`.
+Install [Mistral Vibe](https://github.com/mistralai/mistral-vibe) 2.26.0 or newer with `uv tool install mistral-vibe`, then run `0mlx launch vibe` to select a local model, or `0mlx launch vibe --model <model-id>`. Vibe's provider, model, API-key reference and context window are configured for that process through its `VIBE_*` environment overrides. Existing `config.toml`, `VIBE_HOME`, tool permissions and cloud configuration are preserved. Pass Vibe arguments after `--`, for example `0mlx launch vibe --model <model-id> -- --resume`.
 
 ### Performance Benchmark
 
@@ -392,51 +498,51 @@ Models are auto-detected by type. You can also download models directly from the
 ## CLI Configuration
 
 ```bash
-# Managed background server (macOS app or Homebrew install)
-omlx start
-omlx stop
-omlx restart
+# Managed background server (Homebrew install)
+0mlx start
+0mlx stop
+0mlx restart
 
 # Start with default settings (memory guard tier = balanced, manage via admin UI)
-omlx serve --model-dir ~/models
+0mlx serve --model-dir ~/models
 
 # Choose a memory guard tier at startup
-omlx serve --model-dir ~/models --memory-guard safe
+0mlx serve --model-dir ~/models --memory-guard safe
 
 # Set a custom memory guard ceiling in GB
-omlx serve --model-dir ~/models --memory-guard-gb 48
+0mlx serve --model-dir ~/models --memory-guard-gb 48
 
 # Enable SSD cache for KV blocks
-omlx serve --model-dir ~/models --paged-ssd-cache-dir ~/.omlx/cache
+0mlx serve --model-dir ~/models --paged-ssd-cache-dir ~/.omlx/cache
 
 # Set in-memory hot cache size
-omlx serve --model-dir ~/models --hot-cache-max-size 20%
+0mlx serve --model-dir ~/models --hot-cache-max-size 20%
 
 # Adjust max concurrent requests (default: 8)
-omlx serve --model-dir ~/models --max-concurrent-requests 16
+0mlx serve --model-dir ~/models --max-concurrent-requests 16
 
 # With MCP tools
-omlx serve --model-dir ~/models --mcp-config mcp.json
+0mlx serve --model-dir ~/models --mcp-config mcp.json
 
 # HuggingFace mirror endpoint (for restricted regions)
-omlx serve --model-dir ~/models --hf-endpoint https://hf-mirror.com
+0mlx serve --model-dir ~/models --hf-endpoint https://hf-mirror.com
 
 # API key authentication
-omlx serve --model-dir ~/models --api-key your-secret-key
+0mlx serve --model-dir ~/models --api-key your-secret-key
 # Localhost-only: skip verification via admin panel global settings
 
 # Network access requires authentication
-omlx serve --model-dir ~/models --host 0.0.0.0 --api-key your-secret-key
+0mlx serve --model-dir ~/models --host 0.0.0.0 --api-key your-secret-key
 
 # Serve the API and dashboard over HTTPS on the configured host
-omlx serve --model-dir ~/models \
+0mlx serve --model-dir ~/models \
   --host 0.0.0.0 --api-key your-secret-key \
   --tls-port 8443 \
   --tls-cert ~/certs/chain.pem \
   --tls-key ~/certs/key.pem
 
 # Inference and admin APIs only, without the web UI (not saved to settings)
-omlx serve --model-dir ~/models --headless
+0mlx serve --model-dir ~/models --headless
 ```
 
 With TLS enabled, `--host` and `--tls-port` (default `8443`) serve HTTPS, and plain HTTP on `--port` moves to `127.0.0.1` for the macOS app and other local tools. `chain.pem` starts with the server certificate, then any intermediates. The certificate must list every DNS name or IP that remote clients use, and those clients need its CA in their trust store. TLS cannot be combined with distributed inference yet.
@@ -495,11 +601,22 @@ The native custom kernels need full Xcode with the Metal toolchain (`xcodebuild 
 ### CLI Server
 
 ```bash
-git clone https://github.com/jundot/omlx.git
+git clone https://github.com/quicksilver-ai/omlx.git
 cd omlx
 make dev
 pytest
 ```
+
+### Full Apple Silicon Test Suite (Maintainers)
+
+GitHub Actions CI runs Linux-only checks that need no Metal GPU (Quickpack packaging contracts and `qpk scan` on the closure archive, benchmark chart verification, web UI Node.js tests, and the API-only server smoke). Run the full Metal/Quicksilver unit suite on Apple Silicon macOS 27.2+ hardware before merging (warm the Harmony vocab cache once before parallel xdist workers start):
+
+```bash
+python -c "from openai_harmony import load_harmony_encoding; load_harmony_encoding('HarmonyGptOss')"
+python -m pytest -m "not slow and not integration" -n 3 --dist loadgroup --no-loadscope-reorder
+```
+
+Known Quicksilver-specific expected failures (if any) are tracked in `tests/quicksilver_expected_failures.tsv`.
 
 ### Web UI
 

@@ -20,7 +20,7 @@ class OpenCodeIntegration(Integration):
             display_name="OpenCode",
             type="config_file",
             install_check="opencode",
-            install_hint="curl -fsSL https://opencode.ai/install | bash",
+            install_hint="brew install anomalyco/tap/opencode (see https://opencode.ai/docs)",
         )
 
     def get_command(self, ctx: IntegrationContext) -> str:

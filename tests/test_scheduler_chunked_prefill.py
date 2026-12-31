@@ -206,7 +206,8 @@ def test_flat_overhead_is_the_peak_of_a_chunk_that_ran_alone(
 
     def leave_many_sizes_in_the_pool(self, *args, **kwargs):
         with chunk_peak(0) if other_engine == "joins" else nullcontext():
-            for size in (96, 112, 128, 144):
+            # Quicksilver's pool rounds up to 128, 192 and 256 MB and counts that.
+            for size in (96, 112, 128, 192):
                 allocate(size)
         return forward(self, *args, **kwargs)
 
@@ -228,7 +229,7 @@ def test_flat_overhead_is_the_peak_of_a_chunk_that_ran_alone(
 
     overhead = scheduler._prefill_transient_tracker.flat_overhead_bytes_for(False)
     if other_engine == "idle":
-        assert 144 * mb <= overhead < 160 * mb
+        assert 192 * mb <= overhead < 208 * mb
     else:
         assert overhead == 0
     assert get_peak_memory() - active >= 300 * mb
@@ -2156,11 +2157,18 @@ def _cache_leaves(cache):
 
 
 def _assert_same_cache(actual, expected):
+    # On MLX 0.33 a packed forward and a single one round differently, and that adds
+    # up over the layers (2e-6 of the largest value in float32). Integer state stays
+    # exact.
     actual, expected = _cache_leaves(actual), _cache_leaves(expected)
     assert len(actual) == len(expected)
     for a, b in zip(actual, expected):
         assert a.shape == b.shape
-        assert mx.allclose(a, b, rtol=0, atol=2e-5).item()
+        if mx.issubdtype(b.dtype, mx.floating) and b.size:
+            limit = max(1e-5, 4 * mx.finfo(b.dtype).eps) * mx.abs(b).max()
+            assert (mx.abs(a - b).max() <= limit).item()
+        else:
+            assert mx.array_equal(a, b).item()
 
 
 def test_packed_wrapper_follows_a_later_patch_of_an_inherited_call():

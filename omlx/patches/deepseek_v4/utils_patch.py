@@ -152,7 +152,7 @@ def _build_patched_load_model() -> Callable:
         ):
             raise ValueError(
                 f"The model at {model_path} requires executing custom model "
-                f"code ({model_file!r}). Pass trust_remote_code=True if you "
+                f"code ({model_file!r}). Enable Trust Remote Code if you "
                 "trust this model."
             )
 

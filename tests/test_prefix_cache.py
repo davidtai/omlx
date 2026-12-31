@@ -11,6 +11,7 @@ import os
 import sys
 import time
 import types
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, patch
 
@@ -5581,7 +5582,9 @@ def test_restore_survives_the_error_of_an_earlier_read(tmp_path):
     mx.save_safetensors(earlier, {"a": mx.zeros((1 << 16,))})
     unread = mx.load(earlier)["a"]
     os.truncate(earlier, 64)
-    mx.async_eval(unread)
+    # Quicksilver raises the error here, stock MLX on a later eval.
+    with suppress(RuntimeError):
+        mx.async_eval(unread)
 
     restored, tokens = _restore(cache, total, "restore")
 

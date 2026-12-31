@@ -184,5 +184,18 @@ def _custom_kernel_build_kwargs() -> dict:
     }
 
 
+def _optional_readme_kwargs() -> dict:
+    readme_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "README.md")
+    if os.path.isfile(readme_path):
+        with open(readme_path, encoding="utf-8") as fh:
+            text = fh.read()
+    else:
+        text = "0MLX: LLM inference server for Apple Silicon, powered by Quicksilver"
+    return {
+        "long_description": text,
+        "long_description_content_type": "text/markdown",
+    }
+
+
 if __name__ == "__main__":
-    setup(**_custom_kernel_build_kwargs())
+    setup(**_optional_readme_kwargs(), **_custom_kernel_build_kwargs())

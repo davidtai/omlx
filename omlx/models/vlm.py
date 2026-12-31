@@ -207,6 +207,20 @@ class VLMModelAdapter(nn.Module):
             **kwargs,
         )
 
+    def mtp_update_cache_only(
+        self,
+        hidden_states,
+        next_token_ids,
+        mtp_cache,
+        **kwargs,
+    ) -> bool:
+        if kwargs:
+            return False
+        fn = getattr(self._language_model, "mtp_update_cache_only", None)
+        if not callable(fn):
+            return False
+        return bool(fn(hidden_states, next_token_ids, mtp_cache))
+
     def make_mtp_cache(self):
         make_cache = getattr(self._language_model, "make_mtp_cache", None)
         return make_cache() if callable(make_cache) else []

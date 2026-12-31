@@ -144,6 +144,10 @@ class TestCLIHelp:
 class TestLifecycleCommand:
     """Tests for managed background server lifecycle commands."""
 
+    @pytest.fixture(autouse=True)
+    def _allow_stock_mlx_in_unit_tests(self, monkeypatch):
+        monkeypatch.setenv("ZEROMLX_ALLOW_STOCK_MLX", "1")
+
     @staticmethod
     def _args(command, **overrides):
         values = {"command": command, "timeout": 1.0, "no_wait": False}
@@ -263,6 +267,20 @@ class TestLifecycleCommand:
 
         assert cli.lifecycle_command(self._args("start")) == 0
         run_brew.assert_called_once_with("start")
+
+    def test_brew_service_name_picks_zeromlx_or_omlx(self, monkeypatch):
+        """_brew_service_name selects zeromlx for zeromlx cellar or 0mlx argv[0], else omlx."""
+        monkeypatch.setattr(sys, "prefix", "/opt/homebrew/Cellar/zeromlx/0.8.9/libexec")
+        monkeypatch.setattr(sys, "argv", ["/opt/homebrew/bin/omlx", "start"])
+        assert cli._brew_service_name() == "zeromlx"
+
+        monkeypatch.setattr(sys, "prefix", "/tmp/venv")
+        monkeypatch.setattr(sys, "argv", ["/opt/homebrew/bin/0mlx", "start"])
+        assert cli._brew_service_name() == "zeromlx"
+
+        monkeypatch.setattr(sys, "prefix", "/opt/homebrew/Cellar/omlx/0.8.9/libexec")
+        monkeypatch.setattr(sys, "argv", ["/opt/homebrew/bin/omlx", "start"])
+        assert cli._brew_service_name() == "omlx"
 
 
 class TestCLIEntryPoint:
@@ -1215,6 +1233,10 @@ class TestLaunchArgvParsing:
 class TestServeCommandFunctions:
     """Tests for serve command function."""
 
+    @pytest.fixture(autouse=True)
+    def _allow_stock_mlx_in_unit_tests(self, monkeypatch):
+        monkeypatch.setenv("ZEROMLX_ALLOW_STOCK_MLX", "1")
+
     @staticmethod
     def _make_serve_args(tmp_path, host="127.0.0.1", port=8000, **overrides):
         defaults = {
@@ -1562,6 +1584,7 @@ class TestServeCommandFunctions:
 
         fake_mlx = ModuleType("mlx")
         fake_mlx_core = ModuleType("mlx.core")
+        fake_mlx_core.__version__ = "0.33.0+quicksilver"
         fake_mlx_core.device_info = lambda: {"memory_size": 0}
         fake_mlx_core.set_cache_limit = MagicMock()
         fake_mlx.core = fake_mlx_core
@@ -1644,6 +1667,7 @@ class TestServeCommandFunctions:
         monkeypatch.setattr(omlx, "server", fake_server, raising=False)
         fake_mlx = ModuleType("mlx")
         fake_mlx_core = ModuleType("mlx.core")
+        fake_mlx_core.__version__ = "0.33.0+quicksilver"
         fake_mlx_core.device_info = lambda: {"memory_size": 0}
         fake_mlx_core.set_cache_limit = MagicMock()
         fake_mlx.core = fake_mlx_core

@@ -209,6 +209,28 @@ def _register_mtp_classes(g5_lang: Any) -> None:
             x = self.eh_proj(mx.concatenate([e, self.hnorm(h)], axis=-1))
             return self.block(x, mask, cache)
 
+        def update_cache_only(self, h, embed_tokens, input_ids, cache) -> bool:
+            if (
+                cache is None
+                or len(cache) != 2
+                or cache[0] is None
+                or cache[1] is None
+                or h.ndim != 3
+                or h.shape[0] != 1
+                or not isinstance(getattr(cache[0], "offset", None), int)
+                or isinstance(
+                    self.block.self_attn.indexer._processed(cache[1]), list
+                )
+            ):
+                return False
+            e = self.enorm(embed_tokens(input_ids))
+            x = self.eh_proj(mx.concatenate([e, self.hnorm(h)], axis=-1))
+            return bool(
+                self.block.self_attn.update_cache_only(
+                    self.block.input_layernorm(x), cache
+                )
+            )
+
     g5_lang._MTPDecoderLayer = _MTPDecoderLayer
     g5_lang.Glm5NextMTPBlock = Glm5NextMTPBlock
 
@@ -839,6 +861,21 @@ def _patch_language_model(g5_lang: Any) -> None:
             return logits, h
         return logits
 
+    def mtp_update_cache_only(self, h, input_ids, cache=None, **kwargs) -> bool:
+        if (
+            kwargs
+            or not hasattr(self, "mtp")
+            or len(self.mtp) != 1
+            or cache is None
+            or len(cache) != 2
+            or h.ndim != 3
+            or h.shape[0] != 1
+        ):
+            return False
+        return self.mtp[0].update_cache_only(
+            h, self.model.embed_tokens, input_ids, cache
+        )
+
     def sanitize(self, weights):
         """Preserve the nextn MTP layer and rebind it under ``mtp.<i>.*``.
 
@@ -926,6 +963,7 @@ def _patch_language_model(g5_lang: Any) -> None:
     cls.__init__ = __init__
     cls.__call__ = __call__
     cls.mtp_forward = mtp_forward
+    cls.mtp_update_cache_only = mtp_update_cache_only
     cls.make_mtp_cache = make_mtp_cache
     cls.mtp_clamp_accept = mtp_clamp_accept
     cls.rollback_speculative_cache = rollback_speculative_cache

@@ -1,0 +1,10 @@
+package:
+  name: omlx
+  version: 0.8.11
+  publish: true
+  kind: lib
+  license: Apache-2.0
+  description: "0MLX: LLM inference server for Apple Silicon, powered by Quicksilver"
+
+bin:
+  0mlx: bin/0mlx

@@ -97,7 +97,7 @@
   "status.clear_alltime": "Clear",
   "status.clear_alltime_tooltip": "Clear all-time metrics",
   "status.clear_ssd_cache_tooltip": "Delete all SSD cache",
-  "status.clear_ssd_cache_confirm": "Delete all SSD cache?",
+  "status.clear_ssd_cache_confirm": "Delete all SSD cache and stored responses?",
   "status.runtime_cache.observability": "Runtime Cache Observability",
   "status.runtime_cache.tier_memory": "Memory",
   "status.runtime_cache.tier_ssd": "SSD",

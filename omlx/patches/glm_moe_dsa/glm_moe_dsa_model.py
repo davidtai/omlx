@@ -206,6 +206,34 @@ class GlmMoeDsaAttention(DeepseekV32Attention):
         if self.skip_topk:
             self.indexer = None
 
+    def update_cache_only(self, x: mx.array, cache: Optional[Any] = None) -> bool:
+        """Update latent KV, RoPE K, and indexer KV caches without Q/attention/O-proj."""
+        if (
+            cache is None
+            or len(cache) != 2
+            or cache[0] is None
+            or x.ndim != 3
+            or x.shape[0] != 1
+            or not isinstance(getattr(cache[0], "offset", None), int)
+        ):
+            return False
+        if self.indexer is not None and (
+            cache[1] is None or not isinstance(getattr(cache[1], "offset", None), int)
+        ):
+            return False
+        B, L, _ = x.shape
+        compressed_kv = self.kv_a_proj_with_mqa(x)
+        compressed_kv, k_pe = mx.split(compressed_kv, [self.kv_lora_rank], axis=-1)
+        k_pe = k_pe.reshape(B, L, 1, self.qk_rope_head_dim).transpose(0, 2, 1, 3)
+        kv_latent = self.kv_a_layernorm(compressed_kv)
+        offset = cache[0].offset
+        k_pe = self.rope(k_pe, offset)
+        kv_latent = mx.expand_dims(kv_latent, axis=1)
+        cache[0].update_and_fetch(kv_latent, k_pe)
+        if self.indexer is not None:
+            return self.indexer.update_cache_only(x, cache[1])
+        return True
+
     def __call__(
         self,
         x: mx.array,

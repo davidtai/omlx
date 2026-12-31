@@ -56,6 +56,15 @@ if sys.platform == "darwin":
         _libc.host_page_size(_MACH_HOST, ctypes.byref(_ps))
         if _ps.value > 0:
             _VM_PAGE_SIZE = int(_ps.value)
+        if hasattr(_libc, "sysctlbyname"):
+            _libc.sysctlbyname.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_size_t),
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+            ]
+            _libc.sysctlbyname.restype = ctypes.c_int
     except Exception:  # noqa: BLE001
         _libc = None
         _MACH_HOST = None
@@ -102,6 +111,28 @@ def get_total_memory() -> int:
         logger.debug("psutil total memory fallback failed: %s", exc)
 
     return 0
+
+
+def read_sysctl_int(name: str) -> int | None:
+    """Read a 32-bit or 64-bit integer sysctl directly via ``libc.sysctlbyname``.
+
+    Returns None on non-macOS, when the key is missing, or when the value is
+    not a 4-byte or 8-byte integer. Never forks or spawns a subprocess.
+    """
+    if _libc is None:
+        return None
+    fn = getattr(_libc, "sysctlbyname", None)
+    if fn is None:
+        return None
+    try:
+        buf = ctypes.create_string_buffer(8)
+        size = ctypes.c_size_t(8)
+        rc = fn(name.encode("ascii"), buf, ctypes.byref(size), None, 0)
+        if rc != 0 or size.value not in (4, 8):
+            return None
+        return int.from_bytes(buf.raw[: size.value], sys.byteorder, signed=True)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def get_macos_vm_stats() -> dict[str, int] | None:

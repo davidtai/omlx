@@ -1602,6 +1602,8 @@ async def _apply_model_dirs_runtime(
             )
     except Exception as e:
         return False, f"Failed to discover models: {e}", settings_result
+    finally:
+        _server_state.select_default_model()
 
     dir_count = len(active_model_dirs)
     return (
@@ -3914,8 +3916,10 @@ async def update_model_settings(
     if request.is_default is not None and server_state:
         if request.is_default:
             server_state.default_model = model_id
+            server_state.default_model_off = False
         elif server_state.default_model == model_id:
             server_state.default_model = None
+            server_state.default_model_off = True
     if "model_type_override" in sent:
         entry.model_type = staged.model_type
         entry.engine_type = staged.engine_type
@@ -6591,6 +6595,11 @@ def _scan_offline_gdn_sidecars(
     return count, total_bytes
 
 
+def _get_responses_store():
+    state = _get_server_state() if _get_server_state is not None else None
+    return getattr(state, "responses_store", None)
+
+
 def _build_runtime_cache_observability(
     global_settings,
     model_filter: str = "",
@@ -6951,6 +6960,15 @@ def _build_runtime_cache_observability(
         payload["total_size_bytes"] += size
     except OSError as exc:
         logger.warning("Failed to scan Splash SSD cache: %s", exc)
+
+    responses_store = _get_responses_store()
+    if responses_store is not None:
+        try:
+            files, size = responses_store.disk_usage()
+            payload["total_num_files"] += files
+            payload["total_size_bytes"] += size
+        except OSError as exc:
+            logger.warning("Failed to scan stored responses: %s", exc)
     return payload
 
 
@@ -7484,7 +7502,7 @@ def _iter_loaded_schedulers():
 
 @router.post("/api/ssd-cache/clear")
 async def clear_ssd_cache(is_admin: bool = Depends(require_admin)):
-    """Clear all SSD cache files for all loaded models.
+    """Clear all SSD cache files for all loaded models, and stored responses.
 
     Uses loaded models' SSD cache managers when available.  Falls back to
     direct filesystem deletion so caches can be wiped even when no model
@@ -7492,7 +7510,7 @@ async def clear_ssd_cache(is_admin: bool = Depends(require_admin)):
     """
     total_deleted = 0
     distributed_ranks = 0
-    distributed_failures = []
+    failures = []
 
     global_settings = _get_global_settings()
     if global_settings is not None:
@@ -7527,7 +7545,7 @@ async def clear_ssd_cache(is_admin: bool = Depends(require_admin)):
                     model_id,
                     exc,
                 )
-                distributed_failures.append(f"{model_id}: {exc}")
+                failures.append(f"{model_id}: {exc}")
             continue
         ssd_manager = getattr(scheduler, "paged_ssd_cache_manager", None)
         if ssd_manager is not None:
@@ -7595,12 +7613,20 @@ async def clear_ssd_cache(is_admin: bool = Depends(require_admin)):
                 distributed_ranks = configured_ranks
             except Exception as exc:
                 logger.warning("Failed to clean cold peer SSD cache: %s", exc)
-                distributed_failures.append(f"cold cluster peers: {exc}")
+                failures.append(f"cold cluster peers: {exc}")
 
-    if distributed_failures:
+    responses_store = _get_responses_store()
+    if responses_store is not None:
+        try:
+            total_deleted += responses_store.clear()
+        except OSError as exc:
+            logger.warning("Failed to clear stored responses: %s", exc)
+            failures.append(f"stored responses: {exc}")
+
+    if failures:
         raise HTTPException(
             status_code=503,
-            detail="; ".join(distributed_failures)[:1000],
+            detail="; ".join(failures)[:1000],
         )
     return {
         "status": "ok",
@@ -8573,6 +8599,9 @@ def _refresh_pool_after_delete(model_name: str, engine_pool, global_settings) ->
     )
     if settings_manager:
         engine_pool.apply_settings_overrides(settings_manager)
+    server_state = _get_server_state() if _get_server_state is not None else None
+    if server_state is not None:
+        server_state.select_default_model()
     logger.info("Model pool refreshed after deletion")
 
 

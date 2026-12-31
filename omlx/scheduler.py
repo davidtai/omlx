@@ -93,6 +93,7 @@ from .patches.mlx_lm_mtp.batch_generator import (
     _live_processors,
     interrupt_batch_timing,
 )
+from .patches.prefill_last_logits import cache_only_prefill
 from .patches.vlm_batch_kv_capacity import (
     _EARLY_GROWTH_MIN_BYTES,
     allow_early_kv_growth,
@@ -2269,9 +2270,10 @@ _HY_V4_PREFILL_FLOOR = 4096
 def _glm5_next_prefill_floor() -> int:
     """Return the wide-prefill floor for GLM-5.3 (0 when the host cannot use it).
 
-    Wider chunks require the native sparse MLA path. NAX hosts also need the
-    tensor-unit sparse MLA: its attention cost per query does not depend on
-    the chunk, so a wider chunk feeds the MoE more rows.
+    Wider chunks require the fused sparse MLA path: on NAX hosts that is the
+    tensor-unit sparse MLA kernel (whose attention cost per query does not
+    depend on the chunk, so a wider chunk feeds the MoE more rows); on non-NAX
+    hosts it is ``sparse_mla_attention``.
     """
     try:
         from .custom_kernels.attention import fast
@@ -2279,13 +2281,11 @@ def _glm5_next_prefill_floor() -> int:
         from .patches.glm_moe_dsa.sparse_mla_nax import nax_sparse_mla_available
         from .settings import get_system_memory
 
-        if not fast.is_native_available() or not fast.has_symbol(
-            "sparse_mla_attention"
-        ):
-            return 0
         if get_system_memory() < 64 * 1024**3:
             return 0
-        if not is_nax_available() or nax_sparse_mla_available():
+        if nax_sparse_mla_available():
+            return 4096
+        if not is_nax_available() and fast.has_kernel("sparse_mla_attention"):
             return 4096
     except Exception:
         logger.debug("glm5_next prefill floor probe failed", exc_info=True)
@@ -3925,9 +3925,7 @@ class Scheduler:
             if is_qwen4:
                 from .custom_kernels.attention import fast
 
-                if not fast.is_native_available() or not fast.has_symbol(
-                    "sparse_gqa_attention"
-                ):
+                if not fast.has_kernel("sparse_gqa_attention"):
                     return 0
             if model_type.startswith("glm5_next"):
                 return _glm5_next_prefill_floor()
@@ -3995,10 +3993,7 @@ class Scheduler:
             from .custom_kernels.nax import is_nax_available
             from .settings import get_system_memory
 
-            if not (
-                fast.is_native_available()
-                and fast.has_symbol("sparse_gqa_attention")
-            ):
+            if not fast.has_kernel("sparse_gqa_attention"):
                 return 0
             # Offloaded experts are streamed once per prefill forward, so a
             # wider step reads them fewer times; the memory guard still clamps it.
@@ -5127,6 +5122,7 @@ class Scheduler:
                 prompt_cache=prompt_cache,
             )
 
+        in_flight = None  # marker of an overlapped chunk that may still run
         while input_arr.shape[1] > 0:
             _trace_chunk_start = time.perf_counter()
             _trace_processed_before = processed_tokens
@@ -5323,11 +5319,20 @@ class Scheduler:
                     first_chunk=processed_tokens == 0,
                 )
                 _bind_prefill_prompt_ids(self.model, request)
-                prefill_out = prefill_model(
-                    input_arr[:, :n_to_process],
-                    cache=prompt_cache,
-                    **model_kwargs,
+                allow_stop = (
+                    capture_from is None
+                    and not model_kwargs.get("return_hidden")
+                    and not model_kwargs.get("capture_layer_ids")
                 )
+                prefill_out = None
+                with cache_only_prefill(
+                    self.model, prompt_cache, allow_stop=allow_stop
+                ):
+                    prefill_out = prefill_model(
+                        input_arr[:, :n_to_process],
+                        cache=prompt_cache,
+                        **model_kwargs,
+                    )
                 if capture_from is not None:
                     self._dflash_seed_prefill(
                         request, prefill_out, capture_from, chunk_start + capture_from
@@ -5335,10 +5340,33 @@ class Scheduler:
                 if "logits_to_keep" in model_kwargs:
                     request.prompt_logits = getattr(prefill_out, "logits", prefill_out)
                 del prefill_out
-                mx.eval(
-                    [] if request.prompt_logits is None else request.prompt_logits,
-                    [c.state for c in prompt_cache],
+                # The first chunk runs alone: the memory guard learns from it.
+                settled = in_flight is None
+                overlap = (
+                    processed_tokens > 0
+                    and request.prompt_logits is None
+                    and Scheduler._may_overlap_prefill_chunk(
+                        self, prompt_cache, rest, boundary_enabled
+                    )
                 )
+                settled = settled and not overlap
+                if overlap:
+                    # Submit this chunk and encode the next one while it runs.
+                    # The marker is a new one-element array, so waiting on it
+                    # holds no KV buffer and in-place cache updates still work.
+                    state = [c.state for c in prompt_cache]
+                    marker = mx.sum(state[-1][0][..., -1:, :1])
+                    mx.async_eval(state, marker)
+                    del state
+                    if in_flight is not None:
+                        mx.eval(in_flight)  # never more than one chunk ahead
+                    in_flight = marker
+                else:
+                    mx.eval(
+                        [] if request.prompt_logits is None else request.prompt_logits,
+                        [c.state for c in prompt_cache],
+                    )
+                    in_flight = None
                 input_arr = input_arr[:, n_to_process:]
                 if embeds_array is not None:
                     embeds_array = embeds_array[:, n_to_process:]
@@ -5364,24 +5392,27 @@ class Scheduler:
                         base_size + processed_tokens,
                     )
                 gathered_core = actual_gathered_core
-            self._record_chunk_transient(
-                n_to_process,
-                _throttle_pre,
-                _throttle_post,
-                request_id=request.request_id,
-                loop_label="external",
-                kv_len=base_size + processed_tokens,
-                requested_step=prefill_step_size,
-                throttled=throttled,
-                gathered_core=gathered_core,
-                peak_growth_bytes=peak.growth_bytes,
-                unowned_pool_bytes=Scheduler._unowned_pool_bytes(
-                    self,
+            # An overlapped chunk, or one that follows it, shares its memory with
+            # another: its growth would teach the guard a wrong price.
+            if settled:
+                self._record_chunk_transient(
                     n_to_process,
-                    _pre_total - _pre_active,
-                    _post_total - _post_active,
-                ),
-            )
+                    _throttle_pre,
+                    _throttle_post,
+                    request_id=request.request_id,
+                    loop_label="external",
+                    kv_len=base_size + processed_tokens,
+                    requested_step=prefill_step_size,
+                    throttled=throttled,
+                    gathered_core=gathered_core,
+                    peak_growth_bytes=peak.growth_bytes,
+                    unowned_pool_bytes=Scheduler._unowned_pool_bytes(
+                        self,
+                        n_to_process,
+                        _pre_total - _pre_active,
+                        _post_total - _post_active,
+                    ),
+                )
             self._maybe_record_fixed_state_bytes(prompt_cache)
             # Enforcer-requested hard-pressure drain. The flag's normal
             # consumption point is the end-of-step cleanup, but this loop
@@ -5458,21 +5489,26 @@ class Scheduler:
                 Scheduler._clear_cache(self)
                 raise _PrefillAbortedError(abort_uids, processed_tokens)
 
-            if self._should_clear_prompt_pool(
-                n_tokens
-            ) and not Scheduler._next_chunk_fits_beside_pool(
-                self,
-                _expected_chunk_len(
-                    self._prefill_step_size_for_progress(processed_tokens, rest),
-                    rest,
+            # Reclaim Metal intermediates between prefill chunks. An overlapped
+            # chunk is still running: the pool must not be cleared under it, and
+            # the next chunk reuses its buffers.
+            if (
+                not overlap
+                and self._should_clear_prompt_pool(n_tokens)
+                and not Scheduler._next_chunk_fits_beside_pool(
+                    self,
+                    _expected_chunk_len(
+                        self._prefill_step_size_for_progress(processed_tokens, rest),
+                        rest,
+                        base_size + processed_tokens,
+                        boundary_enabled,
+                        block_size,
+                        (system_at, tail_at),
+                    )
+                    if rest > 0
+                    else 0,
                     base_size + processed_tokens,
-                    boundary_enabled,
-                    block_size,
-                    (system_at, tail_at),
                 )
-                if rest > 0
-                else 0,
-                base_size + processed_tokens,
             ):
                 Scheduler._clear_cache(self)
             if vlm_embeds is None:
@@ -7461,6 +7497,29 @@ class Scheduler:
                 ),
             )
 
+    def _may_overlap_prefill_chunk(
+        self, prompt_cache: list[Any], rest: int, boundary_enabled: bool
+    ) -> bool:
+        """Whether the next prefill chunk may be encoded while this one runs.
+
+        Off for the last chunk, for boundary snapshots (they read the cache),
+        while other requests decode, when the last cache holds no array to
+        wait on, and above half of the memory limit, where the guards need
+        settled numbers.
+        """
+        if rest <= 0 or boundary_enabled or self._decode_contention():
+            return False
+        state = prompt_cache[-1].state if prompt_cache else None
+        if (
+            not isinstance(state, (list, tuple))
+            or not state
+            or not isinstance(state[0], mx.array)
+            or state[0].ndim < 2
+        ):
+            return False
+        limit = self._memory_limit_bytes
+        return limit <= 0 or 2 * self._current_usage_bytes() < limit
+
     def _next_chunk_fits_beside_pool(self, next_tokens: int, kv_len: int) -> bool:
         if next_tokens <= 0 or getattr(self.model, "bounds_prefill_pool", False) is not True:
             return False
@@ -8340,7 +8399,14 @@ class Scheduler:
             first_chunk=state.tokens_processed == 0,
         )
         _bind_prefill_prompt_ids(self.model, state.request)
-        prefill_out = prefill_model(chunk, cache=state.cache, **chunk_kwargs)
+        allow_stop = (
+            capture_from is None
+            and not chunk_kwargs.get("return_hidden")
+            and not chunk_kwargs.get("capture_layer_ids")
+        )
+        prefill_out = None
+        with cache_only_prefill(self.model, state.cache, allow_stop=allow_stop):
+            prefill_out = prefill_model(chunk, cache=state.cache, **chunk_kwargs)
         if capture_from is not None:
             self._dflash_seed_prefill(
                 state.request, prefill_out, capture_from, chunk_start + capture_from
@@ -8369,7 +8435,12 @@ class Scheduler:
                     next_prefill_tokens=next_n,
                 )
             )
-        run_packed_prefill(self.model, rows)
+        with cache_only_prefill(
+            self.model,
+            [row.cache for row in rows],
+            packed=True,
+        ):
+            run_packed_prefill(self.model, rows)
         mx.eval([c.state for plan in plans for c in plan.state.cache])
 
     def _finish_prefill_row(self, plan: _PrefillChunkPlan) -> None:

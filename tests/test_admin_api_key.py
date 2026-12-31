@@ -10,9 +10,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from omlx.admin.auth import validate_api_key, verify_any_api_key, verify_api_key
+from omlx.api.responses_utils import ResponseStore
 from omlx.model_settings import ModelSettings
 from omlx.settings import GlobalSettings
 import omlx.server  # noqa: F401 — ensure server module is imported first (triggers set_admin_getters)
@@ -1490,6 +1492,49 @@ async def test_offline_ssd_sidecar_usage_and_clear(tmp_path, monkeypatch, includ
     after = admin_routes._build_runtime_cache_observability(settings)
     assert after["total_num_files"] == 0
     assert after["total_size_bytes"] == 0
+
+
+@pytest.mark.asyncio
+async def test_stored_responses_count_in_ssd_usage_and_clear(tmp_path, monkeypatch):
+    settings = GlobalSettings(base_path=tmp_path)
+    cache_dir = settings.cache.get_ssd_cache_dir(tmp_path)
+    store = ResponseStore(state_dir=cache_dir / "response-state")
+    store.put("resp_1", {"id": "resp_1"})
+    record = cache_dir / "response-state" / "resp_1.json"
+    block = cache_dir / "b" / "abcd.safetensors"
+    block.parent.mkdir()
+    block.write_bytes(b"kv")
+    monkeypatch.setattr(
+        admin_routes, "_get_server_state", lambda: SimpleNamespace(responses_store=store)
+    )
+    monkeypatch.setattr(admin_routes, "_get_global_settings", lambda: settings)
+    monkeypatch.setattr(
+        admin_routes,
+        "_get_engine_pool",
+        lambda: SimpleNamespace(get_status=lambda: {"models": []}, _entries={}),
+    )
+    monkeypatch.setattr(
+        admin_routes, "_clear_cold_remote_cluster_cache_roots", lambda _: (0, 0)
+    )
+    before = admin_routes._build_runtime_cache_observability(settings)
+    assert before["total_num_files"] == 2
+    assert before["total_size_bytes"] == 2 + record.stat().st_size
+
+    result = await admin_routes.clear_ssd_cache(is_admin=True)
+    assert result["total_deleted"] == 2
+    assert not record.exists()
+    assert store.get("resp_1") is None
+    after = admin_routes._build_runtime_cache_observability(settings)
+    assert after["total_num_files"] == after["total_size_bytes"] == 0
+
+    def denied():
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(store, "clear", denied)
+    with pytest.raises(HTTPException) as error:
+        await admin_routes.clear_ssd_cache(is_admin=True)
+    assert error.value.status_code == 503
+    assert "stored responses: denied" in error.value.detail
 
 
 @pytest.mark.parametrize("link_level", ["root", "signature", "file"])

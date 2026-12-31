@@ -371,6 +371,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--activation-fp16", action="store_true")
     parser.add_argument("--resident", type=int)
     args = parser.parse_args(argv)
+    from ..backend_guard import (
+        QuicksilverBackendRequiredError,
+        require_quicksilver_backend,
+    )
+
+    try:
+        require_quicksilver_backend()
+    except QuicksilverBackendRequiredError as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return 1
+
     # The session token arrives on stdin so it never shows up in ps.
     token = sys.stdin.readline().strip().encode()
     if not token:

@@ -7,3 +7,27 @@ omlx/custom_kernels/trellis/encode.py (trellis tile search) and
 omlx/oqh/quantize.py (rounding recipe). Both files are modified for oMLX.
 The oQh format version 2 decoders follow the FITQ format specification
 (FORMAT.md), licensed under CC BY 4.0.
+
+This product includes tokenizer and processor modules vendored from:
+- Qwen/Qwen4-35B-A3B and unsloth/Qwen4-35B-A3B-MLX-4bit (Alibaba Cloud, licensed
+  under the Apache License, Version 2.0):
+  omlx/patches/_pinned_tokenizers/{encoding_qwen4_87779bb0,encoding_qwen4_65b904c1,tokenization_qwen4_5c39c60c,tokenization_qwen4_e0c51e62,processing_qwen4_8dc71255}.py
+  (tokenization and processing modules modified to bind the revision-matched
+  encoder class via _chat_encoder_cls).
+- baidu/ERNIE-5.5-Flash-Preview (Baidu, licensed under the Apache License, Version 2.0):
+  omlx/patches/_pinned_tokenizers/{encoding_ernie,decoding_ernie,tokenization_ernie}.py
+  (tokenization_ernie.py modified to preserve tokenizer_file without setting
+  trust_remote_code).
+
+This product bundles offline web UI assets under apps/omlx-web/omlx_web/static/
+under their respective permissive licenses (full copyright notices and license
+texts are shipped in apps/omlx-web/omlx_web/THIRD-PARTY-LICENSES.txt):
+- Alpine.js v3.14.8 (MIT License)
+- Lucide v0.453.0 (ISC License)
+- Marked v12.0.0 & marked-highlight v2.0.6 (MIT License)
+- Highlight.js v11.9.0 & GitHub themes (BSD-3-Clause License)
+- KaTeX v0.16.9 & KaTeX fonts (MIT License / SIL Open Font License 1.1)
+- Gridstack v13.3.0 (MIT License)
+- DOMPurify v3.2.4 (Apache License 2.0, elected from dual Apache-2.0 / MPL-2.0)
+- Tailwind CSS (MIT License)
+- Inter & Noto Sans (JP, KR, SC, TC) web fonts (SIL Open Font License 1.1)

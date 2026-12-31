@@ -746,6 +746,14 @@ def _load_bench_corpus(
     profile = BenchmarkContextProfile(context_profile)
     spec = BENCHMARK_CONTEXT_PROFILES[profile]
     path = _BENCH_CORPUS_DIR / spec.filename
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Benchmark corpus '{spec.filename}' not found at {path}. "
+            "Bundled benchmark corpora (omlx/admin/bench_corpora/) are omitted "
+            "from the Quickpack serving package; install 0MLX from the full "
+            "quicksilver-ai/omlx source repository or Homebrew formula to run "
+            "built-in corpus benchmarks."
+        )
     corpus = path.read_text(encoding="utf-8")
     if spec.start_marker:
         start = corpus.find(spec.start_marker)

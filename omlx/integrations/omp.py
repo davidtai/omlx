@@ -33,8 +33,7 @@ class OhMyPiIntegration(Integration):
             type="config_file",
             install_check="omp",
             install_hint=(
-                "bun install -g @oh-my-pi/pi-coding-agent "
-                "(or: curl -fsSL https://omp.sh/install | sh)"
+                "bun install -g @oh-my-pi/pi-coding-agent (see https://omp.sh)"
             ),
         )
 

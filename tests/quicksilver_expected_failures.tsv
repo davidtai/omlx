@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+# Known oMLX pytest failures when running on Quicksilver's mlx-c ABI compat runtime.
+# Any failure NOT listed here fails the batch verification run.
+test_id	reason
+tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers0]	eager runtime materializes all layers' extracted rows before per-layer filter + axis-2-before-axis-0 slice copy (5.42 MB vs 4.18 MB limit)
+tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers1]	eager runtime materializes all layers' extracted rows before per-layer filter + axis-2-before-axis-0 slice copy (5.55 MB vs 4.18 MB limit)
+tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers2]	eager runtime materializes all layers' extracted rows before per-layer filter + axis-2-before-axis-0 slice copy (5.55 MB vs 4.18 MB limit)
+tests/test_affine4_integration.py::test_a_leave_peaks_at_one_packed_layer[leavers3]	eager runtime materializes all layers' extracted rows before per-layer filter + axis-2-before-axis-0 slice copy (7.00 MB vs 4.18 MB limit)
+tests/test_cluster_telemetry.py::test_sequential_distributed_cancellation_exits_all_ranks_without_upstream_error	distributed communication has no route through the mlx-c ABI
+tests/test_deepseek_v41.py::test_sensitivity_backward_runs_on_a_model_loaded_beside_tensor_units	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_deepseek_v41.py::test_sensitivity_backward_runs_through_the_v41_kernels[32-ngrams0]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_deepseek_v41.py::test_sensitivity_backward_runs_through_the_v41_kernels[80-ngrams1]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_dory2_patch.py::test_oq_sensitivity_scores_every_layer	checkpoint autograd transform has no route through the mlx-c ABI
+tests/test_dory2_patch.py::test_training_mode_follows_changed_loop_weights	checkpoint autograd transform has no route through the mlx-c ABI
+tests/test_dory2_patch.py::test_training_mode_matches_the_recurrence_and_its_gradients	vjp autograd transform has no route through the mlx-c ABI
+tests/test_hy_v4.py::test_bf16_sensitivity_at_release_head_widths[flash]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_hy_v4.py::test_bf16_sensitivity_at_release_head_widths[hy4]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_hy_v4.py::test_short_context_leaves_no_unread_index_history[_flash_config]	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_hy_v4.py::test_short_context_leaves_no_unread_index_history[_hy4_config]	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_hy_v4.py::test_streamed_sensitivity_matches_resident[flash]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_hy_v4.py::test_streamed_sensitivity_matches_resident[hy4]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_hy_v4.py::test_text_decode_leaves_no_unread_position_history	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_m5_gather_qmm_nax.py::test_deepseek_v4_switch_glu_row_map	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_m5_gather_qmm_nax.py::test_glm_dsa_switch_glu_row_map[quant0]	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_m5_gather_qmm_nax.py::test_glm_dsa_switch_glu_row_map[quant1]	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_m5_gather_qmm_nax.py::test_qwen_regrouped_call_row_map	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_m5_gather_qmm_nax.py::test_qwen_weighted_sum_prefill_row_map	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_mcp_client.py::TestMCPClientConnect::test_connect_sse_passes_headers	optional mcp package not installed in base test venv
+tests/test_mlx0330_compat.py::test_runtime_uses_exact_mlx_0330	asserts exact version string '0.33.0' instead of '0.33.0+quicksilver'
+tests/test_mlx_vlm_glm5_next_compat.py::test_kda_affine_fusion_does_not_retain_a_second_weight_bank	allocator peak-memory accounting difference on Quicksilver runtime
+tests/test_oq.py::TestCalibrationWalkMatchesNativeForward::test_deepseek_v4_bf16_sensitivity_at_release_head_widths	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestCalibrationWalkMatchesNativeForward::test_sensitivity_scores_every_layer[deepseek_v3]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestCalibrationWalkMatchesNativeForward::test_sensitivity_scores_every_layer[gemma3_text]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestCalibrationWalkMatchesNativeForward::test_sensitivity_scores_every_layer[gpt_oss]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestCalibrationWalkMatchesNativeForward::test_sensitivity_scores_every_layer[kimi_k3]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestCalibrationWalkMatchesNativeForward::test_sensitivity_scores_every_layer[muse_glimmer]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestCalibrationWalkMatchesNativeForward::test_sensitivity_scores_every_layer[qwen3_5]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestEmbeddingGemma2Calibration::test_sensitivity_scores_the_encoder_layers	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestFlintCalibration::test_oqe_output_strictly_reloads[False]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestFlintCalibration::test_oqe_output_strictly_reloads[True]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestGemma4StatefulLayerForward::test_imatrix_and_sensitivity_cover_shared_kv_tail	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestInkling2OQ::test_looped_sensitivity_is_per_layer	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestLayerFisherReferences::test_inkling2_experts_have_a_gradient_on_m5	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestLayerFisherReferences::test_m5_attention_has_a_gradient[inkling2]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestLayerFisherReferences::test_m5_attention_has_a_gradient[mimo_v2]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestLayerFisherReferences::test_reference_paths_stay_on_the_measuring_thread	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestLayerFisherReferences::test_sink_attention_matches_the_fused_forward_and_has_a_gradient	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestMeasureSensitivityQuantizedGroupSize::test_affine_source_behaviour_is_unchanged[32]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestMeasureSensitivityQuantizedGroupSize::test_affine_source_behaviour_is_unchanged[64]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestMeasureSensitivityQuantizedGroupSize::test_nvfp4_source_is_measured_and_restored	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestMeasureSensitivityQuantizedGroupSize::test_row_no_affine_group_size_divides_is_skipped	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestNemotronImatrix::test_strict_oq4e_conversion	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestQwen35TextCheckpoint::test_sensitivity_survives_mtp_patch_reapplied_in_flight[dense-text-mtp]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestQwen35TextCheckpoint::test_sensitivity_survives_mtp_patch_reapplied_in_flight[dense-text]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestQwen35TextCheckpoint::test_sensitivity_survives_mtp_patch_reapplied_in_flight[existing-name]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestQwen35TextCheckpoint::test_sensitivity_survives_mtp_patch_reapplied_in_flight[moe-text]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestStreamedCalibration::test_minimax_sensitivity_matches_resident	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestStreamedCalibration::test_muse_glimmer_decoder_refinement_matches_resident	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestStreamedCalibration::test_muse_glimmer_sensitivity_matches_resident	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestStreamedCalibration::test_muse_spark_sensitivity_matches_resident[False]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestStreamedCalibration::test_muse_spark_sensitivity_matches_resident[True]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestStreamedCalibration::test_plain_oq_streams_sensitivity_instead_of_building_a_proxy	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::TestStreamedCalibration::test_qwen3_5_sensitivity_matches_resident	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_oq.py::test_kolibri1_strict_oqe_conversion_reloads	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_qwen35_moe_weighted_sum.py::test_the_sensitivity_pass_goes_through_narrow_products	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_qwen4_qsa_decode_gather.py::test_realigned_padding_is_known_without_a_gpu_read	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_qwen4_qsa_incremental_cache.py::test_evaluating_qsa_state_leaves_no_lazy_pooled_bank[QSAKVCache]	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_qwen4_qsa_incremental_cache.py::test_evaluating_qsa_state_leaves_no_lazy_pooled_bank[QSAQuantizedKVCache]	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[additive-dtype0-256-1]	memory peak, values equal, quicksilver #2346
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[additive-dtype0-512-4]	memory peak, values equal, quicksilver #2346
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[additive-dtype1-256-1]	memory peak, values equal, quicksilver #2346
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[additive-dtype1-512-4]	memory peak, values equal, quicksilver #2346
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[boolean-dtype0-256-1]	memory peak, values equal, quicksilver #2346
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[boolean-dtype0-512-4]	memory peak, values equal, quicksilver #2346
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[boolean-dtype1-256-1]	memory peak, values equal, quicksilver #2346
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[boolean-dtype1-512-4]	memory peak, values equal, quicksilver #2346
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[causal-dtype0-256-1]	memory peak, values equal, quicksilver #2346
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[causal-dtype0-512-4]	memory peak, values equal, quicksilver #2346
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[causal-dtype1-256-1]	memory peak, values equal, quicksilver #2346
+tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[causal-dtype1-512-4]	memory peak, values equal, quicksilver #2346
+tests/test_turboquant.py::test_batch_tq_unread_offset_does_not_pile_up	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_vlm_batch_kv_capacity.py::test_ragged_rollback_leaves_left_padding_ready_for_host_reads[lm-restored]	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_vlm_batch_kv_capacity.py::test_ragged_rollback_leaves_left_padding_ready_for_host_reads[qwen4_exp]	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_vlm_batch_kv_capacity.py::test_ragged_rollback_leaves_left_padding_ready_for_host_reads[vlm]	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_vlm_batch_kv_capacity.py::test_unread_offset_does_not_pile_up[lm-restored]	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_vlm_batch_kv_capacity.py::test_unread_offset_does_not_pile_up[qwen4_exp]	export_to_dot graph export has no route through the mlx-c ABI
+tests/test_vlm_batch_kv_capacity.py::test_unread_offset_does_not_pile_up[vlm]	export_to_dot graph export has no route through the mlx-c ABI

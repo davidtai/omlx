@@ -16,7 +16,8 @@ permissions:
 
 jobs:
   update-formula:
-    if: ${{ !contains(github.ref_name, 'dev') && (!github.event.release.prerelease || contains(github.ref_name, 'rc')) }}
+    # Upstream Homebrew formula updater; quicksilver-ai/omlx ships via quicksilver-ai/homebrew-tap.
+    if: ${{ github.repository == 'jundot/omlx' && !contains(github.ref_name, 'dev') && (!github.event.release.prerelease || contains(github.ref_name, 'rc')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

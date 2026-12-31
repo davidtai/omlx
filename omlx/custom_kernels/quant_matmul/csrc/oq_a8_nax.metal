@@ -125,12 +125,12 @@ template <typename T, int BITS, int ACT_MODE, int WM, int WN, bool PACKED>
   auto ct_b =
       op.template get_right_input_cooperative_tensor<int8_t, int8_t, int32_t>();
   auto acc0 = op.template get_destination_cooperative_tensor<
-      decltype(ct_a),
-      decltype(ct_b),
+      metal::remove_addrspace_t<decltype(ct_a)>,
+      metal::remove_addrspace_t<decltype(ct_b)>,
       int32_t>();
   auto acc1 = op.template get_destination_cooperative_tensor<
-      decltype(ct_a),
-      decltype(ct_b),
+      metal::remove_addrspace_t<decltype(ct_a)>,
+      metal::remove_addrspace_t<decltype(ct_b)>,
       int32_t>();
 
   // Element e of a 16x32 destination sits in half e>>3, at row

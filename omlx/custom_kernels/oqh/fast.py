@@ -31,6 +31,20 @@ def import_error() -> Exception | None:
     return _IMPORT_ERROR
 
 
+def has_symbol(name: str) -> bool:
+    return _ext is not None and hasattr(_ext, name)
+
+
+def ported_kernels() -> frozenset[str]:
+    """Kernel names backed by ``mx.fast.metal_kernel`` ports in this package."""
+    return frozenset()
+
+
+def has_kernel(name: str) -> bool:
+    """True when ``name`` runs natively or through its ``metal_kernel`` port."""
+    return has_symbol(name)
+
+
 def _require():
     if _ext is None:
         raise RuntimeError(f"oQh native extension unavailable: {_IMPORT_ERROR}")

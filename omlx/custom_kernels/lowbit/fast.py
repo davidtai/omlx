@@ -44,6 +44,16 @@ def has_symbol(name: str) -> bool:
     return _ext is not None and hasattr(_ext, name)
 
 
+def ported_kernels() -> frozenset[str]:
+    """Kernel names backed by ``mx.fast.metal_kernel`` ports in this package."""
+    return frozenset()
+
+
+def has_kernel(name: str) -> bool:
+    """True when ``name`` runs natively or through its ``metal_kernel`` port."""
+    return has_symbol(name)
+
+
 # ---------------------------------------------------------------------------
 # t5: base-3 ternary packing (Identity I-D, ~1.585 bpw)
 # ---------------------------------------------------------------------------

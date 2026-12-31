@@ -130,7 +130,7 @@ def _header() -> str:
 
 @cache
 def _kernel():
-    mlx_src = nax._read_mlx_headers(nax._MLX_MM_HEADERS)
+    mlx_src = nax.read_mlx_headers(nax._MLX_MM_HEADERS)
     if mlx_src is None:
         raise RuntimeError("MLX NAX headers unavailable for compact down")
     return mx.fast.metal_kernel(

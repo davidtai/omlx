@@ -2,6 +2,7 @@
 """Tests for OpenAI Responses API models and utilities."""
 
 import json
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -1196,6 +1197,66 @@ class TestResponseStore:
         reloaded = ResponseStore(max_size=10, state_dir=state_dir)
         assert reloaded.get("resp_1")["id"] == "resp_1"
         assert reloaded.get_record("resp_1")["input_messages"][0]["content"] == "Hi"
+
+    def test_text_that_utf8_cannot_encode_stays_in_memory(self, tmp_path):
+        store = ResponseStore(state_dir=tmp_path)
+        store.put("resp_1", {"id": "resp_1", "note": "\ud800"})
+        assert store.get("resp_1")["note"] == "\ud800"
+        assert list(tmp_path.iterdir()) == []
+
+    def test_eviction_goes_on_when_files_cannot_be_written_or_deleted(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        store = ResponseStore(max_size=1, state_dir=tmp_path)
+        store.put("resp_1", {"id": "resp_1"})
+
+        def denied(*args, **kwargs):
+            raise PermissionError("denied")
+
+        monkeypatch.setattr(json, "dump", denied)
+        monkeypatch.setattr(Path, "unlink", denied)
+        store.put("resp_2", {"id": "resp_2"})
+        store.put("resp_3", {"id": "resp_3"})
+        assert len(store) == 1
+        assert store.get("resp_3") is not None
+        assert "resp_1.json" in caplog.text
+
+    def test_disk_usage_and_clear_include_leftover_temp_files(self, tmp_path):
+        store = ResponseStore(state_dir=tmp_path)
+        store.put("resp_1", {"id": "resp_1"})
+        (tmp_path / "resp_2.tmp").write_bytes(b"partial")
+        size = (tmp_path / "resp_1.json").stat().st_size
+        assert store.disk_usage() == (2, size + 7)
+
+        assert store.clear() == 2
+        assert store.get("resp_1") is None
+        assert store.disk_usage() == (0, 0)
+        assert len(ResponseStore(state_dir=tmp_path)) == 0
+
+    def test_clear_deletes_the_rest_and_reports_a_failed_delete(
+        self, tmp_path, monkeypatch
+    ):
+        store = ResponseStore(state_dir=tmp_path)
+        for response_id in ("resp_1", "resp_2", "resp_3"):
+            store.put(response_id, {"id": response_id})
+        unlink = Path.unlink
+
+        def deny_second(path, *args, **kwargs):
+            if path.name == "resp_2.json":
+                raise PermissionError("denied")
+            unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", deny_second)
+        with pytest.raises(PermissionError):
+            store.clear()
+        assert [path.name for path in tmp_path.iterdir()] == ["resp_2.json"]
+
+    def test_store_without_a_directory_has_no_disk_usage(self):
+        store = ResponseStore()
+        store.put("resp_1", {"id": "resp_1"})
+        assert store.disk_usage() == (0, 0)
+        assert store.clear() == 0
+        assert len(store) == 0
 
     def test_resolve_chain_messages(self, tmp_path):
         state_dir = tmp_path / "response-state"

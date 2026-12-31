@@ -198,6 +198,33 @@ def _register_mtp_classes(q35: Any) -> None:
             h = x + r
             return h + self.mlp(self.post_attention_layernorm(h))
 
+        def update_cache_only(self, x, cache=None) -> bool:
+            attn = self.self_attn
+            if (
+                cache is None
+                or x.ndim != 3
+                or x.shape[0] != 1
+                or not isinstance(getattr(cache, "offset", None), int)
+                or not hasattr(attn, "rope")
+            ):
+                return False
+            x_norm = self.input_layernorm(x)
+            B, L, _ = x_norm.shape
+            lin = getattr(type(attn), "_omlx_q4_lm_linear_fn", None)
+            keys = lin(attn.k_proj, x_norm) if lin is not None else attn.k_proj(x_norm)
+            values = (
+                lin(attn.v_proj, x_norm) if lin is not None else attn.v_proj(x_norm)
+            )
+            keys = attn.k_norm(
+                keys.reshape(B, L, attn.num_key_value_heads, -1)
+            ).transpose(0, 2, 1, 3)
+            values = values.reshape(B, L, attn.num_key_value_heads, -1).transpose(
+                0, 2, 1, 3
+            )
+            keys = attn.rope(keys, offset=cache.offset)
+            cache.update_and_fetch(keys, values)
+            return True
+
     class MTPModule(nn.Module):
         """Multi-Token Prediction head from PR #990.
 
@@ -233,6 +260,25 @@ def _register_mtp_classes(q35: Any) -> None:
                 fused = layer(fused, mask, c)
 
             return self.norm(fused)
+
+        def update_cache_only(
+            self, hidden_states, next_token_ids, embed_tokens, cache=None
+        ) -> bool:
+            if (
+                cache is None
+                or len(self.layers) != 1
+                or len(cache) != 1
+                or hidden_states.ndim != 3
+                or hidden_states.shape[0] != 1
+                or cache[0] is None
+                or not isinstance(getattr(cache[0], "offset", None), int)
+            ):
+                return False
+            embeds = embed_tokens(next_token_ids)
+            e = self.pre_fc_norm_embedding(embeds)
+            h = self.pre_fc_norm_hidden(hidden_states)
+            fused = self.fc(mx.concatenate([e, h], axis=-1))
+            return self.layers[0].update_cache_only(fused, cache[0])
 
     q35.MTPDecoderLayer = MTPDecoderLayer
     q35.MTPModule = MTPModule
@@ -648,6 +694,22 @@ def _patch_text_model(q35: Any) -> None:
             return logits, mtp_out
         return logits
 
+    def mtp_update_cache_only(
+        self,
+        hidden_states,
+        next_token_ids,
+        mtp_cache,
+        **kwargs,
+    ) -> bool:
+        if kwargs or not hasattr(self, "mtp"):
+            return False
+        return self.mtp.update_cache_only(
+            hidden_states,
+            next_token_ids,
+            self.model.embed_tokens,
+            mtp_cache,
+        )
+
     def make_mtp_cache(self):
         if hasattr(self, "mtp"):
             return [KVCache() for _ in self.mtp.layers]
@@ -789,6 +851,7 @@ def _patch_text_model(q35: Any) -> None:
     mtp_forward._omlx_head_cache_only = True
     cls.__call__ = __call__
     cls.mtp_forward = mtp_forward
+    cls.mtp_update_cache_only = mtp_update_cache_only
     cls.make_mtp_cache = make_mtp_cache
     cls.mtp_partial_rollback = mtp_partial_rollback
     cls.rollback_speculative_cache = rollback_speculative_cache
@@ -841,6 +904,20 @@ def _patch_outer_model(q35: Any) -> None:
             logits_keep=logits_keep,
         )
 
+    def mtp_update_cache_only(
+        self,
+        hidden_states,
+        next_token_ids,
+        mtp_cache,
+        **kwargs,
+    ) -> bool:
+        if kwargs:
+            return False
+        fn = getattr(self.language_model, "mtp_update_cache_only", None)
+        if not callable(fn):
+            return False
+        return bool(fn(hidden_states, next_token_ids, mtp_cache))
+
     def make_mtp_cache(self):
         return self.language_model.make_mtp_cache()
 
@@ -850,6 +927,7 @@ def _patch_outer_model(q35: Any) -> None:
     __call__._omlx_mtp_call_marker = True
     cls.__call__ = __call__
     cls.mtp_forward = mtp_forward
+    cls.mtp_update_cache_only = mtp_update_cache_only
     cls.make_mtp_cache = make_mtp_cache
     cls.mtp_partial_rollback = mtp_partial_rollback
     # Informational marker for external code that just wants to know "is

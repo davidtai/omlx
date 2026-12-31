@@ -205,6 +205,7 @@ _INFO = (
     "page = int(re.search(r'page size of (\\d+)', v).group(1)); "
     "pages = {k: int(n) for k, n in re.findall(r'Pages (\\w+):\\s+(\\d+)', v)}; "
     "print(json.dumps({'version': omlx.__version__, "
+    "'mlx_version': getattr(mx, '__version__', ''), "
     "'budget': i['max_recommended_working_set_size'], "
     "'memory': i['memory_size'], 'device': i.get('device_name', ''), "
     "'on_battery': 'Battery Power' in p, "
@@ -259,9 +260,17 @@ def incompatible(
     info: dict, adapter: StageAdapter | None, name: str, oqh: int | None = None
 ) -> str | None:
     """Why this Mac cannot help, or None: it runs the helper from its own
-    oMLX, so the versions must be equal."""
+    oMLX, so the versions must be equal and it must run Quicksilver MLX."""
     if info.get("version") != __version__:
         return f"{name} runs oMLX {info.get('version')}; update it to {__version__}."
+    from ..backend_guard import QUICKSILVER_VERSION_MARKER, stock_mlx_allowed
+
+    mlx_ver = str(info.get("mlx_version") or "")
+    if not stock_mlx_allowed() and QUICKSILVER_VERSION_MARKER not in mlx_ver:
+        return (
+            f"{name} runs MLX {mlx_ver or 'unknown'} instead of Quicksilver MLX "
+            f"({QUICKSILVER_VERSION_MARKER}); reinstall 0mlx with Quicksilver MLX."
+        )
     return None
 
 

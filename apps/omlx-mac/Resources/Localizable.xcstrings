@@ -48321,31 +48321,31 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alle SSD-Cache-Dateien löschen? Geladene Modelle bauen ihren KV-Cache beim nächsten Prefill neu auf."
+            "value" : "Alle SSD-Cache-Dateien und gespeicherten Antworten löschen? Geladene Modelle bauen ihren KV-Cache beim nächsten Prefill neu auf."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Clear all SSD cache files? Loaded models will rebuild their KV cache on next prefill."
+            "value" : "Clear all SSD cache files and stored responses? Loaded models will rebuild their KV cache on next prefill."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Eliminare tutti i file della cache SSD? I modelli caricati ricostruiranno la cache KV al prossimo prefill."
+            "value" : "Eliminare tutti i file della cache SSD e le risposte salvate? I modelli caricati ricostruiranno la cache KV al prossimo prefill."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Очистить все файлы SSD-кэша? Загруженные модели перестроят KV-кэш при следующем префилле."
+            "value" : "Очистить все файлы SSD-кэша и сохранённые ответы? Загруженные модели перестроят KV-кэш при следующем префилле."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "清除所有 SSD 缓存文件？已加载的模型将在下次预填充时重建 KV 缓存。"
+            "value" : "清除所有 SSD 缓存文件和已存储的响应？已加载的模型将在下次预填充时重建 KV 缓存。"
           }
         }
       }

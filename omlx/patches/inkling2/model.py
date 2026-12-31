@@ -373,7 +373,8 @@ class ExpertProj(nn.Module):
         )
 
     def __call__(self, x, idx, sorted_indices, token_rows=None):
-        if token_rows is not None and not self.scales_in_kernel(x.dtype):
+        x_dtype = token_rows[0].dtype if x is None and token_rows is not None else x.dtype
+        if token_rows is not None and not self.scales_in_kernel(x_dtype):
             out = sorted_gather_qmm_rows(
                 *token_rows,
                 self.weight,
@@ -386,6 +387,8 @@ class ExpertProj(nn.Module):
             )
             if out is not None:
                 return out
+        if x is None and token_rows is not None:
+            x = token_rows[0][token_rows[1]]
         if sorted_indices and self._native_sorted_gather(x, idx):
             return quant_fast.nvfp4_gather_qmm_rhs(x, self.weight, self.scales, idx)
         extra = {}
@@ -502,7 +505,7 @@ class Inkling2Experts(nn.Module):
         inv = token_rows = None
         if do_sort:
             x_tok, row_map, idx, inv = sort_routes(xe, inds)
-            xe = x_tok[row_map]
+            xe = None
             token_rows = (x_tok, row_map)
         if fused:
             pairs = inds.reshape(-1)
@@ -512,7 +515,7 @@ class Inkling2Experts(nn.Module):
             ).reshape(*inds.shape, 1, -1)
         else:
             y = self.w13(xe, idx, do_sort, token_rows)
-        s13 = self.w13.post_scale(idx, xe.dtype)
+        s13 = self.w13.post_scale(idx, x.dtype)
         if s13 is not None:
             s13 = s13[..., None, None].astype(y.dtype)
         act = _softcapped_swiglu(

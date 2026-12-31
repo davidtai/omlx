@@ -846,7 +846,7 @@ def _small_selector_ok(indexer, pool, batch_size, query_rows):
     from omlx.custom_kernels.sparse_index import fast
 
     try:
-        if not fast.has_symbol("dsa_topk_indices"):
+        if not fast.has_kernel("dsa_topk_indices"):
             return False
     except (AttributeError, RuntimeError, TypeError, ValueError):
         return False
@@ -991,7 +991,7 @@ class Glm5NextIndexer(nn.Module):
                 q.shape[1] == 1
                 and not fused_reference
                 and pool_keys.shape[1] >= _NATIVE_DECODE_MIN_POOL
-                and fast.has_symbol("dsa_decode_scores")
+                and fast.has_kernel("dsa_decode_scores")
             ):
                 # Decode should not pay for a 64-row prefill tile.
                 # The kernel assumes a unit-stride last axis at eval; its
@@ -1007,7 +1007,7 @@ class Glm5NextIndexer(nn.Module):
                 # keeps the tile, whose fp32 head sum the bf16 chain does not
                 # match.
                 return None
-            if not fast.has_symbol("dsa_indexer_scores"):
+            if not fast.has_kernel("dsa_indexer_scores"):
                 return None
             keys = pool_keys[:, None]
             q_pad = (-qt.shape[2]) % _NATIVE_INDEXER_MATRIX_TILE_ROWS
@@ -1040,7 +1040,7 @@ class Glm5NextIndexer(nn.Module):
         try:
             from omlx.custom_kernels.sparse_index import fast
 
-            if fast.has_symbol("dsa_topk_indices"):
+            if fast.has_kernel("dsa_topk_indices"):
                 return fast.dsa_topk_indices(scores[:, None], topk)[:, 0]
         except (AttributeError, RuntimeError, TypeError, ValueError):
             pass
@@ -1060,7 +1060,7 @@ class Glm5NextIndexer(nn.Module):
 
         # The fused top-k follows the native kernel's order (which covers
         # select_k == 512 only), not the argpartition fallback.
-        if select_k != 512 or not fast.has_symbol("dsa_topk_indices"):
+        if select_k != 512 or not fast.has_kernel("dsa_topk_indices"):
             return None
         if isinstance(before, list):
             if len(before) != 1 or after[0] - before[0] != S:
@@ -1191,6 +1191,26 @@ class Glm5NextIndexer(nn.Module):
             axis=1,
         )
         return selected.astype(mx.int32), rows
+
+    def update_cache_only(
+        self,
+        x: mx.array,
+        cache: Optional[Any],
+    ) -> bool:
+        """Advance the indexer pooling cache without scoring or top-k selection."""
+        if cache is None or x.ndim != 3 or x.shape[0] != 1:
+            return False
+        before = self._processed(cache)
+        if isinstance(before, list):
+            return False
+        B, S, _ = x.shape
+        k_raw = linear_forward(self.wk, x)
+        k = self.k_norm(k_raw).reshape(B, S, self.head_dim)
+        gate_scores = self._gate_scores(x)
+        ready_k, ready_gate, _ = cache.accumulate_windows(k, gate_scores, before)
+        compressed = self._compress_windows(ready_k, ready_gate)
+        cache.update_and_fetch(compressed)
+        return True
 
     def __call__(
         self, x, qr, mask, cache=None, kv_cache=None, score_from=0, projected=None
@@ -1635,6 +1655,30 @@ class Glm5NextSparseAttention(nn.Module):
         if out_dense is not None:
             flat = mx.concatenate([out_dense, flat], axis=1)
         return linear_forward(self.o_proj, flat)
+
+    def update_cache_only(
+        self,
+        x: mx.array,
+        cache: Optional[Any] = None,
+    ) -> bool:
+        """Update latent KV and indexer pooling caches without Q/attention/O-proj."""
+        if (
+            cache is None
+            or len(cache) != 2
+            or cache[0] is None
+            or cache[1] is None
+            or x.ndim != 3
+            or x.shape[0] != 1
+            or not isinstance(getattr(cache[0], "offset", None), int)
+            or isinstance(self.indexer._processed(cache[1]), list)
+        ):
+            return False
+        B, L, _ = x.shape
+        compressed_kv = linear_forward(self.kv_a_proj_with_mqa, x)
+        kv_latent = mx.expand_dims(self.kv_a_layernorm(compressed_kv), axis=1)
+        empty_values = mx.zeros((B, 1, L, 0), dtype=kv_latent.dtype)
+        cache[0].update_and_fetch(kv_latent, empty_values)
+        return self.indexer.update_cache_only(x, cache[1])
 
     def __call__(
         self,

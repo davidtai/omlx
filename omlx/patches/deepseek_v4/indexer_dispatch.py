@@ -24,7 +24,7 @@ def native_indexer_available() -> bool:
     try:
         from omlx.custom_kernels.sparse_index import fast as index_fast
 
-        return index_fast.has_symbol("dsa_indexer_scores") and index_fast.has_symbol(
+        return index_fast.has_kernel("dsa_indexer_scores") and index_fast.has_kernel(
             "dsa_topk_indices"
         )
     except Exception:

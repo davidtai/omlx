@@ -166,7 +166,7 @@ class OffloadedSwitchGLU(nn.Module):
             and scores.shape[-1] in (6, 8)
             and scores.dtype == mx.float32
             and y.dtype in (mx.float16, mx.bfloat16)
-            and quant_fast.has_symbol("moe_weighted_sum")
+            and quant_fast.has_kernel("moe_weighted_sum")
         ):
             y = (y * scores[..., None]).sum(axis=-2).astype(y.dtype)
         return y

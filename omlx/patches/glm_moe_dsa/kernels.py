@@ -33,7 +33,7 @@ else:
 
 def _native_module(name: str):
     for module in _native_modules:
-        if module.has_symbol(name):
+        if module.has_kernel(name):
             return module
     return None
 

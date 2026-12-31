@@ -1,0 +1,89 @@
+name: Release 0MLX (Quickpack Check)
+# Builds, tests, and rehearses the deterministic Quickpack closure for packages/omlx.
+# Releases are signed and published locally by the publisher with `qpk publish --apply` —
+# no private signing key is stored in GitHub Actions.
+"on":
+  pull_request:
+    paths:
+      - 'packages/omlx/**'
+      - 'scripts/package-qpk-source.sh'
+      - 'scripts/ci/**'
+      - 'tests/test_qpk_packaging.py'
+      - '.github/workflows/release-omlx.yml'
+  push:
+    tags: ['omlx-v*']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+
+jobs:
+  stage:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify manifest version and tag alignment
+        run: |
+          pkg_ver=$(awk '/^  version: / {print $2; exit}' packages/omlx/quickpack.yaml)
+          py_ver=$(sed -n 's/^__version__ = "\([^"]*\)"$/\1/p' omlx/_version.py)
+          [[ "$pkg_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$pkg_ver" = "$py_ver"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "omlx-v$pkg_ver"
+          fi
+          echo "OMLX_VERSION=$pkg_ver" >> "$GITHUB_ENV"
+
+      - name: Run Quickpack packaging contract tests
+        run: |
+          python -m pip install --quiet pytest==9.1.1 PyYAML==6.0.5
+          # Run only Linux-safe manifest, hash-pin, closure-script, and workflow contract tests
+          # (--noconftest avoids importing tests/conftest.py, which requires macOS mlx; launcher
+          # execution tests target Darwin arm64 macOS 27.2+ and run in the macOS verification suite).
+          python -m pytest -c /dev/null --noconftest -v tests/test_qpk_packaging.py \
+            -k "test_quickpack_manifest_contract or test_launcher_is_regular_executable_file or test_requirements_are_fully_hash_pinned or test_runtime_requirements_pins_quicksilver_mlx_wheels_and_forbids_mlx_metal or test_github_archive_pins_match_pyproject_commits or test_package_script_fails_closed_on_bad_ref or test_package_script_builds_api_only_closure_and_preserves_web_licenses or test_api_only_web_ui_message_explains_homebrew_option or test_release_omlx_workflow_and_scripts_contract or test_upstream_release_workflows_do_not_run_on_quicksilver_fork"
+
+      - name: Build deterministic Quickpack closure archive
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          archive="$RUNNER_TEMP/dist/omlx-${OMLX_VERSION}-source.tar.gz"
+          scripts/package-qpk-source.sh "$archive" HEAD
+          test -s "$archive"
+          tar -tzf "$archive" >/dev/null
+          sha=$(sha256sum "$archive" | awk '{print $1}')
+          echo "OMLX_ARCHIVE_SHA256=$sha" >> "$GITHUB_ENV"
+          echo "Built omlx-${OMLX_VERSION}-source.tar.gz sha256=${sha}"
+
+      - name: Install verified pinned qpk CLI and run qpk publish --check
+        run: |
+          scripts/ci/install-pinned-qpk.sh --bin-dir "$RUNNER_TEMP/qpk-bin" --target linux-x86_64
+          "$RUNNER_TEMP/qpk-bin/qpk" publish --check --no-sign \
+            --package omlx \
+            --source-archive "$RUNNER_TEMP/dist/omlx-${OMLX_VERSION}-source.tar.gz"
+          {
+            echo "### Quickpack closure check passed (\`${GITHUB_SHA:0:12}\`)"
+            echo ""
+            echo "- Archive: \`omlx-${OMLX_VERSION}-source.tar.gz\`"
+            echo "- SHA-256: \`${OMLX_ARCHIVE_SHA256}\`"
+            echo "- Signing & publish: run locally via \`qpk publish --apply --package omlx --source-archive omlx-${OMLX_VERSION}-source.tar.gz\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: omlx-source
+          path: ${{ runner.temp }}/dist/omlx-${{ env.OMLX_VERSION }}-source.tar.gz
+          if-no-files-found: error

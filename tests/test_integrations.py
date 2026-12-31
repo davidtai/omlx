@@ -1829,12 +1829,20 @@ class TestClaudeCodeIntegration:
 
         base_env = {
             "PATH": "/usr/bin",
+            "HOME": "/Users/tester",
+            "GH_TOKEN": "ghp-user-tool-token",
+            "JAVA_HOME": "/Library/Java/Home",
+            "VIRTUAL_ENV": "/Users/tester/.venv",
+            "USER_CUSTOM_TOOL_VAR": "preserve-me",
+            "ANTHROPIC_API_KEY": "sk-ant-ambient-secret",
+            "OPENAI_API_KEY": "sk-openai-ambient-secret",
             "PYTHONHOME": "/bundle/python",
             "PYTHONPATH": "/bundle/lib",
             "PYTHONDONTWRITEBYTECODE": "1",
         }
         with (
             patch("omlx.integrations.claude.os.environ", base_env),
+            patch("omlx.integrations.base.os.environ", base_env),
             patch("omlx.integrations.claude.os.execvpe", side_effect=fake_execvpe),
             patch.object(
                 ClaudeCodeIntegration, "_find_claude_binary", return_value="claude"
@@ -1850,9 +1858,16 @@ class TestClaudeCodeIntegration:
             )
 
         env = captured["env"]
+        assert env["PATH"] == "/usr/bin"
+        assert env["HOME"] == "/Users/tester"
+        assert env["GH_TOKEN"] == "ghp-user-tool-token"
+        assert env["JAVA_HOME"] == "/Library/Java/Home"
+        assert env["VIRTUAL_ENV"] == "/Users/tester/.venv"
+        assert env["USER_CUSTOM_TOOL_VAR"] == "preserve-me"
         assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8000"
         assert env["ANTHROPIC_AUTH_TOKEN"] == "secret"
-        assert env["ANTHROPIC_API_KEY"] == ""
+        assert "ANTHROPIC_API_KEY" not in env
+        assert "OPENAI_API_KEY" not in env
         assert env["ANTHROPIC_MODEL"] == "qwen3.5"
         assert env["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "qwen3.5"
         assert env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "qwen3.5"

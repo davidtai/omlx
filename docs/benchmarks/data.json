@@ -1,0 +1,679 @@
+{
+  "hardware": "Apple M5 Ultra (512 GB unified memory, macOS 27.2)",
+  "peak_metric": "macOS /usr/bin/time -l peak memory footprint (phys_footprint) in GiB (bytes / 1024^3), identical in both arms",
+  "abba_16k_1024": [
+    {
+      "name": "Qwen4 35B A3B (qpk wheel)",
+      "subtitle": "oQ4e-mtp \u00b7 16K / 1024",
+      "slug": "qwen4-35b-a3b",
+      "quant": "oQ4e-mtp",
+      "tuned": true,
+      "omlx_commit": "563529f2",
+      "qs_commit": "a0f39988 (wheel cp312 sha256=52e72cca)",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 9171.5,
+        "decode": 233.56,
+        "ttft_s": 1.94,
+        "wall_s": 6.32,
+        "hit_pct": 76.6,
+        "peak_gib": 37.87
+      },
+      "new": {
+        "prefill": 10306.0,
+        "decode": 239.15,
+        "ttft_s": 1.72,
+        "wall_s": 6.01,
+        "hit_pct": 76.6,
+        "peak_gib": 37.66
+      },
+      "text_parity": "3/3 identical",
+      "note": "0MLX as installed by qpk (shipped mlx-0.33.0+quicksilver.1 wheel) vs stock MLX 0.33.0 with oMLX's native kernels; faster on 3/3 prompts"
+    },
+    {
+      "name": "Qwen4 35B A3B (untuned)",
+      "subtitle": "oQ4e-mtp \u00b7 16K / 1024",
+      "slug": "qwen4-35b-a3b",
+      "quant": "oQ4e-mtp",
+      "tuned": false,
+      "omlx_commit": "oMLX 0.8.5",
+      "qs_commit": "1f44e4dab",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 9031.0,
+        "decode": 225.1,
+        "ttft_s": 1.97,
+        "wall_s": 6.51,
+        "hit_pct": 78.3,
+        "peak_gib": 37.44
+      },
+      "new": {
+        "prefill": 9447.2,
+        "decode": 202.66,
+        "ttft_s": 1.88,
+        "wall_s": 6.93,
+        "hit_pct": 78.3,
+        "peak_gib": 36.88
+      },
+      "text_parity": "3/3 identical",
+      "note": "Untuned baseline before decode-order tuning (decimal 40.2 -> 39.6 GB converted to GiB)"
+    },
+    {
+      "name": "Qwen 3.8 Flash",
+      "subtitle": "oQ4e-mtp \u00b7 16K / 1024",
+      "slug": "qwen38-flash",
+      "quant": "oQ4e-mtp",
+      "tuned": true,
+      "omlx_commit": "bd4138ad",
+      "qs_commit": "c7bf6b3b",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 4617.0,
+        "decode": 128.31,
+        "ttft_s": 3.85,
+        "wall_s": 11.84,
+        "hit_pct": 69.8,
+        "peak_gib": 107.86
+      },
+      "new": {
+        "prefill": 5385.7,
+        "decode": 131.09,
+        "ttft_s": 3.3,
+        "wall_s": 11.12,
+        "hit_pct": 69.7,
+        "peak_gib": 107.67
+      },
+      "text_parity": "3/3 identical",
+      "note": "Interleaved 3-prompt A B B A A B cell"
+    },
+    {
+      "name": "NemoChonk Nano 95B",
+      "subtitle": "oQ4e-mtp \u00b7 16K / 1024",
+      "slug": "nemochonk-nano-95b",
+      "quant": "oQ4e-mtp",
+      "tuned": true,
+      "omlx_commit": "ec591097",
+      "qs_commit": "f5a732c0",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 4511.0,
+        "decode": 130.7,
+        "ttft_s": null,
+        "wall_s": null,
+        "hit_pct": null,
+        "peak_gib": 59.6
+      },
+      "new": {
+        "prefill": 5101.0,
+        "decode": 135.4,
+        "ttft_s": null,
+        "wall_s": null,
+        "hit_pct": null,
+        "peak_gib": 58.4
+      },
+      "text_parity": "Not claimed (adaptive dspark)",
+      "note": "2.00 vs 2.19 tok/rnd under adaptive dspark; see model page"
+    },
+    {
+      "name": "GLM-5.3 Flash (spec off)",
+      "subtitle": "oQ2.5e \u00b7 16K / 1024",
+      "slug": "glm-53-flash",
+      "quant": "oQ2.5e-mtp",
+      "tuned": true,
+      "omlx_commit": "8d8a2149",
+      "qs_commit": "d6715cad",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 1938.8,
+        "decode": 54.27,
+        "ttft_s": 8.49,
+        "wall_s": 27.34,
+        "hit_pct": null,
+        "peak_gib": 119.16
+      },
+      "new": {
+        "prefill": 2060.9,
+        "decode": 54.37,
+        "ttft_s": 7.99,
+        "wall_s": 26.8,
+        "hit_pct": null,
+        "peak_gib": 119.74
+      },
+      "text_parity": "3/3 identical",
+      "note": "Repeatable no-draft parity cell (OMLX_SPEC=off)"
+    },
+    {
+      "name": "DeepSeek-V4.1-Flash*",
+      "subtitle": "oQ2.5e-mtp \u00b7 16K / 1024 (pre-PR #4)",
+      "slug": "deepseek-v41-flash",
+      "quant": "oQ2.5e-mtp",
+      "tuned": false,
+      "omlx_commit": "ec591097 (pre-PR #4)",
+      "qs_commit": "f5a732c0",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 2291.0,
+        "decode": 81.4,
+        "ttft_s": null,
+        "wall_s": null,
+        "hit_pct": 83.8,
+        "peak_gib": 331.0
+      },
+      "new": {
+        "prefill": 2083.0,
+        "decode": 83.4,
+        "ttft_s": null,
+        "wall_s": null,
+        "hit_pct": 82.6,
+        "peak_gib": 331.0
+      },
+      "text_parity": "Pending post-PR #4 re-run",
+      "note": "Pre-PR #4 (packed_sparse_attention port now merged; re-run pending)"
+    },
+    {
+      "name": "Muse Glimmer 1.5 30B",
+      "subtitle": "oQ4e \u00b7 16K / 1024 (untuned)",
+      "slug": "muse-glimmer-15-30b",
+      "quant": "oQ4e",
+      "tuned": false,
+      "omlx_commit": "fb1a46d6 (0.8.10)",
+      "qs_commit": "wheel 0.33.0+quicksilver.1",
+      "out_tokens": 1024,
+      "old": {
+        "prefill": 2101.7,
+        "decode": 47.62,
+        "ttft_s": 7.95,
+        "wall_s": 29.43,
+        "hit_pct": null,
+        "peak_gib": 21.96
+      },
+      "new": {
+        "prefill": 2027.4,
+        "decode": 47.42,
+        "ttft_s": 8.25,
+        "wall_s": 29.82,
+        "hit_pct": null,
+        "peak_gib": 21.23
+      },
+      "text_parity": "3/3 identical",
+      "note": "Interleaved 3-prompt A B B A A B cell on shipped 0mlx 0.8.10 (ticket 000002444)"
+    }
+  ],
+  "sweeps": [
+    {
+      "model": "Qwen4 35B A3B",
+      "slug": "qwen4-35b-a3b",
+      "context": "64K",
+      "out_tokens": "2,295",
+      "omlx_commit": "fb1a46d6 (0.8.10)",
+      "qs_commit": "wheel 0.33.0+quicksilver.1",
+      "old": {
+        "prefill": 10521.3,
+        "decode": 232.47,
+        "ttft_s": 6.23,
+        "wall_s": 16.1,
+        "hit_pct": 85.3,
+        "peak_gib": 40.79
+      },
+      "new": {
+        "prefill": 11226.7,
+        "decode": 251.21,
+        "ttft_s": 5.84,
+        "wall_s": 14.97,
+        "hit_pct": 85.3,
+        "peak_gib": 38.76
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "Qwen4 35B A3B",
+      "slug": "qwen4-35b-a3b",
+      "context": "256K",
+      "out_tokens": "3,322",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {
+        "prefill": 10267.0,
+        "decode": 146.43,
+        "ttft_s": 25.53,
+        "wall_s": 48.22,
+        "hit_pct": 82.6,
+        "peak_gib": 76.0
+      },
+      "new": {
+        "prefill": 10433.5,
+        "decode": 161.14,
+        "ttft_s": 25.13,
+        "wall_s": 45.74,
+        "hit_pct": 81.9,
+        "peak_gib": 44.24
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "Qwen4 35B A3B",
+      "slug": "qwen4-35b-a3b",
+      "context": "512K",
+      "out_tokens": "2,976",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {
+        "prefill": 9098.8,
+        "decode": 118.36,
+        "ttft_s": 57.62,
+        "wall_s": 82.76,
+        "hit_pct": 86.3,
+        "peak_gib": 180.49
+      },
+      "new": {
+        "prefill": 9235.2,
+        "decode": 129.8,
+        "ttft_s": 56.77,
+        "wall_s": 79.69,
+        "hit_pct": 83.1,
+        "peak_gib": 52.43
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "Qwen4 35B A3B",
+      "slug": "qwen4-35b-a3b",
+      "context": "1M",
+      "out_tokens": "2,927",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {
+        "prefill": 7180.6,
+        "decode": 84.81,
+        "ttft_s": 143.75,
+        "wall_s": 178.25,
+        "hit_pct": 85.9,
+        "peak_gib": 219.51
+      },
+      "new": {
+        "prefill": 7347.3,
+        "decode": 90.42,
+        "ttft_s": 140.49,
+        "wall_s": 172.85,
+        "hit_pct": 86.0,
+        "peak_gib": 68.73
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "Inkling 2 Mini",
+      "slug": "inkling-2-mini",
+      "context": "16K",
+      "out_tokens": "n/r",
+      "omlx_commit": "bd4138ad",
+      "qs_commit": "d6715cad",
+      "old": {
+        "prefill": 5157.8,
+        "decode": 150.0,
+        "ttft_s": 3.18,
+        "wall_s": 46.64,
+        "hit_pct": 73.4,
+        "peak_gib": 23.84
+      },
+      "new": {
+        "prefill": 5828.2,
+        "decode": 148.65,
+        "ttft_s": 2.81,
+        "wall_s": 46.64,
+        "hit_pct": 73.6,
+        "peak_gib": 21.14
+      },
+      "text_parity": "identical (11/11 sweep)"
+    },
+    {
+      "model": "Inkling 2 Mini",
+      "slug": "inkling-2-mini",
+      "context": "64K",
+      "out_tokens": "n/r",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {
+        "prefill": 4882.2,
+        "decode": 145.0,
+        "ttft_s": 13.42,
+        "wall_s": 83.32,
+        "hit_pct": 76.1,
+        "peak_gib": 26.82
+      },
+      "new": {
+        "prefill": 5478.4,
+        "decode": 148.53,
+        "ttft_s": 11.96,
+        "wall_s": 80.2,
+        "hit_pct": 75.1,
+        "peak_gib": 22.72
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "Inkling 2 Mini",
+      "slug": "inkling-2-mini",
+      "context": "256K",
+      "out_tokens": "n/r",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {
+        "prefill": 3335.5,
+        "decode": 97.78,
+        "ttft_s": 78.59,
+        "wall_s": 135.35,
+        "hit_pct": 73.2,
+        "peak_gib": 52.43
+      },
+      "new": {
+        "prefill": 3489.1,
+        "decode": 98.5,
+        "ttft_s": 75.13,
+        "wall_s": 131.47,
+        "hit_pct": 73.2,
+        "peak_gib": 29.62
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "Inkling 2 Mini",
+      "slug": "inkling-2-mini",
+      "context": "512K",
+      "out_tokens": "n/r",
+      "omlx_commit": "bd4138ad",
+      "qs_commit": "6093a54a",
+      "old": {
+        "prefill": 2289.4,
+        "decode": 106.11,
+        "ttft_s": 229.01,
+        "wall_s": 383.41,
+        "hit_pct": 71.7,
+        "peak_gib": 69.94
+      },
+      "new": {
+        "prefill": 2323.6,
+        "decode": 105.49,
+        "ttft_s": 225.63,
+        "wall_s": 380.94,
+        "hit_pct": 71.7,
+        "peak_gib": 39.21
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "Inkling 2 Mini",
+      "slug": "inkling-2-mini",
+      "context": "1M",
+      "out_tokens": "n/r",
+      "omlx_commit": "bd4138ad",
+      "qs_commit": "6093a54a",
+      "old": {
+        "prefill": 1402.5,
+        "decode": 45.3,
+        "ttft_s": 735.98,
+        "wall_s": 798.51,
+        "hit_pct": 76.8,
+        "peak_gib": 55.6
+      },
+      "new": {
+        "prefill": 1407.2,
+        "decode": 44.98,
+        "ttft_s": 733.49,
+        "wall_s": 796.46,
+        "hit_pct": 77.3,
+        "peak_gib": 53.36
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "Qwen 3.8 Flash",
+      "slug": "qwen38-flash",
+      "context": "64K",
+      "out_tokens": "13,657",
+      "omlx_commit": "fb1a46d6 (0.8.10)",
+      "qs_commit": "wheel 0.33.0+quicksilver.1",
+      "old": {
+        "prefill": 5582.0,
+        "decode": 121.54,
+        "ttft_s": 11.75,
+        "wall_s": 124.12,
+        "hit_pct": 75.9,
+        "peak_gib": 110.3
+      },
+      "new": {
+        "prefill": 5891.6,
+        "decode": 124.38,
+        "ttft_s": 11.13,
+        "wall_s": 120.93,
+        "hit_pct": 75.2,
+        "peak_gib": 109.12
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "Qwen 3.8 Flash",
+      "slug": "qwen38-flash",
+      "context": "128K",
+      "out_tokens": "9,234",
+      "omlx_commit": "fb1a46d6 (0.8.10)",
+      "qs_commit": "wheel 0.33.0+quicksilver.1",
+      "old": {
+        "prefill": 5734.3,
+        "decode": 105.48,
+        "ttft_s": 22.86,
+        "wall_s": 110.4,
+        "hit_pct": 76.1,
+        "peak_gib": 117.63
+      },
+      "new": {
+        "prefill": 5894.1,
+        "decode": 103.5,
+        "ttft_s": 22.24,
+        "wall_s": 111.46,
+        "hit_pct": 75.6,
+        "peak_gib": 111.49
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "NemoChonk Nano 95B",
+      "slug": "nemochonk-nano-95b",
+      "context": "64K",
+      "out_tokens": "5,678 / 4,826",
+      "omlx_commit": "fb1a46d6 (0.8.10)",
+      "qs_commit": "wheel 0.33.0+quicksilver.1",
+      "old": {
+        "prefill": 4978.7,
+        "decode": 150.62,
+        "ttft_s": 12.35,
+        "wall_s": 50.04,
+        "hit_pct": 72.9,
+        "peak_gib": 60.33
+      },
+      "new": {
+        "prefill": 5336.7,
+        "decode": 148.75,
+        "ttft_s": 11.52,
+        "wall_s": 43.96,
+        "hit_pct": 73.3,
+        "peak_gib": 58.26
+      },
+      "text_parity": "diverged (adaptive dspark)"
+    },
+    {
+      "model": "NemoChonk Nano 95B",
+      "slug": "nemochonk-nano-95b",
+      "context": "256K",
+      "out_tokens": "168",
+      "omlx_commit": "fb1a46d6 (0.8.10)",
+      "qs_commit": "wheel 0.33.0+quicksilver.1",
+      "old": {
+        "prefill": 4684.8,
+        "decode": 297.08,
+        "ttft_s": 52.68,
+        "wall_s": 53.24,
+        "hit_pct": 96.6,
+        "peak_gib": 62.71
+      },
+      "new": {
+        "prefill": 4884.5,
+        "decode": 286.63,
+        "ttft_s": 50.53,
+        "wall_s": 51.11,
+        "hit_pct": 96.6,
+        "peak_gib": 60.43
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "GLM-5.3 Flash",
+      "slug": "glm-53-flash",
+      "context": "64K",
+      "out_tokens": "16,384",
+      "omlx_commit": "fb1a46d6 (0.8.10)",
+      "qs_commit": "wheel 0.33.0+quicksilver.1",
+      "old": {
+        "prefill": 2167.5,
+        "decode": 53.21,
+        "ttft_s": 30.24,
+        "wall_s": 338.12,
+        "hit_pct": null,
+        "peak_gib": 119.76
+      },
+      "new": {
+        "prefill": 2109.0,
+        "decode": 53.21,
+        "ttft_s": 31.07,
+        "wall_s": 338.99,
+        "hit_pct": null,
+        "peak_gib": 120.32
+      },
+      "text_parity": "diverged"
+    },
+    {
+      "model": "GLM-5.3 Flash",
+      "slug": "glm-53-flash",
+      "context": "256K",
+      "out_tokens": "16,384",
+      "omlx_commit": "fb1a46d6 (0.8.10)",
+      "qs_commit": "wheel 0.33.0+quicksilver.1",
+      "old": {
+        "prefill": 2120.1,
+        "decode": 50.64,
+        "ttft_s": 123.65,
+        "wall_s": 447.16,
+        "hit_pct": null,
+        "peak_gib": 123.13
+      },
+      "new": {
+        "prefill": 2049.8,
+        "decode": 49.45,
+        "ttft_s": 127.89,
+        "wall_s": 459.17,
+        "hit_pct": null,
+        "peak_gib": 124.22
+      },
+      "text_parity": "diverged"
+    },
+    {
+      "model": "Muse Glimmer 1.5 30B",
+      "slug": "muse-glimmer-15-30b",
+      "context": "64K",
+      "out_tokens": "3,850",
+      "omlx_commit": "fb1a46d6 (0.8.10)",
+      "qs_commit": "wheel 0.33.0+quicksilver.1",
+      "old": {
+        "prefill": 2013.3,
+        "decode": 44.42,
+        "ttft_s": 29.91,
+        "wall_s": 116.6,
+        "hit_pct": null,
+        "peak_gib": 22.84
+      },
+      "new": {
+        "prefill": 2000.5,
+        "decode": 44.2,
+        "ttft_s": 30.11,
+        "wall_s": 117.22,
+        "hit_pct": null,
+        "peak_gib": 21.82
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "Muse Glimmer 1.5 30B",
+      "slug": "muse-glimmer-15-30b",
+      "context": "256K",
+      "out_tokens": "4,867",
+      "omlx_commit": "01571cef",
+      "qs_commit": "f5a732c0",
+      "old": {
+        "prefill": 1472.0,
+        "decode": 36.42,
+        "ttft_s": 164.62,
+        "wall_s": 298.21,
+        "hit_pct": null,
+        "peak_gib": 29.52
+      },
+      "new": {
+        "prefill": 1454.8,
+        "decode": 36.62,
+        "ttft_s": 166.56,
+        "wall_s": 299.44,
+        "hit_pct": null,
+        "peak_gib": 24.21
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "slug": "deepseek-v41-flash",
+      "context": "64K",
+      "out_tokens": "536",
+      "omlx_commit": "fb1a46d6 (0.8.10, post-PR #4)",
+      "qs_commit": "wheel 0.33.0+quicksilver.1",
+      "old": {
+        "prefill": 3439.9,
+        "decode": 127.56,
+        "ttft_s": 19.05,
+        "wall_s": 23.25,
+        "hit_pct": 95.1,
+        "peak_gib": 330.78
+      },
+      "new": {
+        "prefill": 3540.2,
+        "decode": 131.92,
+        "ttft_s": 18.51,
+        "wall_s": 22.57,
+        "hit_pct": 95.1,
+        "peak_gib": 328.36
+      },
+      "text_parity": "identical"
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash",
+      "slug": "deepseek-v41-flash",
+      "context": "256K",
+      "out_tokens": "613",
+      "omlx_commit": "fb1a46d6 (0.8.10, post-PR #4)",
+      "qs_commit": "wheel 0.33.0+quicksilver.1",
+      "old": {
+        "prefill": 3510.0,
+        "decode": 116.69,
+        "ttft_s": 74.68,
+        "wall_s": 79.93,
+        "hit_pct": 94.2,
+        "peak_gib": 331.32
+      },
+      "new": {
+        "prefill": 3642.9,
+        "decode": 120.05,
+        "ttft_s": 71.96,
+        "wall_s": 77.06,
+        "hit_pct": 94.2,
+        "peak_gib": 328.93
+      },
+      "text_parity": "identical"
+    }
+  ]
+}

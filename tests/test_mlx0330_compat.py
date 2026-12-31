@@ -8,7 +8,7 @@ import mlx.core as mx
 import pytest
 
 
-def test_runtime_uses_exact_mlx_pin():
+def test_runtime_uses_exact_mlx_0330():
     assert mx.__version__ == "0.33.0"
 
 

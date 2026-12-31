@@ -1880,9 +1880,14 @@ def test_inkling2_loop_projection_slices_match_the_stacked_call(
             )
         }
     )
-    attn.in_proj.weight = (mx.random.normal(attn.in_proj.weight.shape) * 0.05).astype(
-        mx.bfloat16
-    )
+    # Small integers times a power of two: every sum is exact, so the result does not
+    # depend on the kernel that a shape selects. Both extremes are in every group, so
+    # the affine scale is that power of two.
+    half = 1 << ((quant or {}).get("bits", 4) - 1)
+    weight = mx.random.randint(-half, half, attn.in_proj.weight.shape)
+    weight[:, ::16] = -half
+    weight[:, 1::16] = half - 1
+    attn.in_proj.weight = (weight / (16 * half)).astype(mx.bfloat16)
     if quant is not None:
         attn.in_proj = nn.QuantizedLinear.from_linear(attn.in_proj, **quant)
 
@@ -1897,7 +1902,7 @@ def test_inkling2_loop_projection_slices_match_the_stacked_call(
     sliced, stacked = attn.in_proj, Wrapped(attn.in_proj)
     for batch, length in ((1, 1), (2, 5), (1, 20)):
         xq, xk, xv = (
-            (mx.random.normal((batch, length, 128)) * 0.2).astype(mx.bfloat16)
+            (mx.random.randint(-8, 8, (batch, length, 128)) / 32).astype(mx.bfloat16)
             for _ in range(3)
         )
         state = mx.random.normal((batch, args.sconv_kernel_size - 1, attn.dkv)) * 0.1
