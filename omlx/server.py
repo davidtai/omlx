@@ -348,9 +348,6 @@ class ServerState:
 
     engine_pool: Optional[EnginePool] = None
     default_model: Optional[str] = None
-    # The user turned the default off. The settings file cannot store this, so
-    # a restart selects the first model again.
-    default_model_off: bool = False
     mcp_manager: Optional[object] = None
     sampling: SamplingDefaults = field(default_factory=SamplingDefaults)
     api_key: Optional[str] = None
@@ -383,16 +380,15 @@ class ServerState:
         available = (
             self.engine_pool.get_model_ids() if self.engine_pool is not None else []
         )
-        saved = (
-            self.settings_manager.get_default_model_id()
-            if self.settings_manager is not None
-            else None
-        )
+        saved, turned_off = None, False
+        if self.settings_manager is not None:
+            saved = self.settings_manager.get_default_model_id()
+            turned_off = self.settings_manager.default_model_off
         if saved in available:
             selected = saved
         elif self.default_model in available:
             selected = self.default_model
-        elif available and not self.default_model_off:
+        elif available and not turned_off:
             selected = available[0]
         else:
             selected = None
