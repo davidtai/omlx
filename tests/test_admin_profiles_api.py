@@ -918,10 +918,10 @@ class TestDefaultModelPointer:
         response = c.put(url, json={"is_default": True, "is_pinned": True})
         assert response.status_code == 200, response.text
 
-        def fail_write(data):
+        def fail_write(path, content):
             raise OSError("disk full")
 
-        monkeypatch.setattr(mgr, "_write_settings_file", fail_write)
+        monkeypatch.setattr("omlx.utils.json_store.replace_file", fail_write)
         with pytest.raises(OSError, match="disk full"):
             c.put(url, json={"is_default": False, "is_pinned": False})
 

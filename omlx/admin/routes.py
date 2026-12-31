@@ -3876,6 +3876,7 @@ async def update_model_settings(
     # both the profile and the current settings — new fields in the model
     # settings that the profile doesn't have are silently merged in, and
     # removed fields (no longer in the profile) are skipped.
+    profile_update = {}
     if current_settings.active_profile_name:
         profile = settings_manager.get_profile(
             model_id, current_settings.active_profile_name
@@ -3899,15 +3900,12 @@ async def update_model_settings(
                     if k not in profile_settings and k not in EXCLUDED_FROM_PROFILES
                 }
                 if new_fields:
-                    profile_settings.update(new_fields)
-                    profile["settings"] = profile_settings
-                    settings_manager.update_profile(
-                        model_id,
-                        current_settings.active_profile_name,
-                        settings=profile_settings,
-                    )
+                    profile_update["profile_settings"] = {
+                        **profile_settings,
+                        **new_fields,
+                    }
 
-    settings_manager.set_settings(model_id, current_settings)
+    settings_manager.set_settings(model_id, current_settings, **profile_update)
 
     if "max_concurrent_requests" in sent:
         await engine_pool.apply_model_concurrency_limit(model_id)
@@ -4262,22 +4260,12 @@ async def create_model_profile(
             reserved_model_ids=(
                 set(engine_pool.get_model_ids()) if engine_pool is not None else None
             ),
+            as_template=request.also_save_as_template,
         )
     except InvalidProfileNameError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
-
-    if request.also_save_as_template:
-        try:
-            mgr.upsert_template(
-                name=request.name,
-                display_name=request.display_name,
-                description=request.description,
-                settings=filter_universal_fields(request.settings or {}),
-            )
-        except InvalidProfileNameError as e:
-            raise HTTPException(status_code=400, detail=str(e))
     return {"profile": profile}
 
 
@@ -4322,6 +4310,7 @@ async def update_model_profile(
             reserved_model_ids=(
                 set(engine_pool.get_model_ids()) if engine_pool is not None else None
             ),
+            as_template=request.also_save_as_template,
         )
     except InvalidProfileNameError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -4329,17 +4318,6 @@ async def update_model_profile(
         raise HTTPException(status_code=409, detail=str(e))
     if updated is None:
         raise HTTPException(status_code=404, detail=f"Profile not found: {name}")
-
-    if request.also_save_as_template and request.settings is not None:
-        try:
-            mgr.upsert_template(
-                name=updated["name"],
-                display_name=updated["display_name"],
-                description=updated.get("description"),
-                settings=filter_universal_fields(request.settings),
-            )
-        except InvalidProfileNameError as e:
-            raise HTTPException(status_code=400, detail=str(e))
     return {"profile": updated}
 
 

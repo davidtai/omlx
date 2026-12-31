@@ -7,6 +7,7 @@ import pytest
 
 from omlx.model_profiles import InvalidProfileNameError
 from omlx.model_settings import ModelSettings, ModelSettingsManager
+from omlx.utils.json_store import replace_file
 
 
 @pytest.fixture
@@ -918,12 +919,16 @@ class TestTemplateApplication:
         mgr.update_template("coding", settings={"temperature": 0.9})
         before = mgr.get_profile("m", "coding")
 
-        def fail():
-            raise OSError("Disk full")
+        second = mgr.settings_file if operation == "apply" else mgr.templates_file
+        written = []
 
-        monkeypatch.setattr(
-            mgr, "_save" if operation == "apply" else "_save_templates", fail
-        )
+        def fail(path, content):
+            if path == second:
+                raise OSError("Disk full")
+            written.append(path)
+            replace_file(path, content)
+
+        monkeypatch.setattr("omlx.utils.json_store.replace_file", fail)
         with pytest.raises(OSError, match="Disk full"):
             if operation == "apply":
                 mgr.apply_template("m", "coding")
@@ -931,6 +936,7 @@ class TestTemplateApplication:
                 mgr.update_template("coding", new_name="new")
             else:
                 mgr.delete_template("coding")
+        assert written == [mgr.profiles_file, mgr.profiles_file]
         restored = ModelSettingsManager(tmp_path)
         for instance in (mgr, restored):
             assert instance.get_profile("m", "coding") == before
