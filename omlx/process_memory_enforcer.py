@@ -56,6 +56,18 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_MEMORY_PRESSURE = "memory pressure"
+
+
+def memory_pressure_reason(level: str) -> str:
+    """The unload reason for a model that goes at this pressure level."""
+    return f"{level} {_MEMORY_PRESSURE}"
+
+
+def is_memory_pressure_reason(reason: str) -> bool:
+    """True when a model unloads to free memory, at any pressure level."""
+    return reason.endswith(_MEMORY_PRESSURE)
+
 
 # Memory each tier leaves for the OS and other apps: (share of RAM, min, max).
 _TIER_RESERVE: dict[str, tuple[float, int, int]] = {
@@ -1924,14 +1936,14 @@ class ProcessMemoryEnforcer:
                             f"Evicting model '{victim}' (pressure={new_level})"
                         )
                         self._engine_pool._mark_pending_unload_locked(
-                            victim, f"{new_level} memory pressure"
+                            victim, memory_pressure_reason(new_level)
                         )
                         if await self._engine_pool._unload_pending_if_idle_locked(
                             victim
                         ):
                             continue
                         # The scheduler still holds a request that was aborted.
-                        self._engine_pool._schedule_pending_unload_locked(victim)
+                        # The pool unloads the model when it is gone.
                         break
 
                     # soft: leave in-flight alone — admission pause already
@@ -1972,20 +1984,12 @@ class ProcessMemoryEnforcer:
                         if entry is not None:
                             self._engine_pool._mark_pending_unload_locked(
                                 busy_victim,
-                                "hard memory pressure",
+                                memory_pressure_reason(new_level),
                                 abort_requested=True,
                             )
-                            unloaded = (
-                                await self._engine_pool._unload_pending_if_idle_locked(
-                                    busy_victim
-                                )
+                            await self._engine_pool._unload_pending_if_idle_locked(
+                                busy_victim
                             )
-                            if not unloaded:
-                                # Not drained yet: schedule the poller, mirroring
-                                # request_unload's own fallback, or the latch never clears.
-                                self._engine_pool._schedule_pending_unload_locked(
-                                    busy_victim
-                                )
                         logger.warning(
                             "Hard memory pressure: requested abort/unload for "
                             "'%s' (aborted=%d)",

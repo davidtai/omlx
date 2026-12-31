@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from starlette.requests import ClientDisconnect
 
 import omlx
 from omlx import server
@@ -419,6 +420,29 @@ async def test_unload_between_two_sentences_waits_for_the_stream(pool, speech_st
     assert pcm.count(b"\x00\x00" * 160) == 2
     engine.stop.assert_awaited_once()
     assert entry.engine is None
+
+
+@pytest.mark.asyncio
+async def test_speech_stream_returns_its_lease_when_the_client_leaves(
+    pool, speech_state
+):
+    entry = _speech_entry(pool, TTSEngine, "audio_tts")
+    entry.engine.supports_native_tts_streaming.return_value = False
+    entry.engine.synthesize = AsyncMock(return_value=_wav())
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            raise OSError("client left")
+
+    response = await audio_routes.create_speech(
+        AudioSpeechRequest(model="busy-model", input="One.", stream=True)
+    )
+    assert entry.in_use == 1
+    scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
+    with pytest.raises(ClientDisconnect):
+        await asyncio.wait_for(response(scope, asyncio.Event().wait, send), timeout=5)
+
+    assert entry.in_use == 0
 
 
 @pytest.mark.asyncio

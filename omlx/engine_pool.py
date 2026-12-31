@@ -2834,9 +2834,10 @@ class EnginePool:
         """Mark a loaded model for unload once it is no longer busy.
 
         Caller must hold ``self._lock``. Returns True when a pending marker was
-        installed. The method deliberately does not unload by itself; call
-        ``_unload_pending_if_idle_locked`` after abort/release state changes.
-        Pinning is respected unless an explicit caller opts out.
+        installed. A task that unloads the model once it is quiet starts with
+        the marker, so a caller that is cancelled later leaves no model behind
+        that refuses every request. Call ``_unload_pending_if_idle_locked`` to
+        unload at once. Pinning is respected unless an explicit caller opts out.
         """
         entry = self._entries.get(model_id)
         if (
@@ -2850,6 +2851,7 @@ class EnginePool:
         entry.pending_unload_allow_pinned = allow_pinned
         if abort_requested:
             entry.abort_requested = True
+        self._schedule_pending_unload_locked(model_id)
         return True
 
     def _find_pending_unload_ready_locked(self) -> str | None:
@@ -2983,17 +2985,16 @@ class EnginePool:
                 abort_requested=abort_active,
                 allow_pinned=True,
             )
+            teardown = self._pending_unload_tasks[model_id]
             if abort_active:
                 await self._abort_requests_for_unload(entry, model_id)
 
             if await self._unload_pending_if_idle_locked(model_id):
                 return True
-            self._schedule_pending_unload_locked(model_id)
             logger.warning(
                 "Queued unload for model '%s' until active scheduler work drains",
                 model_id,
             )
-            teardown = self._pending_unload_tasks[model_id]
 
         if wait_s <= 0:
             return False

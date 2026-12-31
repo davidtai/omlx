@@ -281,6 +281,7 @@ from .patches.specprefill import DEFAULT_KEEP_RATE, DEFAULT_THRESHOLD
 from .prefill_helper.routes import router as prefill_helper_router
 from .prefill_helper.routes import set_engine_pool_getter as set_prefill_helper_pool
 from .prefill_progress import get_prefill_tracker
+from .process_memory_enforcer import is_memory_pressure_reason, memory_pressure_reason
 from .server_metrics import get_server_metrics, reset_server_metrics
 from .settings import create_model_dir
 from .utils import gpu_power, macos_say
@@ -1878,14 +1879,16 @@ class _LLMEngineLease:
         is_abort_requested = getattr(pool, "is_abort_requested", None)
         if not callable(is_abort_requested):
             return None
-        return "hard memory pressure" if is_abort_requested(self.model_id) else None
+        if not is_abort_requested(self.model_id):
+            return None
+        return memory_pressure_reason("hard")
 
 
 def _llm_lease_abort_error(lease: _LLMEngineLease) -> HTTPException | None:
     reason = lease.abort_reason()
     if reason is None:
         return None
-    if reason != "hard memory pressure":
+    if not is_memory_pressure_reason(reason):
         return HTTPException(
             status_code=409,
             detail="Request aborted because this model is being unloaded.",

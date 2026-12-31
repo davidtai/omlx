@@ -5610,6 +5610,55 @@ class TestEnginePoolInUseLease:
         pool._unload_engine.assert_awaited_once_with("leased")
 
     @pytest.mark.asyncio
+    async def test_marked_model_unloads_when_its_work_ends(self):
+        """The memory enforcer marks a busy model and does not come back once
+        the pressure is gone."""
+        pool = _make_pool(ceiling=0)
+        entry = self._loaded_entry("busy")
+        entry.in_use = 1
+        pool._entries = {"busy": entry}
+        pool._unload_engine = AsyncMock()
+
+        async with pool._lock:
+            assert pool._mark_pending_unload_locked("busy", "hard memory pressure")
+        watcher = pool._pending_unload_tasks["busy"]
+        await asyncio.sleep(0.05)
+        pool._unload_engine.assert_not_awaited()
+
+        entry.in_use = 0
+        await asyncio.wait_for(watcher, timeout=1)
+        pool._unload_engine.assert_awaited_once_with("busy")
+
+    @pytest.mark.asyncio
+    async def test_unload_goes_on_when_its_caller_is_cancelled(self):
+        pool = _make_pool(ceiling=0)
+        entry = self._loaded_entry("busy")
+        entry.in_use = 1
+        aborting = asyncio.Event()
+
+        async def abort_all(**_):
+            if not aborting.is_set():
+                aborting.set()
+                await asyncio.Event().wait()
+            entry.in_use = 0
+
+        entry.engine.abort_all_requests = AsyncMock(side_effect=abort_all)
+        pool._entries = {"busy": entry}
+        pool._unload_engine = AsyncMock()
+
+        request = asyncio.create_task(pool.request_unload("busy"))
+        await asyncio.wait_for(aborting.wait(), timeout=1)
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+
+        async with asyncio.timeout(2):
+            while entry.pending_unload_reason:
+                await asyncio.sleep(0.01)
+        pool._unload_engine.assert_awaited_once_with("busy")
+        assert entry.abort_requested is False
+
+    @pytest.mark.asyncio
     async def test_pending_unload_skips_teardown_already_in_progress(self):
         """A direct unload that already started satisfies the pending marker."""
         pool = _make_pool(ceiling=0)

@@ -15,6 +15,7 @@ from omlx.engine_core import _raise_request_output_error
 from omlx.engine_pool import EngineEntry, EnginePool
 from omlx.exceptions import RequestAbortedError
 from omlx.model_settings import ModelSettings, ModelSettingsManager
+from omlx.process_memory_enforcer import memory_pressure_reason
 from omlx.request import RequestOutput
 
 UNLOAD_ABORT_MESSAGE = "Request aborted because model 'model-a' is being unloaded"
@@ -86,7 +87,8 @@ async def test_idle_model_unload_returns_completed():
         ("models reloaded", 409),
         ("model deleted", 409),
         ("benchmark", 409),
-        ("hard memory pressure", 507),
+        (memory_pressure_reason("soft"), 507),
+        (memory_pressure_reason("hard"), 507),
     ],
 )
 async def test_only_memory_pressure_rejects_a_lease_with_507(reason, status):
