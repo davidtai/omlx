@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the GLM-5.2 (glm_moe_dsa) native MTP patch."""
 
+import importlib.util
+import logging
 import sys
+from pathlib import Path
 
 import mlx.core as mx
 import mlx.utils as mu
+import mlx_lm.models
 import pytest
 from test_glm_moe_dsa_patch import _glm_generate_patch_installed
 
@@ -18,6 +22,34 @@ def glm():
         apply_glm_moe_dsa_patch()
     apply_mlx_lm_mtp_patch()
     return sys.modules["mlx_lm.models.glm_moe_dsa"]
+
+
+_WARNING = "mlx_lm.models.glm_moe_dsa is mlx-lm's own module"
+
+
+def test_mtp_patch_skips_the_glm_module_of_mlx_lm(monkeypatch, caplog):
+    """Its presence must not stop the patch for a Qwen model."""
+    name = "mlx_lm.models.glm_moe_dsa"
+    source = Path(mlx_lm.models.__file__).parent / "glm_moe_dsa.py"
+    spec = importlib.util.spec_from_file_location(name, source)
+    stock = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, stock)
+    spec.loader.exec_module(stock)
+    before = dict(vars(stock.Model))
+
+    with caplog.at_level(logging.WARNING):
+        assert apply_mlx_lm_mtp_patch() is True
+
+    assert caplog.text.count(_WARNING) == 1
+    assert dict(vars(stock.Model)) == before
+
+
+def test_mtp_patch_does_not_warn_about_the_glm_module_of_omlx(glm, caplog):
+    with caplog.at_level(logging.WARNING):
+        assert apply_mlx_lm_mtp_patch() is True
+
+    assert _WARNING not in caplog.text
+    assert glm.Model._omlx_mtp_patched == "patch"
 
 
 @pytest.fixture()
