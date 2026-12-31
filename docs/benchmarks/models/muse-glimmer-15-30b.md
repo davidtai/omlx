@@ -11,14 +11,23 @@
 
 ## Old vs New Benchmarks (Apple M5 Ultra, 512 GB, macOS 27.2)
 
-### 256K Context Sweep (Single Run, 4,867 Out, Cold Prefill, Greedy)
+### 16K / 1024 Interleaved A/B (3 Prompts `A B B A A B`, 1,024 Out, Cold Prefill, Greedy)
+
+| Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Text |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Old (Stock oMLX + native `_ext`) | 2,101.7 | 47.62 | 7.95 | 29.43 | - | 21.96 | baseline |
+| **New (0MLX 0.8.10, untuned)** | 2,027.4 (-3.5%) | 47.42 (-0.4%) | 8.25 | 29.82 | - | **21.23 (-3.3%)** | **3/3 identical** |
+
+### Long-Context Sweeps (64K & 256K, Single Run per Point, Cold Prefill, Greedy)
 
 | Context | Out (tok) | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Peak Mem Δ | Text |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **64K** | 3,850 | Old (Stock oMLX + native `_ext`) | 2,013.3 | 44.42 | 29.91 | 116.60 | - | 22.84 | baseline | baseline |
+| **64K** | 3,850 | **New (0MLX 0.8.10, untuned)** | 2,000.5 (-0.6%) | 44.20 (-0.5%) | 30.11 | 117.22 | - | **21.82** | **-1.02 GiB (-4.5%)** | **identical** |
 | **256K** | 4,867 | Old (Stock oMLX + native `_ext`) | 1,472.0 | 36.42 | 164.62 | 298.21 | - | 29.52 | baseline | baseline |
 | **256K** | 4,867 | **New (0MLX, untuned)** | 1,454.8 (-1.2%) | **36.62 (+0.5%)** | 166.56 | 299.44 | - | **24.21** | **-5.31 GiB (-18.0%)** | **identical** |
 
-*Provenance: `omlx@01571cef` / `quicksilver@f5a732c0` vs `omlx@01571cef` + native + stock MLX `0.33.0`. Both arms report macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`).*
+*Provenance: 16K & 64K ran on `omlx@fb1a46d6` (`0.8.10`) / shipped `mlx-0.33.0+quicksilver.1` wheel vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0`; 256K ran on `omlx@01571cef` / `quicksilver@f5a732c0`. Both arms report macOS `/usr/bin/time -l` `peak memory footprint` (`phys_footprint`, bytes `/ 1024^3`).*
 
 ---
 

@@ -31,10 +31,12 @@
 
 *Provenance: `oMLX 0.8.5` / `quicksilver@1f44e4dab` vs stock MLX `0.33.0` (`40.2 -> 39.6 GB` decimal `/usr/bin/time -l` `peak memory footprint` converted to GiB).*
 
-### Long-Context Sweep (256K – 1M, Cold Prefill, Greedy, MTP, Single Run per Point)
+### Long-Context Sweep (64K – 1M, Cold Prefill, Greedy, MTP, Single Run per Point)
 
 | Context | Out (tok) | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Peak Mem Δ | Text |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **64K** | 2,295 | Old (Stock + native) | 10,521.3 | 232.47 | 6.23 | 16.10 | 85.3 | 40.79 | baseline | baseline |
+| **64K** | 2,295 | **New (0MLX 0.8.10)** | **11,226.7 (+6.7%)** | **251.21 (+8.1%)** | **5.84** | **14.97** | **85.3** | **38.76** | **-2.03 GiB (-5.0%)** | identical |
 | **256K** | 3,322 | Old (Stock + native) | 10,267.0 | 146.43 | 25.53 | 48.22 | 82.6 | 76.00 | baseline | baseline |
 | **256K** | 3,322 | **New (0MLX)** | **10,433.5 (+1.6%)** | **161.14 (+10.0%)** | **25.13** | **45.74** | 81.9 | **44.24** | **-31.76 GiB (-41.8%)** | identical |
 | **512K** | 2,976 | Old (Stock + native) | 9,098.8 | 118.36 | 57.62 | 82.76 | 86.3 | 180.49 | baseline | baseline |

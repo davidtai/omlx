@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="940" height="530" viewBox="0 0 940 530" role="img" aria-label="16K Decode Throughput (tok/s): Old vs New">
-  <rect x="0.5" y="0.5" width="939" height="529" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="584" viewBox="0 0 940 584" role="img" aria-label="16K Decode Throughput (tok/s): Old vs New">
+  <rect x="0.5" y="0.5" width="939" height="583" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
   <style>
     .title { font: 700 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #0f172a; }
     .sub { font: 400 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #475569; }
@@ -21,18 +21,18 @@
   <text x="277" y="76" class="legend">New: 0MLX on Quicksilver (tuned)</text>
   <rect x="515" y="67" width="12" height="10" rx="2" fill="#d97706"/>
   <text x="532" y="76" class="legend">New: 0MLX (untuned / pre-port)</text>
-  <line x1="215.0" y1="90" x2="215.0" y2="474" stroke="#eef2f6" stroke-width="1"/>
-  <text x="215.0" y="492" text-anchor="middle" class="axis">0</text>
-  <line x1="319.0" y1="90" x2="319.0" y2="474" stroke="#eef2f6" stroke-width="1"/>
-  <text x="319.0" y="492" text-anchor="middle" class="axis">50</text>
-  <line x1="423.0" y1="90" x2="423.0" y2="474" stroke="#eef2f6" stroke-width="1"/>
-  <text x="423.0" y="492" text-anchor="middle" class="axis">100</text>
-  <line x1="527.0" y1="90" x2="527.0" y2="474" stroke="#eef2f6" stroke-width="1"/>
-  <text x="527.0" y="492" text-anchor="middle" class="axis">150</text>
-  <line x1="631.0" y1="90" x2="631.0" y2="474" stroke="#eef2f6" stroke-width="1"/>
-  <text x="631.0" y="492" text-anchor="middle" class="axis">200</text>
-  <line x1="735.0" y1="90" x2="735.0" y2="474" stroke="#eef2f6" stroke-width="1"/>
-  <text x="735.0" y="492" text-anchor="middle" class="axis">250</text>
+  <line x1="215.0" y1="90" x2="215.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="215.0" y="546" text-anchor="middle" class="axis">0</text>
+  <line x1="319.0" y1="90" x2="319.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="319.0" y="546" text-anchor="middle" class="axis">50</text>
+  <line x1="423.0" y1="90" x2="423.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="423.0" y="546" text-anchor="middle" class="axis">100</text>
+  <line x1="527.0" y1="90" x2="527.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="527.0" y="546" text-anchor="middle" class="axis">150</text>
+  <line x1="631.0" y1="90" x2="631.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="631.0" y="546" text-anchor="middle" class="axis">200</text>
+  <line x1="735.0" y1="90" x2="735.0" y2="528" stroke="#eef2f6" stroke-width="1"/>
+  <text x="735.0" y="546" text-anchor="middle" class="axis">250</text>
   <text x="28" y="118" class="label">Qwen4 35B A3B (qpk wheel)</text>
   <text x="28" y="134" class="label-sub">oQ4e-mtp · 16K / 1024</text>
   <rect x="215" y="105" width="485.8" height="14" rx="3" fill="#94a3b8"/>
@@ -72,11 +72,18 @@
   <text x="392.3" y="386" class="axis">81.40 tok/s</text>
   <rect x="215" y="394" width="173.5" height="14" rx="3" fill="#d97706"/>
   <text x="396.5" y="405" class="val">83.40 tok/s <tspan class="delta-pos">(+2.5%)</tspan></text>
-  <text x="28" y="442" class="label">Inkling 2 Mini (16K sweep)</text>
-  <text x="28" y="458" class="label-sub">MLX-8bit · 16K sweep (out: n/r)</text>
-  <rect x="215" y="429" width="312.0" height="14" rx="3" fill="#94a3b8"/>
-  <text x="535.0" y="440" class="axis">150.00 tok/s</text>
-  <rect x="215" y="448" width="309.2" height="14" rx="3" fill="#d97706"/>
-  <text x="532.2" y="459" class="val">148.65 tok/s <tspan class="delta-neg">(-0.9%)</tspan></text>
-  <text x="28" y="516" class="foot">Apple M5 Ultra (512 GB unified memory, macOS 27.2), cold prefill, greedy. Untuned models show faster prefill and less memory with slightly slower decode.</text>
+  <text x="28" y="442" class="label">Muse Glimmer 1.5 30B</text>
+  <text x="28" y="458" class="label-sub">oQ4e · 16K / 1024 (untuned)</text>
+  <rect x="215" y="429" width="99.0" height="14" rx="3" fill="#94a3b8"/>
+  <text x="322.0" y="440" class="axis">47.62 tok/s</text>
+  <rect x="215" y="448" width="98.6" height="14" rx="3" fill="#d97706"/>
+  <text x="321.6" y="459" class="val">47.42 tok/s <tspan class="delta-neg">(-0.4%)</tspan></text>
+  <rect x="20" y="474" width="900" height="54" rx="6" fill="#f8fafc"/>
+  <text x="28" y="496" class="label">Inkling 2 Mini (16K sweep)</text>
+  <text x="28" y="512" class="label-sub">MLX-8bit · 16K sweep (out: n/r)</text>
+  <rect x="215" y="483" width="312.0" height="14" rx="3" fill="#94a3b8"/>
+  <text x="535.0" y="494" class="axis">150.00 tok/s</text>
+  <rect x="215" y="502" width="309.2" height="14" rx="3" fill="#d97706"/>
+  <text x="532.2" y="513" class="val">148.65 tok/s <tspan class="delta-neg">(-0.9%)</tspan></text>
+  <text x="28" y="570" class="foot">Apple M5 Ultra (512 GB unified memory, macOS 27.2), cold prefill, greedy. Untuned models show faster prefill and less memory with slightly slower decode.</text>
 </svg>

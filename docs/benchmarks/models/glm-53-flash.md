@@ -36,6 +36,17 @@
 
 > **Why `dspark` decode is marked `n/c` (not claimed):** On Apple M5 NAX hardware, upstream oMLX disables exact single-row verify (`_omlx_mtp_row_exact_verify`) because multi-row verify blocks use different matrix kernels than `M=1` steps, while `dspark`'s depth controller adapts draft depth from wall-clock `time.monotonic()` cycle latency. Even two runs of the **identical** stock oMLX build differ in greedy text (`0/3` match) and vary up to `4.6%` per prompt. With drafting disabled (`OMLX_SPEC=off`), 0MLX matches stock oMLX `3/3` bit-identically with `+6.3%` prefill and `+0.2%` decode.
 
+### Long-Context Sweeps (64K & 256K, `OMLX_SPEC=off`, Cold Prefill, Greedy)
+
+| Context | Out (tok) | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Peak Mem Δ | Text |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **64K** | 16,384 | Old (Stock + native) | 2,167.5 | 53.21 | 30.24 | 338.12 | - | 119.76 | baseline | baseline |
+| **64K** | 16,384 | **New (0MLX 0.8.10)** | 2,109.0 (-2.7%) | 53.21 (0.0%) | 31.07 | 338.99 | - | 120.32 | +0.56 GiB (+0.5%) | diverged *(near-tie `1.0`/`True` ~tok 391)* |
+| **256K** | 16,384 | Old (Stock + native) | 2,120.1 | 50.64 | 123.65 | 447.16 | - | 123.13 | baseline | baseline |
+| **256K** | 16,384 | **New (0MLX 0.8.10)** | 2,049.8 (-3.3%) | 49.45 (-2.3%) | 127.89 | 459.17 | - | 124.22 | +1.09 GiB (+0.9%) | diverged *(near-tie ~tok 298)* |
+
+*Provenance: 64K & 256K ran on `omlx@fb1a46d6` (`0.8.10`) / shipped `mlx-0.33.0+quicksilver.1` wheel vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0` (both arms hit the 16,384 output cap during reasoning; both divergences are 1-ULP near-tie greedy flips ~300–390 tokens in).*
+
 ---
 
 ## Run with `qpk`

@@ -3,12 +3,23 @@
 [← Back to All Models & Benchmark Index](../README.md)
 
 - **Quantization:** `oQ2.5e-mtp` (2.5-bit with MTP speculative decoding)
-- **Tuning Status:** Pre-PR #4 baseline measured below; **zero-ext `packed_sparse_attention` Metal kernel port (`quicksilver-ai/omlx#4`) is now merged on `main`**, with post-port A/B re-run pending
-- **Highlight:** Before the `packed_sparse_attention` port, 0MLX matched peak `phys_footprint` (`331 GiB`) and ran **+2.5%** faster on decode (`83.4` vs `81.4 tok/s`), while prefill was `-9.1%` (`2,083` vs `2,291 tok/s`)
+- **Tuning Status:** Zero-ext `packed_sparse_attention` Metal kernel port (`quicksilver-ai/omlx#4`) is **merged and verified on `0mlx 0.8.10`** (`64K` and `256K` below); pre-PR #4 `16K` baseline kept for comparison
+- **Highlight:** Post-PR #4 on shipped `0mlx 0.8.10`, 0MLX beats Stock MLX `0.33.0` + native `_ext` on **prefill, decode, and peak memory** at both `64K` (**+2.9%** prefill, **+3.4%** decode, **-2.42 GiB**) and `256K` (**+3.8%** prefill, **+2.9%** decode, **-2.39 GiB**) with **identical greedy text**
 
 ---
 
 ## Old vs New Benchmarks (Apple M5 Ultra, 512 GB, macOS 27.2)
+
+### Post-PR #4 Long-Context Sweeps — Shipped `0mlx 0.8.10` (`packed_sparse_attention` Metal Port, Cold Prefill, Greedy, MTP)
+
+| Context | Out (tok) | Arm | Prefill tok/s | Decode tok/s | TTFT (s) | Wall time (s) | Spec-decode hit rate (%) | Peak memory (GiB) | Peak Mem Δ | Text |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **64K** | 536 | Old (Stock + native) | 3,439.9 | 127.56 | 19.05 | 23.25 | 95.1 | 330.78 | baseline | baseline |
+| **64K** | 536 | **New (0MLX 0.8.10)** | **3,540.2 (+2.9%)** | **131.92 (+3.4%)** | **18.51** | **22.57** | **95.1** | **328.36** | **-2.42 GiB (-0.7%)** | **identical** |
+| **256K** | 613 | Old (Stock + native) | 3,510.0 | 116.69 | 74.68 | 79.93 | 94.2 | 331.32 | baseline | baseline |
+| **256K** | 613 | **New (0MLX 0.8.10)** | **3,642.9 (+3.8%)** | **120.05 (+2.9%)** | **71.96** | **77.06** | **94.2** | **328.93** | **-2.39 GiB (-0.7%)** | **identical** |
+
+*Provenance: `omlx@fb1a46d6` (`0.8.10`) / shipped `mlx-0.33.0+quicksilver.1` wheel (zero native `_ext`) vs `omlx@fb1a46d6` + native `_ext` + stock MLX `0.33.0`.*
 
 ### 16K / 1024 Coding Workload — Pre-PR #4 Baseline (Cold Prefill, Greedy, MTP, 6/6 Valid Runs, 1,024 Out)
 
