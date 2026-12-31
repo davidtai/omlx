@@ -528,7 +528,7 @@ class TestSetModelInfoTurboQuantDtype:
         assert sched.memory_monitor.estimate_prompt_kv_bytes(256) == expected
         assert sched.memory_monitor.estimate_block_memory(256) == expected
         # Even a tiny query needs one layer's full unpacked history.
-        workspace = sched.memory_monitor.estimate_chunk_transient_bytes(32, 200000)
+        workspace = sched.memory_monitor.estimate_chunk_transient_bytes(16, 200000)
         assert workspace >= 2 * 4 * 200000 * dim * 4
         assert workspace < 2 * 4 * 200000 * dim * 4 + 128 * 1024**2
 

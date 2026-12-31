@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import mlx.core as mx
 import pytest
 
+from omlx import memory_monitor
 from omlx.cluster.prefill_guard import RankPrefillGuard, build_guard, rank_monitor
 from omlx.exceptions import PrefillMemoryExceededError
 
@@ -83,6 +85,28 @@ def test_a_tensor_parallel_rank_is_charged_for_its_head_shard():
     assert half.estimate_prompt_kv_bytes(8192) == pytest.approx(
         whole.estimate_prompt_kv_bytes(8192) / 2, rel=0.01
     )
+
+
+@pytest.mark.parametrize("part", [{"layer_count": 16}, {"tensor_parallel_size": 2}])
+def test_a_rank_keeps_what_its_slice_does_not_change(monkeypatch, part):
+    class Config(_Config):
+        global_head_dim = 512
+
+    class Model:
+        args = Config()
+        dtype = mx.float32
+
+    monkeypatch.setattr(memory_monitor, "is_quicksilver_mlx", lambda: True)
+    monkeypatch.setattr(
+        memory_monitor, "_ane_prefill_transient_bytes", lambda model: GiB
+    )
+
+    monitor = rank_monitor(Model(), **part)
+
+    assert monitor._full_attention_head_dim == 512
+    assert monitor._live_score_matrices == 2
+    assert monitor._score_dtype_size == 4
+    assert monitor._ane_prefill_transient_bytes == GiB
 
 
 def test_cached_tokens_are_not_charged_twice():

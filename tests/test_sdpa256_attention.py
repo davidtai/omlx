@@ -378,6 +378,30 @@ def test_composed_route_matches_mlx_without_its_extra_buffers(
     assert peak < 3 * heads * rows * kv_len + 2 * q.nbytes
 
 
+def _estimate_and_peak(sdpa256, monkeypatch, estimate, q, k, v):
+    """``estimate()`` and the measured peak of one call on the served route."""
+    from mlx_lm.models import base as mlx_base
+
+    _install_fake_vlm_tree(monkeypatch)
+    monkeypatch.setattr(sdpa256, "_PATCHED", False)
+    lm_snap = _snapshot_lm_sdpa()
+    try:
+        assert sdpa256.apply_sdpa256_attention_patch() is True
+        estimated = estimate()
+        mx.synchronize()
+        mx.clear_cache()
+        before = mx.get_active_memory()
+        mx.reset_peak_memory()
+        mx.eval(
+            mlx_base.scaled_dot_product_attention(
+                q, k, v, None, q.shape[-1] ** -0.5, "causal"
+            )
+        )
+        return estimated, mx.get_peak_memory() - before
+    finally:
+        _restore_lm_sdpa(lm_snap)
+
+
 @pytest.mark.parametrize(
     "head_dim,rows,kv_len",
     [(64, 2048, 16384), (192, 2048, 16384), (256, 256, 4096), (512, 2048, 16384)],
@@ -385,9 +409,7 @@ def test_composed_route_matches_mlx_without_its_extra_buffers(
 def test_memory_guard_covers_the_peak_of_one_attention_call(
     _sdpa256_reset, monkeypatch, head_dim, rows, kv_len
 ):
-    from mlx_lm.models import base as mlx_base
-
-    from omlx.memory_monitor import MemoryMonitor
+    from omlx.memory_monitor import MemoryMonitor, attention_call_info
     from omlx.scheduler import Scheduler
 
     heads, kv_heads = 8, 2
@@ -399,26 +421,84 @@ def test_memory_guard_covers_the_peak_of_one_attention_call(
         head_dim=head_dim,
         num_attention_heads=heads,
         compute_dtype_size=2,
+        **attention_call_info(None),
     )
-    _install_fake_vlm_tree(monkeypatch)
-    monkeypatch.setattr(_sdpa256_reset, "_PATCHED", False)
-    lm_snap = _snapshot_lm_sdpa()
-    try:
-        assert _sdpa256_reset.apply_sdpa256_attention_patch() is True
-        guard = monitor.estimate_chunk_transient_bytes(rows, kv_len)
-        mx.synchronize()
-        mx.clear_cache()
-        before = mx.get_active_memory()
-        mx.reset_peak_memory()
-        mx.eval(
-            mlx_base.scaled_dot_product_attention(
-                q, k, v, None, head_dim**-0.5, "causal"
-            )
-        )
-        peak = mx.get_peak_memory() - before
-    finally:
-        _restore_lm_sdpa(lm_snap)
+    guard, peak = _estimate_and_peak(
+        _sdpa256_reset,
+        monkeypatch,
+        lambda: monitor.estimate_chunk_transient_bytes(rows, kv_len),
+        q,
+        k,
+        v,
+    )
     assert peak <= guard * Scheduler._PREFILL_TRANSIENT_SAFETY
+
+
+def test_first_chunk_after_a_cached_start_covers_gemma4_full_attention(
+    _sdpa256_reset, monkeypatch
+):
+    from mlx_vlm.models.gemma4.config import TextConfig
+    from test_memory_monitor_vlm_config import _make_scheduler
+
+    config = TextConfig()
+    heads, dim = config.num_attention_heads, config.global_head_dim
+    assert (heads, config.head_dim, dim) == (8, 256, 512)
+    rows, cached = 2048, 14336
+    q, k, v = _qkv(rows, cached + rows, heads, 1, dim, mx.bfloat16)
+    scheduler = _make_scheduler()
+    scheduler.model.config = types.SimpleNamespace(text_config=config)
+    del scheduler.model.args
+    scheduler._set_model_info_for_monitor()
+    assert scheduler._prefill_transient_tracker.samples == 0
+
+    predicted, peak = _estimate_and_peak(
+        _sdpa256_reset,
+        monkeypatch,
+        lambda: scheduler._predicted_chunk_transient(rows, cached),
+        q,
+        k,
+        v,
+    )
+    assert peak <= predicted
+
+
+@pytest.mark.parametrize(
+    "nax,heads,rows,fused",
+    [
+        (True, 32, 2048, True),
+        (True, 8, 2048, False),
+        (True, 32, 1023, False),
+        (False, 8, 1024, True),
+        (False, 8, 1023, False),
+    ],
+)
+def test_guard_charges_scores_only_where_mlx_composes_head_dim_512(
+    monkeypatch, nax, heads, rows, fused
+):
+    from omlx.memory_monitor import (
+        MemoryMonitor,
+        attention_call_info,
+        set_model_info_from_model,
+    )
+    from omlx.patches import sdpa256_attention as sdpa256
+
+    monkeypatch.setattr(sdpa256, "is_nax_available", lambda: nax)
+    config = types.SimpleNamespace(
+        num_hidden_layers=1,
+        num_key_value_heads=1,
+        num_attention_heads=heads,
+        head_dim=128,
+        global_head_dim=512,
+    )
+    monitor = MemoryMonitor(None, eviction_enabled=False)
+    set_model_info_from_model(monitor, types.SimpleNamespace(config=config))
+    kv_len = 16384
+    scores = heads * rows * kv_len * 2
+    scores *= attention_call_info(config)["live_score_matrices"]
+    output = heads * rows * 512 * 4
+    assert monitor.estimate_chunk_transient_bytes(rows, kv_len) == (
+        output if fused else output + scores
+    )
 
 
 def test_should_route_gate():

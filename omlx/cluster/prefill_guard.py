@@ -63,7 +63,6 @@ def rank_monitor(
         return None
 
     heads = int(getattr(monitor, "_num_attention_heads", 0) or kv_heads)
-    dtype_size = float(getattr(monitor, "_dtype_size", 2) or 2)
     kv_override = getattr(monitor, "_kv_bytes_per_token_override", None)
 
     # Pipeline: this rank stores KV for its own layers only.
@@ -93,16 +92,12 @@ def rank_monitor(
         if kv_override:
             kv_override = float(kv_override) / tp
 
-    monitor.set_model_info(
-        num_layers=num_layers or stage_layers,
-        num_kv_heads=kv_heads,
-        head_dim=head_dim,
-        dtype_size=dtype_size,
-        num_attention_heads=heads,
-        num_kv_cache_layers=stage_kv_layers,
-        kv_bytes_per_token=kv_override,
-        rotating_layer_specs=rotating,
-    )
+    # Not set_model_info: it resets every value of the model it is not given.
+    monitor._num_kv_heads = kv_heads
+    monitor._num_attention_heads = heads
+    monitor._num_kv_cache_layers = stage_kv_layers
+    monitor._kv_bytes_per_token_override = kv_override
+    monitor._rotating_layer_specs = tuple(rotating)
     return monitor
 
 

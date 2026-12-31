@@ -357,6 +357,17 @@ def _split_query_rows(original, queries, keys, values, cache, scale, mask, sinks
     return mx.concatenate(outs, axis=-2)
 
 
+def mlx_fuses_causal(head_dim: int, rows: int, kv_len: int, heads: int) -> bool:
+    """Whether MLX fuses a 16-bit causal call at head dim 256 or 512 by default."""
+    if is_nax_available():
+        return (
+            head_dim == 256 and (rows >= 1024 or (rows >= 512 and heads >= 8))
+        ) or (head_dim == 512 and rows >= 1024 and heads * -(-rows // 32) >= 1024)
+    return (head_dim == 256 and rows >= 2048 and rows == kv_len) or (
+        head_dim == 512 and rows >= 1024
+    )
+
+
 def _mlx_composes(queries, keys, values, cache, mask, sinks) -> bool:
     rows, head_dim = queries.shape[-2:]
     if rows <= _VECTOR_MAX_Q_LEN or head_dim in _MLX_FULL_HEAD_DIMS:
@@ -373,16 +384,9 @@ def _mlx_composes(queries, keys, values, cache, mask, sinks) -> bool:
         or (isinstance(mask, mx.array) and mask.ndim not in (2, 4))
     ):
         return False
+    never_fused = mask is None if is_nax_available() else not isinstance(mask, str)
     heads = queries.shape[0] * queries.shape[1]
-    if is_nax_available():
-        return mask is None or not (
-            (head_dim == 256 and (rows >= 1024 or (rows >= 512 and heads >= 8)))
-            or (head_dim == 512 and rows >= 1024 and heads * -(-rows // 32) >= 1024)
-        )
-    return not isinstance(mask, str) or not (
-        (head_dim == 256 and rows >= 2048 and rows == keys.shape[-2])
-        or (head_dim == 512 and rows >= 1024)
-    )
+    return never_fused or not mlx_fuses_causal(head_dim, rows, keys.shape[-2], heads)
 
 
 def _composed_sdpa(queries, keys, values, scale, mask):

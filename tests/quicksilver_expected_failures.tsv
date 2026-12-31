@@ -78,9 +78,6 @@ tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_ext
 tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[causal-dtype0-512-4]	memory peak, values equal, quicksilver #2346
 tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[causal-dtype1-256-1]	memory peak, values equal, quicksilver #2346
 tests/test_sdpa256_attention.py::test_composed_route_matches_mlx_without_its_extra_buffers[causal-dtype1-512-4]	memory peak, values equal, quicksilver #2346
-tests/test_sdpa256_attention.py::test_memory_guard_covers_the_peak_of_one_attention_call[192-2048-16384]	memory guard, quicksilver #2346
-tests/test_sdpa256_attention.py::test_memory_guard_covers_the_peak_of_one_attention_call[256-256-4096]	memory guard, quicksilver #2346
-tests/test_sdpa256_attention.py::test_memory_guard_covers_the_peak_of_one_attention_call[512-2048-16384]	memory guard, quicksilver #2346
 tests/test_turboquant.py::test_batch_tq_unread_offset_does_not_pile_up	export_to_dot graph export has no route through the mlx-c ABI
 tests/test_vlm_batch_kv_capacity.py::test_ragged_rollback_leaves_left_padding_ready_for_host_reads[lm-restored]	export_to_dot graph export has no route through the mlx-c ABI
 tests/test_vlm_batch_kv_capacity.py::test_ragged_rollback_leaves_left_padding_ready_for_host_reads[qwen4_exp]	export_to_dot graph export has no route through the mlx-c ABI

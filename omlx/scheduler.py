@@ -79,7 +79,11 @@ from .exceptions import (
     is_cache_corruption_error,
 )
 from .lora_adapters import AdapterError, AdapterSwitch
-from .memory_monitor import _ane_prefill_transient_bytes, _prefill_scratch_requirements
+from .memory_monitor import (
+    _ane_prefill_transient_bytes,
+    _prefill_scratch_requirements,
+    attention_call_info,
+)
 from .model_settings import is_qwen4_exp_model_type
 from .patches.inkling2 import INKLING2_MODEL_TYPES
 from .patches.inkling2.kernels import (
@@ -18284,6 +18288,7 @@ class Scheduler:
                     ),
                     prefill_scratch_bytes=scratch_bytes,
                     prefill_scratch_min_tokens=scratch_min_tokens,
+                    **attention_call_info(config),
                 )
                 # Fixed recurrent state (GDN/Mamba) can only be measured from
                 # a live cache after the first forward; arm a one-shot probe.
