@@ -580,7 +580,9 @@ async def lifespan(app: FastAPI):
             if detected:
                 _server_state.global_settings.server.server_aliases = detected
                 try:
-                    _server_state.global_settings.save()
+                    _server_state.global_settings.update(
+                        {"server.server_aliases": detected}
+                    )
                 except Exception as save_exc:  # pragma: no cover - filesystem race
                     logger.warning(
                         "Auto-detected server aliases but could not persist: %s",
@@ -2886,8 +2888,7 @@ def init_server(
         if not global_settings.auth.secret_key:
             import secrets as _secrets
 
-            global_settings.auth.secret_key = _secrets.token_hex(32)
-            global_settings.save()
+            global_settings.update({"auth.secret_key": _secrets.token_hex(32)})
             logger.info("Generated and saved new auth secret key")
         from .admin.auth import init_auth
 

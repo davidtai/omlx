@@ -14,6 +14,7 @@ import omlx.server  # noqa: F401 — ensure server module is imported first
 import omlx.admin.routes as admin_routes
 from omlx.engine_pool import EnginePool
 from omlx.model_settings import InitialSettingsResult, ModelSettingsManager
+from omlx.settings import GlobalSettings
 
 
 def _setup_mocks(
@@ -416,16 +417,10 @@ class TestReloadSettingsPersistence:
         assert not manager.has_settings("model-a")
 
 
-def test_global_settings_reports_initial_settings_pending(monkeypatch):
-    gs = MagicMock()
-    gs.server.host = "127.0.0.1"
-    gs.server.port = 8000
-    gs.auth.api_key = "secret"
-    gs.auth.skip_api_key_verification = False
-    gs.validate.return_value = []
-    gs.save.return_value = None
-    gs.get_effective_model_dirs.return_value = ["/models"]
+def test_global_settings_reports_initial_settings_pending(monkeypatch, tmp_path):
+    gs = GlobalSettings(base_path=tmp_path)
     monkeypatch.setattr(admin_routes, "_get_global_settings", lambda: gs)
+    monkeypatch.setattr(omlx.server._server_state, "engine_pool", MagicMock())
 
     async def fake_apply_model_dirs_runtime(effective_dirs, **kwargs):
         return (
@@ -439,7 +434,8 @@ def test_global_settings_reports_initial_settings_pending(monkeypatch):
     )
     result = asyncio.run(
         admin_routes.update_global_settings(
-            admin_routes.GlobalSettingsRequest(model_dirs=["/models"]), is_admin=True
+            admin_routes.GlobalSettingsRequest(model_dirs=[str(tmp_path / "models")]),
+            is_admin=True,
         )
     )
 

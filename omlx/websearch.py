@@ -33,10 +33,9 @@ from typing import Any
 import httpx
 
 from .api.markitdown import convert_html_to_markdown
+from .settings import WEB_SEARCH_PROVIDERS
 
 logger = logging.getLogger(__name__)
-
-SUPPORTED_PROVIDERS = ("ddgs", "ddgs_custom", "duckduckgo", "brave", "searxng")
 
 # Text backends the pinned ddgs 9.14.1 actually registers (bing/google
 # exist as modules but are disabled in this version).
@@ -372,7 +371,7 @@ def build_provider(
 ) -> SearchProvider:
     """Build a provider from explicit values (settings or a pending form)."""
     normalized = (provider or "").strip().lower() or "ddgs"
-    if normalized not in SUPPORTED_PROVIDERS:
+    if normalized not in WEB_SEARCH_PROVIDERS:
         raise WebSearchError(
             "invalid_arguments", f"Unknown web search provider {normalized!r}."
         )
