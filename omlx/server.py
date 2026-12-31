@@ -7010,6 +7010,9 @@ async def stream_completion(
         yield "data: [DONE]\n\n"
         return
 
+    finally:
+        await _aclose_async_iterator(outputs)
+
     # Record metrics
     if last_output and last_output.finished:
         end_time = time.perf_counter()

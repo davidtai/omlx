@@ -3938,6 +3938,38 @@ class TestAbortAfterResponseStart:
         assert mock_engine_pool.release_calls == [model]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("return_progress", [False, True])
+async def test_completion_closes_the_engine_stream_when_the_client_leaves(
+    mock_llm_engine, return_progress
+):
+    from omlx.api.openai_models import CompletionRequest
+    from omlx.server import stream_completion
+
+    closed = []
+
+    async def stream(prompt, **kwargs):
+        try:
+            yield MockGenerationOutput(new_text="Hello", finished=False)
+            yield MockGenerationOutput(new_text=" world")
+        finally:
+            closed.append(True)
+
+    mock_llm_engine.stream_generate = stream
+    request = CompletionRequest(
+        model="test-model", prompt="Hi", stream=True, return_progress=return_progress
+    )
+    answer = stream_completion(mock_llm_engine, "Hi", request)
+    async for event in answer:
+        if "Hello" in event:
+            break
+
+    await answer.aclose()
+
+    # Without an await in between: the garbage collector would close it later.
+    assert closed == [True]
+
+
 class TestCacheStoreHeader:
     @staticmethod
     def _record(mock_llm_engine):
