@@ -153,7 +153,7 @@ struct StatusScreen: View {
         }
         .confirmationDialog(
             String(localized: "status.confirm.clear_ssd",
-                   defaultValue: "Clear all SSD cache files? Loaded models will rebuild their KV cache on next prefill.",
+                   defaultValue: "Clear all SSD cache files and stored responses? Loaded models will rebuild their KV cache on next prefill.",
                    comment: "Confirmation dialog title for clearing the SSD KV cache"),
             isPresented: $showingClearSsdCacheConfirm,
             titleVisibility: .visible

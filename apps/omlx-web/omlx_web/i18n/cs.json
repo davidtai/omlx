@@ -97,7 +97,7 @@
   "status.clear_alltime": "Vymazat",
   "status.clear_alltime_tooltip": "Vymazat všechnh metriky",
   "status.clear_ssd_cache_tooltip": "Smazat veškerou SSD cache",
-  "status.clear_ssd_cache_confirm": "Smazat veškerou SSD cache?",
+  "status.clear_ssd_cache_confirm": "Smazat veškerou SSD cache a uložené odpovědi?",
   "status.runtime_cache.observability": "Sledování runtime cache",
   "status.runtime_cache.tier_memory": "Paměť",
   "status.runtime_cache.tier_ssd": "SSD",

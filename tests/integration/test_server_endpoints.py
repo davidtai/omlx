@@ -6,6 +6,7 @@ Tests the FastAPI endpoints using TestClient with mocked EnginePool and Engine
 to verify request/response formats without loading actual models.
 """
 
+import errno
 import json
 import os
 import re
@@ -855,6 +856,45 @@ class TestResponsesEndpoint:
             _server_state.engine_pool = original_pool
             _server_state.default_model = original_default
             _server_state.responses_store = original_store
+
+    @pytest.mark.parametrize("stream", [False, True])
+    def test_failed_state_write_keeps_the_answer(
+        self, client, tmp_path, monkeypatch, caplog, stream
+    ):
+        from omlx.server import _server_state
+
+        def disk_full(record, file, **kwargs):
+            file.write('{"response_id"')
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        state_dir = tmp_path / "response-state"
+        monkeypatch.setattr(
+            _server_state, "responses_store", ResponseStore(state_dir=state_dir)
+        )
+        monkeypatch.setattr(json, "dump", disk_full)
+
+        with caplog.at_level("WARNING", logger="omlx.api.responses_utils"):
+            response = client.post(
+                "/v1/responses",
+                json={"model": "test-model", "input": "Hello", "stream": stream},
+            )
+
+        assert response.status_code == 200
+        if stream:
+            data_lines = [
+                line for line in response.text.splitlines() if line.startswith("data: {")
+            ]
+            event = json.loads(data_lines[-1].removeprefix("data: "))
+            assert event["type"] == "response.completed"
+            answer = event["response"]
+        else:
+            answer = response.json()
+        assert answer["status"] == "completed"
+        stored = client.get(f"/v1/responses/{answer['id']}").json()
+        assert stored["output"][0]["id"] == answer["output"][0]["id"]
+        assert stored["output"][0]["content"] == answer["output"][0]["content"]
+        assert "No space left on device" in caplog.text
+        assert list(state_dir.iterdir()) == []
 
     def test_missing_previous_response_id_returns_404(self, tmp_path):
         from omlx.server import app, _server_state
