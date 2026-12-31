@@ -1285,6 +1285,22 @@ class TestRealtimeVoiceWebSocket:
         assert backend.stopped == 1
         assert backend.truncated == [0.5]
 
+    def test_unload_without_abort_closes_the_session(self, monkeypatch):
+        monkeypatch.setattr(
+            "omlx.api.audio_routes.REALTIME_UNLOAD_POLL_SECONDS", 0.01
+        )
+        engine = _voice_engine(_StubVoiceBackend(), self.executor)
+        (p1, p2, p3), pool, client = _voice_client(engine)
+        pool.get_abort_requested_reason.return_value = None
+        with p1, p2, p3, client, client.websocket_connect(VOICE_PATH) as ws:
+            assert ws.receive_json()["type"] == "session.created"
+            pool.get_pending_unload_reason.return_value = "cache settings changed"
+            error = ws.receive_json()["error"]
+            assert error["code"] == "model_unloaded"
+            assert "cache settings changed" in error["message"]
+            assert ws.receive()["code"] == 1012
+        assert _eventually(lambda: pool.release_engine.await_count == 1)
+
     def test_rejected_connections(self):
         engine = _voice_engine(_StubVoiceBackend(), self.executor)
         (p1, p2, p3), _, client = _voice_client(engine, key_ok=False)

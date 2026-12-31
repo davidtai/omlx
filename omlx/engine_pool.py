@@ -4226,8 +4226,8 @@ class EnginePool:
         barrier burns its rounds against a gauge that can even read
         negative and logs a bogus timeout (#2312).
         """
-        # Snapshot the items: admin unload routes call _unload_engine without
-        # the pool lock, so discover_models() can mutate _entries mid-iteration.
+        # Snapshot the items: discover_models() runs without the pool lock and
+        # can mutate _entries mid-iteration.
         for mid, e in list(self._entries.items()):
             if mid == model_id:
                 continue
