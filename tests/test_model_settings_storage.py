@@ -73,6 +73,22 @@ def test_an_unreadable_profile_does_not_hide_the_others(tmp_path):
     assert (saved["a"]["broken"], saved["b"]) == (5, 5)
 
 
+@pytest.mark.parametrize("display_name", [5, ["x"], {"x": 1}])
+def test_a_display_name_that_is_not_text_is_kept(tmp_path, display_name):
+    file = tmp_path / "model_profiles.json"
+    profile = {"name": "fast", "display_name": display_name, "settings": {}}
+    _write(file, "profiles", {"b": {"fast": profile}}, 3)
+    manager = ModelSettingsManager(tmp_path)
+    assert manager.get_profile("b", "fast")["api_name"] == "fast"
+
+    _write(file, "profiles", {"b": {"fast": profile}}, 3)
+    _add_profile(manager)
+
+    saved = _read(file, "profiles")
+    assert sorted(saved) == ["a", "b"]
+    assert saved["b"]["fast"]["display_name"] == display_name
+
+
 def test_a_save_migrates_the_records_it_does_not_change(tmp_path):
     file = tmp_path / "model_settings.json"
     old = {"mtp_enabled": True, "mtp_adaptive_max_depth": 3}

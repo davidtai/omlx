@@ -493,6 +493,7 @@ def test_download_queues_are_wired_for_restart_resume(wired_downloaders):
     assert hf is not None and ms is not None
     assert hf._tasks_file == base / "hf_download_tasks.json"
     assert ms._tasks_file == base / "ms_download_tasks.json"
+    assert hf._writers is ms._writers
 
     hf.restore_tasks = AsyncMock()
     ms.restore_tasks = AsyncMock()

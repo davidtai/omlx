@@ -250,6 +250,7 @@ def serve_command(args):
         AdminStatsAccessFilter,
         configure_file_logging,
         console_log_level,
+        delete_old_logs,
         discard_unwatched_output,
         is_console_handler,
     )
@@ -378,10 +379,9 @@ def serve_command(args):
 
     # Configure file logging (writes to {base_path}/logs/server.log)
     log_dir = settings.logging.get_log_dir(settings.base_path)
-    _crash_file = sys.stderr
+    logs_saved = False
     if settings.logging.save_to_disk:
         try:
-            _crash_file = open(log_dir / "crash.log", "a")
             configure_file_logging(
                 log_dir=log_dir,
                 level=settings.server.log_level,
@@ -389,15 +389,11 @@ def serve_command(args):
                 retention_days=settings.logging.retention_days,
             )
             print(f"Log directory: {log_dir}")
+            logs_saved = True
         except OSError as e:
             print(f"Warning: logs are not saved in this run: {e}")
     else:
         print("Logs: not saved to disk")
-
-    # Enable native crash diagnostics (SIGABRT, SIGSEGV, SIGFPE, SIGBUS).
-    # On Metal/MLX crashes (#511, #520), this dumps all Python thread
-    # tracebacks to the server log before the process terminates.
-    faulthandler.enable(file=_crash_file, all_threads=True)
 
     # Bind the socket before importing/initializing the server. Uvicorn's
     # normal startup runs ASGI lifespan before binding host/port, which means
@@ -466,6 +462,22 @@ def serve_command(args):
             print("Saved CLI arguments to settings.json")
         except (OSError, ValueError) as e:
             print(f"Warning: Failed to save settings: {e}")
+
+    # Not before the port is bound: a server that already runs on this base
+    # path has these files open.
+    _crash_file = sys.stderr
+    try:
+        delete_old_logs(
+            log_dir, settings.logging.retention_days, settings.logging.save_to_disk
+        )
+        if logs_saved:
+            _crash_file = open(log_dir / "crash.log", "a")
+    except OSError as e:
+        print(f"Warning: the crash log is not saved in this run: {e}")
+    # Enable native crash diagnostics (SIGABRT, SIGSEGV, SIGFPE, SIGBUS).
+    # On Metal/MLX crashes (#511, #520), this dumps all Python thread
+    # tracebacks to the crash log before the process terminates.
+    faulthandler.enable(file=_crash_file, all_threads=True)
 
     if not settings.logging.save_to_disk:
         discard_unwatched_output()

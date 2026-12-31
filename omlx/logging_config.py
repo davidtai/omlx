@@ -7,16 +7,24 @@ This module provides centralized logging configuration with support for:
 - Structured JSON logging (optional)
 - Request context tracking
 - File logging with daily rotation
+- One size limit and one age limit for every log file
 - Consistent formatting across all modules
 """
 
+import fcntl
 import logging
 import os
+import stat
 import sys
+import time
 from contextvars import ContextVar
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+LOG_TRIM_INTERVAL_SECONDS = 60.0
 
 # Context variable for request ID tracking
 _request_id: ContextVar[Optional[str]] = ContextVar("request_id", default=None)
@@ -236,8 +244,8 @@ def is_console_handler(handler: logging.Handler) -> bool:
 
 
 def console_log_level(level: int) -> int:
-    # Supervised stdout/stderr goes to a file that never rotates.
-    # server.log already has every record, so keep only warnings there.
+    # Supervised stdout/stderr goes to a file. server.log already has every
+    # record, so keep only warnings there.
     if os.environ.get("OMLX_SUPERVISED"):
         return max(level, logging.WARNING)
     return level
@@ -257,6 +265,112 @@ def discard_unwatched_output() -> None:
         if not os.isatty(fd):
             os.dup2(devnull, fd)
     os.close(devnull)
+
+
+def pairing_audit_path(base_path: Path) -> Path:
+    return Path(base_path) / "cluster" / "pairing-audit.jsonl"
+
+
+def log_files(log_dir: Path) -> dict[str, Path]:
+    """The log files in ``log_dir``, by their name relative to it.
+
+    A custom log_dir can hold files of other programs, so only names that
+    oMLX writes are listed.
+    """
+    log_dir = Path(log_dir)
+    return {
+        path.relative_to(log_dir).as_posix(): path
+        for pattern in (
+            "server.log",
+            "server.log.[0-9]*",
+            "crash.log",
+            "splash/*.log",
+        )
+        for path in log_dir.glob(pattern)
+        if path.is_file()
+    }
+
+
+def _supervised_output() -> list[Path]:
+    """The files that a supervisor opened as this server's stdout and stderr."""
+    if not os.environ.get("OMLX_SUPERVISED"):
+        return []
+    paths = []
+    for fd in (1, 2):
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            continue
+        try:
+            raw = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))
+            path = Path(os.fsdecode(raw.rstrip(b"\0")))
+            if not os.path.samestat(opened, path.stat()):
+                continue
+        except FileNotFoundError:
+            continue
+        # The macOS app opens its file without append mode. After a trim, the
+        # next write would land at the old position and leave a hole.
+        fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) | os.O_APPEND)
+        paths.append(path)
+    return paths
+
+
+def _trim(path: Path, limit: int) -> None:
+    """Shorten a file above ``limit`` bytes to its newest ``limit // 2``.
+
+    This works in place, so a process that has the file open for appending
+    keeps writing to it. Lines written during the last step can be lost.
+    """
+    with open(path, "r+b", buffering=0) as log:
+        fd = log.fileno()
+        size = os.fstat(fd).st_size
+        if size <= limit:
+            return
+        source = size - limit // 2
+        source += os.pread(fd, 1 << 20, source).find(b"\n") + 1
+        target = 0
+        while chunk := os.pread(fd, 1 << 20, source):
+            written = os.pwrite(fd, chunk, target)
+            source += written
+            target += written
+        os.ftruncate(fd, target)
+
+
+def trim_logs(log_dir: Path, base_path: Path, max_file_mb: int) -> None:
+    """Keep every log file that oMLX causes below ``max_file_mb`` (0: no limit)."""
+    if max_file_mb == 0:
+        return
+    for path in (
+        *log_files(log_dir).values(),
+        pairing_audit_path(base_path),
+        *_supervised_output(),
+    ):
+        try:
+            _trim(path, max_file_mb * 1024 * 1024)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            logger.warning("Could not shorten the log file %s: %s", path, error)
+
+
+def delete_old_logs(log_dir: Path, retention_days: int, save_to_disk: bool) -> None:
+    """Delete log files that nobody wrote to for ``retention_days`` (0: keep all).
+
+    Call this before any of them is opened. While logs are saved,
+    configure_file_logging's handler deletes the server.log archives.
+    """
+    if retention_days <= 0:
+        return
+    cutoff = time.time() - retention_days * 24 * 60 * 60
+    for name, path in log_files(log_dir).items():
+        if save_to_disk and name.startswith("server.log"):
+            continue
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            logger.warning("Could not delete the old log file %s: %s", path, error)
 
 
 def configure_file_logging(

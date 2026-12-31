@@ -453,8 +453,10 @@ def _migrate_profile_records(records: dict, version: int) -> bool:
             try:
                 validate_profile_name(api_name)
             except Exception:
+                label = profile.get("display_name")
                 api_name = slugify_profile_api_name(
-                    profile.get("display_name") or name, fallback="profile"
+                    label if label and isinstance(label, str) else name,
+                    fallback="profile",
                 )
             api_name = _dedupe_profile_api_name(api_name, used_api_names)
             if profile.get("api_name") != api_name:

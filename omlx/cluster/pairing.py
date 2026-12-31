@@ -59,6 +59,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..logging_config import pairing_audit_path
 from .registry import SSH_USER_PATTERN
 
 logger = logging.getLogger(__name__)
@@ -260,7 +261,11 @@ def _read_json_object(path: Path, schema_version: int, what: str) -> dict[str, A
 
 
 class PairingAuditLog:
-    """Append-only JSON-lines audit trail for pairing decisions (0600)."""
+    """JSON-lines audit trail for pairing decisions (0600).
+
+    logging_config.trim_logs drops the oldest entries above the size limit,
+    because other machines can add entries without a login.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -909,7 +914,7 @@ class PairingManager:
         self._http_get = http_get or _default_http_get
         self._clock = clock
         if audit is None:
-            audit = PairingAuditLog(self.base_path / "cluster" / "pairing-audit.jsonl")
+            audit = PairingAuditLog(pairing_audit_path(self.base_path))
         self._audit = audit
         self._lock = threading.RLock()
         self._pending: dict[str, _PendingRequest] = {}

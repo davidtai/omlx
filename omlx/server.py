@@ -263,6 +263,7 @@ from .exceptions import (
     RequestAbortedError,
     SchedulerQueueFullError,
 )
+from .logging_config import LOG_TRIM_INTERVAL_SECONDS, trim_logs
 from .model_settings import (
     ModelSettings,
     SettingsSaveError,
@@ -808,6 +809,25 @@ async def lifespan(app: FastAPI):
 
         ttl_task = asyncio.create_task(_ttl_check_loop())
 
+    log_trim_task = None
+    if _server_state.global_settings is not None:
+
+        async def _trim_logs_loop() -> None:
+            while True:
+                settings = _server_state.global_settings
+                try:
+                    await asyncio.to_thread(
+                        trim_logs,
+                        settings.logging.get_log_dir(settings.base_path),
+                        settings.base_path,
+                        settings.logging.max_file_mb,
+                    )
+                except Exception as exc:
+                    logger.warning("Could not check the size of the logs: %s", exc)
+                await asyncio.sleep(LOG_TRIM_INTERVAL_SECONDS)
+
+        log_trim_task = asyncio.create_task(_trim_logs_loop())
+
     # Initialize MCP if config provided
     # Priority: env var > settings.json
     mcp_config = os.environ.get("OMLX_MCP_CONFIG")
@@ -855,6 +875,10 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await preload_task
     get_server_metrics().close()
+    if log_trim_task is not None:
+        log_trim_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await log_trim_task
     if ttl_task is not None:
         ttl_task.cancel()
         try:
@@ -1917,22 +1941,50 @@ class _LLMEngineLease:
         return "hard memory pressure" if is_abort_requested(self.model_id) else None
 
 
-async def _raise_if_llm_lease_abort_requested(lease: _LLMEngineLease) -> None:
+def _llm_lease_abort_error(lease: _LLMEngineLease) -> HTTPException | None:
     reason = lease.abort_reason()
+    if reason is None:
+        return None
     if reason in ("manual admin unload", "manual unload"):
-        raise HTTPException(
+        return HTTPException(
             status_code=409,
             detail="Request aborted because this model is being unloaded.",
         )
-    if reason is not None:
-        raise HTTPException(
-            status_code=507,
-            detail=(
-                "Request aborted before scheduling because process memory "
-                "pressure requested this model to unload. Retry with a shorter "
-                "context or after memory pressure drops."
-            ),
-        )
+    return HTTPException(
+        status_code=507,
+        detail=(
+            "Request aborted before scheduling because process memory "
+            "pressure requested this model to unload. Retry with a shorter "
+            "context or after memory pressure drops."
+        ),
+    )
+
+
+async def _raise_if_llm_lease_abort_requested(lease: _LLMEngineLease) -> None:
+    """Refuse an aborted request. Only for use before the response starts."""
+    error = _llm_lease_abort_error(lease)
+    if error is not None:
+        raise error
+
+
+async def _outputs_unless_aborted(
+    outputs: AsyncIterator[GenerationOutput],
+    lease: _LLMEngineLease | None,
+) -> AsyncIterator[GenerationOutput]:
+    """Yield the engine's outputs, or fail like the engine when the lease is aborted.
+
+    The status 200 is already sent here, so the abort must reach the stream
+    function, which writes it in its own error format. The first output puts the
+    request into the scheduler, so the check comes before it.
+    """
+    try:
+        error = _llm_lease_abort_error(lease) if lease is not None else None
+        if error is not None:
+            raise RequestAbortedError(error.detail)
+        async for output in outputs:
+            yield output
+    finally:
+        await _aclose_async_iterator(outputs)
 
 
 class _CleanupStreamingResponse(StreamingResponse):
@@ -1954,7 +2006,6 @@ async def _release_after_stream(
     lease: _LLMEngineLease,
 ) -> AsyncIterator[str]:
     try:
-        await _raise_if_llm_lease_abort_requested(lease)
         async for chunk in generator:
             yield chunk
     finally:
@@ -3117,10 +3168,13 @@ def init_server(
             _server_state.select_default_model()
             logger.info("Model pool refreshed after download completion")
 
+    # Shared by both hubs, so one folder never has two downloads.
+    download_writers: dict = {}
     _server_state.hf_downloader = HFDownloader(
         model_dir=dir_list[0],  # Downloads go to primary directory
         on_complete=_refresh_models_after_download,
         tasks_file=tasks_base / "hf_download_tasks.json",
+        writers=download_writers,
     )
     set_hf_downloader(_server_state.hf_downloader)
     logger.info("HF Downloader initialized")
@@ -3136,6 +3190,7 @@ def init_server(
                 model_dir=dir_list[0],
                 on_complete=_refresh_models_after_download,
                 tasks_file=tasks_base / "ms_download_tasks.json",
+                writers=download_writers,
             )
             set_ms_downloader(_server_state.ms_downloader)
             logger.info("ModelScope Downloader initialized")
@@ -5254,6 +5309,7 @@ async def create_completion(
                                 cache_kwargs=_cache_kwargs(http_request),
                                 compiled_grammar=compiled_grammar,
                                 logit_bias=logit_bias_kwargs.get("logit_bias"),
+                                lease=lease,
                             ),
                             http_request=http_request,
                             keepalive_chunk=keepalive,
@@ -5976,6 +6032,7 @@ async def create_chat_completion(
                                 model_load_duration=model_load_duration,
                                 resolved_model=resolved_model,
                                 response_id=response_id,
+                                lease=lease,
                                 **chat_kwargs,
                             ),
                             http_request=http_request,
@@ -6887,6 +6944,7 @@ async def stream_completion(
     cache_kwargs: dict[str, bool] | None = None,
     compiled_grammar=None,
     logit_bias: dict[int, float] | None = None,
+    lease: _LLMEngineLease | None = None,
 ) -> AsyncIterator[str]:
     """Stream completion response."""
     response_id = response_id or f"cmpl-{uuid.uuid4().hex[:8]}"
@@ -6967,6 +7025,7 @@ async def stream_completion(
         seed=request.seed,
         **gen_kwargs,
     )
+    outputs = _outputs_unless_aborted(outputs, lease)
     if progress_request_id is not None:
         outputs = _with_prompt_progress(outputs, progress_request_id)
     try:
@@ -7012,6 +7071,9 @@ async def stream_completion(
         yield f"data: {json.dumps(error_data)}\n\n"
         yield "data: [DONE]\n\n"
         return
+
+    finally:
+        await _aclose_async_iterator(outputs)
 
     # Record metrics
     if last_output and last_output.finished:
@@ -7436,6 +7498,7 @@ async def stream_chat_completion(
     model_load_duration: float = 0.0,
     resolved_model: Optional[str] = None,
     response_id: Optional[str] = None,
+    lease: _LLMEngineLease | None = None,
     **kwargs,
 ) -> AsyncIterator[str]:
     """Stream chat completion response.
@@ -7539,7 +7602,9 @@ async def stream_chat_completion(
     if request.return_progress:
         # The engine keys the prefill tracker by this id.
         progress_request_id = kwargs.setdefault("_request_id", str(uuid.uuid4()))
-    engine_stream = engine.stream_chat(messages=messages, **kwargs)
+    engine_stream = _outputs_unless_aborted(
+        engine.stream_chat(messages=messages, **kwargs), lease
+    )
     if progress_request_id is not None:
         engine_stream = _with_prompt_progress(engine_stream, progress_request_id)
     try:
@@ -8172,6 +8237,7 @@ async def stream_anthropic_messages(
     messages: list,
     request: AnthropicMessagesRequest,
     resolved_model: Optional[str] = None,
+    lease: _LLMEngineLease | None = None,
     **kwargs,
 ) -> AsyncIterator[str]:
     """
@@ -8280,7 +8346,9 @@ async def stream_anthropic_messages(
     )
 
     # 3. Stream content with thinking/content separation
-    engine_stream = engine.stream_chat(messages=messages, **kwargs)
+    engine_stream = _outputs_unless_aborted(
+        engine.stream_chat(messages=messages, **kwargs), lease
+    )
     try:
         async for output in engine_stream:
             last_output = output  # Keep reference for tool_calls and token counts
@@ -9002,6 +9070,7 @@ async def create_anthropic_message(
                                 messages,
                                 request,
                                 resolved_model=resolved_model,
+                                lease=lease,
                                 **chat_kwargs,
                             ),
                             http_request=http_request,
@@ -9885,6 +9954,7 @@ async def create_response(
                                 response_format=response_format,
                                 namespace_aliases=namespace_aliases,
                                 stream_state=stream_state,
+                                lease=lease,
                                 **chat_kwargs,
                             ),
                             http_request=http_request,
@@ -10103,6 +10173,7 @@ async def stream_responses_api(
     response_format=None,
     namespace_aliases: Optional[dict] = None,
     stream_state: _ResponsesStreamState | None = None,
+    lease: _LLMEngineLease | None = None,
     **kwargs,
 ) -> AsyncIterator[str]:
     """Stream Responses API events (SSE with named event types)."""
@@ -10406,7 +10477,9 @@ async def stream_responses_api(
     native_response_format = _native_response_format(engine, response_format)
     if native_response_format is not None:
         kwargs = {**kwargs, "response_format": native_response_format}
-    engine_stream = engine.stream_chat(messages=messages, **kwargs)
+    engine_stream = _outputs_unless_aborted(
+        engine.stream_chat(messages=messages, **kwargs), lease
+    )
     try:
         async for output in engine_stream:
             stream_state.prefilling = False

@@ -74,7 +74,7 @@ from ..exceptions import (
     ModelTooLargeError,
     ModelUnavailableError,
 )
-from ..logging_config import console_log_level, is_console_handler
+from ..logging_config import console_log_level, is_console_handler, log_files
 from ..lora_adapters import adapter_info, compatibility_problem, is_adapter_dir
 from ..model_discovery import (
     JINA_OMNI_MODEL_TYPES,
@@ -6311,20 +6311,15 @@ def _get_available_log_files(log_dir: Path) -> list[str]:
         log_dir: Directory containing log files.
 
     Returns:
-        List of log file names, newest first.
+        List of log file names relative to log_dir, newest first.
     """
-    if not log_dir.exists():
-        return []
-
-    files = []
-    for f in log_dir.iterdir():
-        # Match server.log and server.log.YYYY-MM-DD patterns
-        if f.name.startswith("server") and (f.suffix == ".log" or ".log." in f.name):
-            files.append(f.name)
-
-    # Sort by modification time (newest first)
-    files.sort(key=lambda x: (log_dir / x).stat().st_mtime, reverse=True)
-    return files
+    modified = {}
+    for name, path in log_files(log_dir).items():
+        try:
+            modified[name] = path.stat().st_mtime
+        except FileNotFoundError:
+            continue
+    return sorted(modified, key=modified.__getitem__, reverse=True)
 
 
 @router.get("/api/logs")
@@ -6337,7 +6332,7 @@ async def get_logs(
     Get server logs.
 
     Returns the last N lines of the specified log file (or current log).
-    Supports viewing historical rotated log files.
+    Supports viewing every file in available_files.
 
     Args:
         lines: Number of lines to return (default: 100, max: 10000).
@@ -6352,7 +6347,7 @@ async def get_logs(
 
     Raises:
         HTTPException: 401 if not authenticated, 503 if server not initialized,
-                      400 if invalid file name, 404 if log file not found.
+                      404 if the name is not in available_files.
     """
     global_settings = _get_global_settings()
 
@@ -6368,16 +6363,10 @@ async def get_logs(
     available_files = await asyncio.to_thread(_get_available_log_files, log_dir)
 
     # Determine which file to read
-    if file:
-        # Validate file name (prevent path traversal)
-        if "/" in file or "\\" in file or ".." in file:
-            raise HTTPException(status_code=400, detail="Invalid file name")
-        log_file = log_dir / file
-        if not log_file.exists():
-            raise HTTPException(status_code=404, detail=f"Log file not found: {file}")
-    else:
-        # Default to current log file
-        log_file = log_dir / "server.log"
+    if file and file not in available_files:
+        raise HTTPException(status_code=404, detail=f"Log file not found: {file}")
+    name = file or "server.log"
+    log_file = log_dir / name
 
     # Read log content
     if log_file.exists():
@@ -6389,7 +6378,7 @@ async def get_logs(
     return {
         "logs": content,
         "total_lines": total_lines,
-        "log_file": log_file.name,
+        "log_file": name,
         "available_files": available_files,
     }
 
@@ -8537,8 +8526,7 @@ async def delete_hf_model(
         raise HTTPException(status_code=400, detail="Not a model directory")
 
     # A download still writing here would recreate the tree.
-    if _hf_downloader is not None:
-        await _hf_downloader.cancel_download_for_dir(model_path)
+    await _cancel_downloads_for_dir(model_path)
 
     # Unload model if loaded
     if engine_pool is not None:
@@ -8588,6 +8576,15 @@ async def delete_hf_model(
 
     _refresh_pool_after_delete(model_name, engine_pool, global_settings)
     return {"success": True, "message": f"Model '{model_name}' deleted"}
+
+
+async def _cancel_downloads_for_dir(
+    target_dir: Path, files: list[str] | None = None
+) -> None:
+    """Stop the downloads of both hubs into a folder before it is deleted."""
+    for downloader in (_hf_downloader, _ms_downloader):
+        if downloader is not None:
+            await downloader.cancel_download_for_dir(target_dir, files)
 
 
 def _refresh_pool_after_delete(model_name: str, engine_pool, global_settings) -> None:
@@ -8653,10 +8650,10 @@ async def _delete_gguf_model(entry, model_dirs: list[Path], engine_pool) -> None
         for model in gguf.find_models(folder)
         if model.path not in parts and model.model_id != entry.model_id
     ]
-    if _hf_downloader is not None and not hf_cache:
+    if not hf_cache:
         # The folder goes with its last GGUF, and with it every download
         # into it; otherwise only a download of these files stops.
-        await _hf_downloader.cancel_download_for_dir(
+        await _cancel_downloads_for_dir(
             folder,
             (
                 [part.relative_to(folder).as_posix() for part in parts]
