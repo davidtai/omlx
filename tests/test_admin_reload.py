@@ -478,6 +478,35 @@ class TestDefaultModelFollowsThePool:
         assert client.post("/admin/api/reload").status_code == 200
         assert state.default_model == "model-a"
 
+    @pytest.mark.parametrize("saved", [False, True])
+    def test_a_default_turned_off_stays_off_after_a_restart(
+        self, tmp_path, monkeypatch, saved
+    ):
+        client, state, _ = _default_model_client(
+            tmp_path, monkeypatch, "model-a", saved
+        )
+        url = "/admin/api/models/model-{}/settings"
+
+        def restart():
+            restarted = omlx.server.ServerState(
+                engine_pool=state.engine_pool,
+                settings_manager=ModelSettingsManager(state.settings_manager.base_path),
+            )
+            restarted.select_default_model()
+            return restarted.default_model
+
+        assert restart() == "model-a"
+        off = client.put(url.format("a"), json={"is_default": False})
+        assert off.status_code == 200
+        assert restart() is None
+        assert client.put(url.format("b"), json={"top_k": 5}).status_code == 200
+        assert restart() is None
+
+        assert client.put(url.format("b"), json={"is_default": True}).status_code == 200
+        assert restart() == "model-b"
+        assert client.delete("/admin/api/hf/models/model-b").status_code == 200
+        assert restart() == "model-a"
+
     def test_changed_model_dirs_select_another_until_the_saved_one_is_back(
         self, tmp_path, monkeypatch
     ):

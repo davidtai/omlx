@@ -3878,7 +3878,7 @@ async def update_model_settings(
     # both the profile and the current settings — new fields in the model
     # settings that the profile doesn't have are silently merged in, and
     # removed fields (no longer in the profile) are skipped.
-    profile_update = {}
+    save_options = {}
     if current_settings.active_profile_name:
         profile = settings_manager.get_profile(
             model_id, current_settings.active_profile_name
@@ -3902,12 +3902,18 @@ async def update_model_settings(
                     if k not in profile_settings and k not in EXCLUDED_FROM_PROFILES
                 }
                 if new_fields:
-                    profile_update["profile_settings"] = {
+                    save_options["profile_settings"] = {
                         **profile_settings,
                         **new_fields,
                     }
 
-    settings_manager.set_settings(model_id, current_settings, **profile_update)
+    if (
+        request.is_default is False
+        and server_state
+        and server_state.default_model == model_id
+    ):
+        save_options["turn_default_off"] = True
+    settings_manager.set_settings(model_id, current_settings, **save_options)
 
     if "max_concurrent_requests" in sent:
         await engine_pool.apply_model_concurrency_limit(model_id)
@@ -3916,10 +3922,8 @@ async def update_model_settings(
     if request.is_default is not None and server_state:
         if request.is_default:
             server_state.default_model = model_id
-            server_state.default_model_off = False
         elif server_state.default_model == model_id:
             server_state.default_model = None
-            server_state.default_model_off = True
     if "model_type_override" in sent:
         entry.model_type = staged.model_type
         entry.engine_type = staged.engine_type

@@ -1054,6 +1054,8 @@ class ModelSettingsManager:
         self.templates_file = self.base_path / "global_templates.json"
         self._lock = threading.Lock()
         self._settings: Dict[str, ModelSettings] = {}
+        # The user turned the default model off, so none is selected for them.
+        self.default_model_off = False
         self._profiles: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self._templates: Dict[str, Dict[str, Any]] = {}
 
@@ -1170,19 +1172,19 @@ class ModelSettingsManager:
 
     @staticmethod
     def _read_store(path: Path, store: _Store) -> tuple[dict, bool]:
-        """Return the migrated records and whether the migration changed a value."""
+        """Return the migrated document and whether the migration changed a value."""
         try:
             data = read_json_object(path)
             version = data.get("version", 1) if data else store.version
             changed = store.open(data)
         except (OSError, ValueError) as e:
             logger.error(f"Failed to load {path}; continuing without it: {e}")
-            return {}, False
+            return {store.key: {}}, False
         if version != store.version:
             logger.warning(
                 f"{path.name} version {version} differs from current {store.version}"
             )
-        return data[store.key], changed
+        return data, changed
 
     def _load(self) -> None:
         """Load settings from the JSON file.
@@ -1190,9 +1192,9 @@ class ModelSettingsManager:
         If the file doesn't exist or is invalid, starts with empty settings.
         """
         with self._lock:
-            records, _ = self._read_store(self.settings_file, _MODEL_STORE)
+            data, _ = self._read_store(self.settings_file, _MODEL_STORE)
             settings = {}
-            for model_id, record in records.items():
+            for model_id, record in data["models"].items():
                 try:
                     settings[model_id] = self._load_model_settings(model_id, record)
                 except Exception as e:
@@ -1200,6 +1202,7 @@ class ModelSettingsManager:
                         f"Failed to load settings for model '{model_id}': {e}"
                     )
             self._settings = settings
+            self.default_model_off = data.get("default_model_off") is True
             logger.info(f"Loaded settings for {len(settings)} models")
 
     @staticmethod
@@ -1243,6 +1246,7 @@ class ModelSettingsManager:
         settings: dict[str, ModelSettings] | None = None,
         profiles: dict[str, dict[str, dict]] | None = None,
         templates: dict[str, dict] | None = None,
+        default_model_off: bool | None = None,
     ) -> None:
         """Save what differs in the given maps, then use them.
 
@@ -1260,6 +1264,8 @@ class ModelSettingsManager:
             if new is not None
         ]
         paths = [path for path, *_ in changes]
+        if default_model_off is None:
+            default_model_off = self.default_model_off
         try:
             with edit_json_files(
                 paths, ensure_ascii=False, keep_corrupt=True
@@ -1268,11 +1274,16 @@ class ModelSettingsManager:
                     saved = old if data else {}
                     store.open(data)
                     store.put(data[store.key], saved, new)
+                    if store is _MODEL_STORE:
+                        data.pop("default_model_off", None)
+                        if default_model_off:
+                            data["default_model_off"] = True
         except (OSError, ValueError) as e:
             names = " and ".join(str(path) for path in paths)
             raise SettingsSaveError(f"Failed to save {names}: {e}") from e
         if settings is not None:
             self._settings = settings
+            self.default_model_off = default_model_off
         if profiles is not None:
             self._profiles = profiles
         if templates is not None:
@@ -1367,6 +1378,7 @@ class ModelSettingsManager:
         settings: ModelSettings,
         *,
         profile_settings: dict[str, Any] | None = None,
+        turn_default_off: bool = False,
     ) -> None:
         """Set settings for a specific model.
 
@@ -1377,6 +1389,8 @@ class ModelSettingsManager:
             model_id: The model identifier.
             settings: The settings to apply.
             profile_settings: New settings of the active profile, saved with them.
+            turn_default_off: Remember that no default model is wanted. Saving a
+                model as the default ends this.
         """
         with self._lock:
             updated = self._settings.copy()
@@ -1400,7 +1414,14 @@ class ModelSettingsManager:
                     model_id, {**per_model, active["name"]: profile}
                 )
 
-            self._commit(settings=updated, profiles=profiles)
+            self._commit(
+                settings=updated,
+                profiles=profiles,
+                default_model_off=(
+                    not settings.is_default
+                    and (turn_default_off or self.default_model_off)
+                ),
+            )
             logger.info(f"Updated settings for model '{model_id}'")
 
     def delete_settings(self, model_id: str) -> bool:
@@ -1476,9 +1497,9 @@ class ModelSettingsManager:
     # ==================== Profiles ====================
 
     def _load_profiles(self) -> None:
-        records, changed = self._read_store(self.profiles_file, _PROFILE_STORE)
+        data, changed = self._read_store(self.profiles_file, _PROFILE_STORE)
         self._profiles = {}
-        for model_id, per_model in records.items():
+        for model_id, per_model in data["profiles"].items():
             readable = _readable_profiles(
                 per_model if isinstance(per_model, dict) else {}
             )
@@ -2068,7 +2089,8 @@ class ModelSettingsManager:
         # appear in `self._templates`. The user file under <base_path> holds
         # ONLY user-created templates; a missing/empty file is the legitimate
         # initial state.
-        records, _ = self._read_store(self.templates_file, _TEMPLATE_STORE)
+        data, _ = self._read_store(self.templates_file, _TEMPLATE_STORE)
+        records = data["templates"]
         self._templates = _readable_profiles(records)
         if len(self._templates) < len(records):
             logger.warning(f"Skipped unreadable templates in {self.templates_file}")
