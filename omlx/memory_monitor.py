@@ -204,6 +204,9 @@ class MemoryMonitor:
     # check cannot see it: bytes per element and, if built in blocks, the cap.
     _attention_bias_dtype_size: float | None = None
     _attention_bias_max_elements: int | None = None
+    # See attention_call_info.
+    _full_attention_head_dim: int | None = None
+    _live_score_matrices: int = 1
 
     def __init__(
         self,
@@ -261,8 +264,6 @@ class MemoryMonitor:
         # _dtype_size (which the scheduler may override to a fractional TurboQuant
         # KV width). Set via set_model_info(compute_dtype_size=...).
         self._score_dtype_size: float = _SDPA_FALLBACK_SCORE_DTYPE_SIZE
-        self._full_attention_head_dim: Optional[int] = None
-        self._live_score_matrices: int = 1
         self._num_attention_heads: Optional[int] = None
         self._num_kv_cache_layers: Optional[int] = None
         # Sliding-window (RotatingKVCache-family) layers as (count, window)
