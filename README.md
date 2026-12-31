@@ -7,7 +7,7 @@
 </p>
 
 <h1 align="center">0MLX (<code>quicksilver-ai/omlx</code>)</h1>
-<p align="center"><b>Quicksilver's fork of oMLX — LLM inference on Apple Silicon with continuous batching and tiered KV caching</b><br>Runs on <a href="https://github.com/quicksilver-ai/quicksilver">Quicksilver</a> (<code>libquicksilver.dylib</code> via hash-pinned prebuilt <code>mlx-0.33.0+quicksilver.1</code> wheels) through <code>qpk</code> without Zig or full Xcode builds.</p>
+<p align="center"><b>Quicksilver's fork of oMLX — LLM inference on Apple Silicon with continuous batching and tiered KV caching</b><br>Runs on <a href="https://github.com/quicksilver-ai/quicksilver">Quicksilver</a> (<code>libquicksilver.dylib</code> via hash-pinned prebuilt <code>mlx-0.33.0+quicksilver.2</code> wheels) through <code>qpk</code> without Zig or full Xcode builds.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License">
@@ -24,7 +24,7 @@
   <a href="#cli-configuration">CLI Configuration</a>
 </p>
 
-> **About 0MLX (`quicksilver-ai/omlx`):** 0MLX is Quicksilver's fork of upstream [oMLX](https://github.com/jundot/omlx). Custom Metal kernels are ported to `mx.fast.metal_kernel` so 0MLX runs without full Xcode C++ extension builds, and 0MLX runs against Quicksilver's drop-in `mlx` runtime (`libquicksilver.dylib`, `0.33.0+quicksilver.1`) by default. 0MLX fails closed if stock Apple MLX or `mlx-metal` is detected unless you explicitly opt into stock MLX with `--allow-stock-mlx` or `ZEROMLX_ALLOW_STOCK_MLX=1`. The primary CLI command is **`0mlx`** (`omlx` remains installed as a compatibility alias in Python/pip installs).
+> **About 0MLX (`quicksilver-ai/omlx`):** 0MLX is Quicksilver's fork of upstream [oMLX](https://github.com/jundot/omlx). Custom Metal kernels are ported to `mx.fast.metal_kernel` so 0MLX runs without full Xcode C++ extension builds, and 0MLX runs against Quicksilver's drop-in `mlx` runtime (`libquicksilver.dylib`, `0.33.0+quicksilver.2`) by default. 0MLX fails closed if stock Apple MLX or `mlx-metal` is detected unless you explicitly opt into stock MLX with `--allow-stock-mlx` or `ZEROMLX_ALLOW_STOCK_MLX=1`. The primary CLI command is **`0mlx`** (`omlx` remains installed as a compatibility alias in Python/pip installs).
 
 <p align="center">
   <b>English</b> ·
