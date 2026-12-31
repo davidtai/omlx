@@ -23,7 +23,7 @@ def tuner_pool(monkeypatch, tmp_path):
         get_entry=lambda _: SimpleNamespace(model_path=tmp_path),
         _settings_manager=SimpleNamespace(get_settings=lambda _: base),
         get_loaded_model_ids=lambda: ["model"],
-        _unload_engine=AsyncMock(),
+        unload_or_raise=AsyncMock(),
     )
     restored = Mock()
     monkeypatch.setattr(ane_tuning, "_pin_speed_priority", lambda _: "old")
@@ -32,7 +32,7 @@ def tuner_pool(monkeypatch, tmp_path):
     monkeypatch.setattr(fast, "_ext", SimpleNamespace(ane_compile_program=object()))
     yield pool
     assert base.qwen35_ane_prefill_enabled
-    assert pool._unload_engine.await_count == 2
+    assert pool.unload_or_raise.await_count == 2
     restored.assert_called_once_with(pool, "old")
 
 
@@ -92,14 +92,14 @@ async def test_k2_cleanup_keeps_run_active(
     tuner_pool.get_engine = AsyncMock(side_effect=load)
     cleaning, finish_cleanup = asyncio.Event(), asyncio.Event()
 
-    async def unload(_):
-        if tuner_pool._unload_engine.await_count == 2:
+    async def unload(_, *, reason):
+        if tuner_pool.unload_or_raise.await_count == 2:
             cleaning.set()
             await finish_cleanup.wait()
             if cleanup_fails:
                 raise RuntimeError("cleanup failed")
 
-    tuner_pool._unload_engine.side_effect = unload
+    tuner_pool.unload_or_raise.side_effect = unload
     if outcome != "budget":
         error = {
             "cancelled": asyncio.CancelledError(),

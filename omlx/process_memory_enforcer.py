@@ -1920,24 +1920,19 @@ class ProcessMemoryEnforcer:
                         # the last idle non-pinned model should be unloaded; it
                         # has no active KV to preserve and keeping it resident
                         # does not reduce pressure.
-                        entry = self._engine_pool._entries.get(victim)
-                        if (
-                            entry
-                            and entry.engine is not None
-                            and hasattr(entry.engine, "abort_all_requests")
-                        ):
-                            result = await entry.engine.abort_all_requests()
-                            aborted = max(0, int(result or 0))
-                            if aborted > 0:
-                                logger.warning(
-                                    f"Aborted {aborted} requests on "
-                                    f"'{victim}' before eviction"
-                                )
                         logger.warning(
                             f"Evicting model '{victim}' (pressure={new_level})"
                         )
-                        await self._engine_pool._unload_engine(victim)
-                        continue
+                        self._engine_pool._mark_pending_unload_locked(
+                            victim, f"{new_level} memory pressure"
+                        )
+                        if await self._engine_pool._unload_pending_if_idle_locked(
+                            victim
+                        ):
+                            continue
+                        # The scheduler still holds a request that was aborted.
+                        self._engine_pool._schedule_pending_unload_locked(victim)
+                        break
 
                     # soft: leave in-flight alone — admission pause already
                     # signaled, eviction can't help further without aborts.

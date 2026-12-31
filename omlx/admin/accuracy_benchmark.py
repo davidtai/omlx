@@ -434,11 +434,7 @@ async def run_accuracy_benchmark(
                     "current": 0,
                     "total": len(request.benchmarks),
                 })
-                for model_id in loaded_ids:
-                    try:
-                        await engine_pool._unload_engine(model_id)
-                    except Exception as e:
-                        logger.warning(f"Failed to unload {model_id}: {e}")
+                await engine_pool.unload_or_raise(loaded_ids, reason="benchmark")
 
             # Phase 2: Load target model
             await _send_event(run, {
@@ -734,9 +730,11 @@ async def run_accuracy_benchmark(
                 await engine_pool.release_engine(leased_model_id)
                 leased_model_id = None
             try:
-                await engine_pool._unload_engine(request.model_id)
-            except Exception:
-                pass
+                await engine_pool.unload_or_raise(
+                    [request.model_id], reason="benchmark"
+                )
+            except Exception as e:
+                logger.warning(f"Failed to unload {request.model_id}: {e}")
 
         # Phase 5: Done
         total_time = time.time() - start_time

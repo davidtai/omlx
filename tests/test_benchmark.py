@@ -785,7 +785,7 @@ class _FakeBenchEnginePool:
         self.force_lm_values.append(force_lm)
         return self._engine
 
-    async def _unload_engine(self, model_id):
+    async def unload_or_raise(self, model_ids, *, reason):
         pass
 
 
@@ -854,12 +854,12 @@ class TestBenchmarkEngineSelection:
         drafter_ref = weakref.ref(engine.dflash_drafter)
         retained = []
 
-        async def unload(pool, model_id):
+        async def unload(pool, model_ids, *, reason):
             pool._engine.dflash_drafter = None
             retained.append(drafter_ref() is not None)
 
         settings = SimpleNamespace(dflash_enabled=True, dflash_draft_model="draft")
-        with patch.object(_FakeBenchEnginePool, "_unload_engine", unload):
+        with patch.object(_FakeBenchEnginePool, "unload_or_raise", unload):
             run, _ = await self._run(settings=settings, engine=engine)
 
         assert run.status == "completed"
@@ -2098,7 +2098,7 @@ class TestRunExternalBenchmark:
         assert run.status == "completed"
         pool.get_engine.assert_not_called()
         pool.get_loaded_model_ids.assert_not_called()
-        pool._unload_engine.assert_not_called()
+        pool.unload_or_raise.assert_not_called()
 
     async def test_event_sequence_and_upload_skipped(self):
         run = self._make_run(prompt_lengths=[1024], batch_sizes=[2])

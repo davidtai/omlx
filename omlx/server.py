@@ -1885,7 +1885,7 @@ def _llm_lease_abort_error(lease: _LLMEngineLease) -> HTTPException | None:
     reason = lease.abort_reason()
     if reason is None:
         return None
-    if reason in ("manual admin unload", "manual unload"):
+    if reason != "hard memory pressure":
         return HTTPException(
             status_code=409,
             detail="Request aborted because this model is being unloaded.",

@@ -21,7 +21,7 @@ import tempfile
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator, Awaitable, Callable, Optional
 
 import anyio
 from fastapi import (
@@ -33,7 +33,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 from PIL import Image
 
 from ..admin.auth import check_api_key, is_other_site_page, verify_any_api_key
@@ -53,7 +53,7 @@ from ..engine.vlm import (
     realtime_voice_instructions,
     realtime_voice_names,
 )
-from ..exceptions import InvalidRequestError, ModelNotFoundError
+from ..exceptions import InvalidRequestError, ModelBusyError, ModelNotFoundError
 from ..server_metrics import get_server_metrics
 from ..utils import gpu_power, macos_say
 from ..utils.image import flatten_transparency
@@ -130,6 +130,43 @@ def _resolve_model(model_id: str) -> str:
     from omlx.server import resolve_model_id
 
     return resolve_model_id(model_id) or model_id
+
+
+async def _respond_with_engine(
+    resolved_model: str, respond: Callable[..., Awaitable]
+):
+    """Load the model and return ``respond(engine, release)``.
+
+    The lease ends with the call. A ``_CleanupStreamingResponse`` that got
+    ``release`` ends it with its stream instead.
+    """
+    from omlx.server import _CleanupStreamingResponse
+
+    pool = _get_engine_pool()
+    # The pool handles model loading and LRU eviction.
+    try:
+        engine = await pool.get_engine(resolved_model, _lease=True)
+    except ModelNotFoundError as exc:
+        avail = ", ".join(exc.available_models) if exc.available_models else "(none)"
+        raise HTTPException(
+            status_code=404,
+            detail=f"Model '{resolved_model}' not found. Available: {avail}",
+        ) from exc
+    except ModelBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    async def release() -> None:
+        await pool.release_engine(resolved_model)
+
+    response = None
+    try:
+        response = await respond(engine, release)
+        return response
+    finally:
+        if not isinstance(response, _CleanupStreamingResponse):
+            await release()
 
 
 def _get_settings_manager():
@@ -557,9 +594,6 @@ async def create_transcription(
     ``{word, start, end, probability}`` objects. Default False preserves the
     existing response shape for every current caller.
     """
-    from omlx.engine.stt import STTEngine
-    from omlx.exceptions import ModelNotFoundError
-
     diarized = response_format == "diarized_json"
     if diarized and (stream or chunking_strategy not in (None, "auto")):
         raise HTTPException(
@@ -567,20 +601,39 @@ async def create_transcription(
             detail="Diarized transcription supports non-streaming requests with automatic or omitted chunking only.",
         )
 
-    pool = _get_engine_pool()
     resolved_model = _resolve_model(model)
+    return await _respond_with_engine(
+        resolved_model,
+        lambda engine, release: _transcribe_upload(
+            engine,
+            release,
+            file,
+            resolved_model,
+            diarized=diarized,
+            language=language,
+            prompt=prompt,
+            stream=stream,
+            max_tokens=max_tokens,
+            word_timestamps=word_timestamps,
+        ),
+    )
 
-    # Load the engine via pool (handles model loading and LRU eviction)
-    try:
-        engine = await pool.get_engine(resolved_model)
-    except ModelNotFoundError as exc:
-        avail = ", ".join(exc.available_models) if exc.available_models else "(none)"
-        raise HTTPException(
-            status_code=404,
-            detail=f"Model '{resolved_model}' not found. Available: {avail}",
-        ) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+async def _transcribe_upload(
+    engine,
+    release: Callable[[], Awaitable[None]],
+    file: UploadFile,
+    resolved_model: str,
+    *,
+    diarized: bool,
+    language: str | None,
+    prompt: str | None,
+    stream: bool,
+    max_tokens: int | None,
+    word_timestamps: bool,
+):
+    from omlx.engine.stt import STTEngine
+    from omlx.server import _CleanupStreamingResponse
 
     if not isinstance(engine, STTEngine):
         engine = _lfm3_speech(engine)
@@ -649,8 +702,9 @@ async def create_transcription(
             )
             tmp_path = None
             first_event = await events.__anext__()
-            return StreamingResponse(
+            return _CleanupStreamingResponse(
                 _stream_with_prefetched_chunk(first_event, events),
+                release,
                 media_type="text/event-stream",
                 headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
             )
@@ -765,6 +819,9 @@ async def realtime_transcription(websocket: WebSocket) -> None:
       server → {"type": "transcript.delta", "delta": ...} as text commits
       client → {"type": "stop"} (or closes the socket to abandon)
       server → remaining deltas, then {"type": "transcript.done", "text": ...}
+
+    When the model must be unloaded, the server ends the session itself: the
+    ``transcript.done`` message then also has a ``reason``.
     """
     await websocket.accept()
 
@@ -873,7 +930,11 @@ async def realtime_transcription(websocket: WebSocket) -> None:
     receiver = asyncio.create_task(_receiver())
     try:
         await websocket.send_json({"type": "ready"})
+        unload_reason = None
         while not stop_event.is_set():
+            unload_reason = pool.get_pending_unload_reason(resolved_model)
+            if unload_reason:
+                break
             deltas = await session.poll()
             if deltas:
                 await _send_deltas(deltas)
@@ -884,10 +945,11 @@ async def realtime_transcription(websocket: WebSocket) -> None:
         if not client_gone:
             deltas = await session.close()
             await _send_deltas(deltas)
-            await websocket.send_json(
-                {"type": "transcript.done", "text": "".join(full_text)}
-            )
-            await websocket.close(code=1000)
+            done = {"type": "transcript.done", "text": "".join(full_text)}
+            if unload_reason:
+                done["reason"] = f"The model is being unloaded: {unload_reason}"
+            await websocket.send_json(done)
+            await websocket.close(code=1012 if unload_reason else 1000)
         _record_audio_request(resolved_model)
     except WebSocketDisconnect:
         pass
@@ -1337,7 +1399,7 @@ async def _run_realtime_voice(
     async def watch_unload() -> None:
         while True:
             await asyncio.sleep(REALTIME_UNLOAD_POLL_SECONDS)
-            reason = pool.get_abort_requested_reason(resolved_model)
+            reason = pool.get_pending_unload_reason(resolved_model)
             if reason:
                 with contextlib.suppress(Exception):
                     await send_error(
@@ -1596,9 +1658,6 @@ def _transcode_speech_output(wav_bytes: bytes, response_format: str) -> bytes:
 @router.post("/v1/audio/speech")
 async def create_speech(request: AudioSpeechRequest):
     """OpenAI-compatible text-to-speech endpoint."""
-    from omlx.engine.tts import TTSEngine
-    from omlx.exceptions import ModelNotFoundError
-
     if not request.input or not request.input.strip():
         raise HTTPException(status_code=400, detail="'input' field must not be empty")
     response_format = request.response_format or "wav"
@@ -1647,19 +1706,33 @@ async def create_speech(request: AudioSpeechRequest):
 
     audio_bytes = _decode_ref_audio_base64(request)
 
-    pool = _get_engine_pool()
     resolved_model = _resolve_model(request.model)
+    return await _respond_with_engine(
+        resolved_model,
+        lambda engine, release: _synthesize_speech(
+            engine,
+            release,
+            request,
+            resolved_model,
+            audio_bytes=audio_bytes,
+            response_format=response_format,
+            streaming_interval=streaming_interval,
+        ),
+    )
 
-    try:
-        engine = await pool.get_engine(resolved_model)
-    except ModelNotFoundError as exc:
-        avail = ", ".join(exc.available_models) if exc.available_models else "(none)"
-        raise HTTPException(
-            status_code=404,
-            detail=f"Model '{resolved_model}' not found. Available: {avail}",
-        ) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+async def _synthesize_speech(
+    engine,
+    release: Callable[[], Awaitable[None]],
+    request: AudioSpeechRequest,
+    resolved_model: str,
+    *,
+    audio_bytes: bytes | None,
+    response_format: str,
+    streaming_interval: float,
+):
+    from omlx.engine.tts import TTSEngine
+    from omlx.server import _CleanupStreamingResponse
 
     if not isinstance(engine, TTSEngine):
         engine = _lfm3_speech(engine)
@@ -1689,8 +1762,9 @@ async def create_speech(request: AudioSpeechRequest):
             raise
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
-        return StreamingResponse(
+        return _CleanupStreamingResponse(
             _stream_with_prefetched_chunk(first_chunk, stream),
+            release,
             media_type="audio/wav",
         )
 
@@ -1744,23 +1818,15 @@ async def process_audio(
     the audio through an STS engine (e.g. DeepFilterNet, MossFormer2,
     SAMAudio, LFM2.5-Audio), and returns WAV bytes of the processed audio.
     """
-    from omlx.engine.sts import STSEngine
-    from omlx.exceptions import ModelNotFoundError
-
-    pool = _get_engine_pool()
     resolved_model = _resolve_model(model)
+    return await _respond_with_engine(
+        resolved_model,
+        lambda engine, _release: _process_upload(engine, file, resolved_model),
+    )
 
-    # Load the engine via pool (handles model loading and LRU eviction)
-    try:
-        engine = await pool.get_engine(resolved_model)
-    except ModelNotFoundError as exc:
-        avail = ", ".join(exc.available_models) if exc.available_models else "(none)"
-        raise HTTPException(
-            status_code=404,
-            detail=f"Model '{resolved_model}' not found. Available: {avail}",
-        ) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+async def _process_upload(engine, file: UploadFile, resolved_model: str) -> Response:
+    from omlx.engine.sts import STSEngine
 
     if not isinstance(engine, STSEngine):
         engine = _lfm3_speech(engine)

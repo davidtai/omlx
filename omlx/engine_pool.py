@@ -329,6 +329,9 @@ def _qwen35_cpu_share_estimated_bytes(
 _ADMISSION_CEILING_RECHECKS = 4
 _ADMISSION_CEILING_RECHECK_S = 0.25
 
+# How long delete, reload and benchmarks wait for busy models.
+UNLOAD_WAIT_S = 60.0
+
 
 def _settled_phys_footprint() -> int:
     """phys_footprint minus freed Metal buffers the kernel still charges."""
@@ -2996,7 +2999,24 @@ class EnginePool:
             return False
         await asyncio.wait({teardown}, timeout=wait_s)
         entry = self._entries.get(model_id)
-        return entry is None or entry.engine is None
+        return entry is None or (entry.engine is None and not entry.is_loading)
+
+    async def unload_or_raise(self, model_ids: list[str], *, reason: str) -> None:
+        """Abort and unload the models for a caller that needs them gone.
+
+        Raises ``ModelBusyError`` when one still has work after
+        ``UNLOAD_WAIT_S``. Its unload stays queued.
+        """
+        busy = [
+            model_id
+            for model_id in model_ids
+            if not await self.request_unload(model_id, reason=reason)
+        ]
+        deadline = time.monotonic() + UNLOAD_WAIT_S
+        for model_id in busy:
+            wait_s = deadline - time.monotonic()
+            if not await self.request_unload(model_id, reason=reason, wait_s=wait_s):
+                raise ModelBusyError(model_id, "unload")
 
     async def _abort_requests_for_unload(
         self, entry: EngineEntry, model_id: str
@@ -3017,6 +3037,11 @@ class EnginePool:
                 model_id,
                 exc_info=True,
             )
+
+    def get_pending_unload_reason(self, model_id: str) -> str | None:
+        """Why the model unloads as soon as its work ends, or None."""
+        entry = self._entries.get(model_id)
+        return entry.pending_unload_reason if entry is not None else None
 
     def is_abort_requested(self, model_id: str | None) -> bool:
         if model_id is None:

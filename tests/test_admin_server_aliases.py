@@ -1365,7 +1365,7 @@ def test_cache_settings_roundtrip_preserves_engines(tmp_path, cache_size):
     pool = MagicMock()
     pool._scheduler_config = SchedulerConfig()
     pool.get_loaded_model_ids.return_value = ["loaded-model"]
-    pool._unload_engine = AsyncMock()
+    pool.request_unload = AsyncMock(return_value=False)
 
     with _patched_global_settings(gs), patch.object(_server_state, "engine_pool", pool):
         data = asyncio.run(admin_routes.get_global_settings(is_admin=True))
@@ -1379,7 +1379,7 @@ def test_cache_settings_roundtrip_preserves_engines(tmp_path, cache_size):
             )
         )
         assert "cache" not in result["runtime_applied"]
-        pool._unload_engine.assert_not_awaited()
+        pool.request_unload.assert_not_awaited()
         assert gs.cache.ssd_cache_dir is None
         assert gs.cache.ssd_cache_max_size == cache_size
 
@@ -1390,7 +1390,9 @@ def test_cache_settings_roundtrip_preserves_engines(tmp_path, cache_size):
             )
         )
         assert "cache" in result["runtime_applied"]
-        pool._unload_engine.assert_awaited_once_with("loaded-model")
+        pool.request_unload.assert_awaited_once_with(
+            "loaded-model", reason="cache settings changed", abort_active=False
+        )
         assert pool._scheduler_config.paged_ssd_cache_auto_size == (
             cache_size == "auto"
         )
