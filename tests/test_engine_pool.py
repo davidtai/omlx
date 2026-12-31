@@ -4225,6 +4225,7 @@ class TestSingleModelMode:
         with (
             patch("omlx.engine_pool.BatchedEngine", side_effect=create_engine),
             patch("omlx.engine_pool._settled_phys_footprint", return_value=0),
+            patch("omlx.engine_pool.mx.get_active_memory", return_value=0),
         ):
             async with pool.acquire("model-a"):
                 load = asyncio.create_task(_load_or_wait(pool, "model-b", request))

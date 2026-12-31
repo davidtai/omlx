@@ -350,13 +350,13 @@ class TestMSDownloader:
         ):
             try:
                 first = await downloader.start_download("owner/model")
-                worker = downloader._active_tasks[first.task_id]
+                worker = downloader._writers[first.task_id].runner
                 await _wait_for(started.is_set)
                 assert await downloader.cancel_download(first.task_id)
                 retry = await downloader.retry_download(first.task_id)
                 worker.cancel()  # Shutdown cancels again.
                 await asyncio.sleep(0.05)
-                assert downloader._active_tasks[first.task_id] is worker
+                assert downloader._writers[first.task_id].runner is worker
                 assert retry.status == DownloadStatus.PENDING
 
                 release.set()
@@ -493,8 +493,7 @@ class TestMSDownloader:
     @pytest.mark.asyncio
     async def test_shutdown(self, downloader):
         await downloader.shutdown()
-        assert len(downloader._active_tasks) == 0
-        assert len(downloader._progress_tasks) == 0
+        assert downloader._writers == {}
 
     # --- Static Helper Methods ---
 
@@ -530,10 +529,10 @@ class TestMSDownloader:
     @pytest.mark.asyncio
     async def test_poll_reports_speed_then_zeroes_it(self, downloader, monkeypatch):
         """ModelScope tasks publish a live rate while transferring only."""
-        import omlx.admin.ms_downloader as ms_module
+        import omlx.admin.hf_downloader as hf_module
 
-        monkeypatch.setattr(ms_module, "_PROGRESS_POLL_INTERVAL", 0.01)
-        monkeypatch.setattr(ms_module, "_ETA_WARMUP", 0)
+        monkeypatch.setattr(hf_module, "_PROGRESS_POLL_INTERVAL", 0.01)
+        monkeypatch.setattr(hf_module, "_ETA_WARMUP", 0)
         target = downloader.model_dir / "owner" / "model"
         target.mkdir(parents=True, exist_ok=True)
         task = DownloadTask(
@@ -541,11 +540,11 @@ class TestMSDownloader:
             repo_id="owner/model",
             status=DownloadStatus.DOWNLOADING,
         )
-        downloader._tasks[task.task_id] = task
+        downloader._add_writer(task)
 
         state = {"allocated": 0}
 
-        def growing_scan(_path):
+        def growing_scan(_path, _only=None):
             state["allocated"] += 150_000
             return _DownloadActivity(
                 file_count=1,

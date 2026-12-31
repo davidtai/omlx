@@ -263,8 +263,10 @@ from .exceptions import (
     RequestAbortedError,
     SchedulerQueueFullError,
 )
+from .logging_config import LOG_TRIM_INTERVAL_SECONDS, trim_logs
 from .model_settings import (
     ModelSettings,
+    SettingsSaveError,
     forced_ct_keys,
     merge_chat_template_kwargs,
     merge_chat_template_request_kwargs,
@@ -369,6 +371,31 @@ class ServerState:
     # Snapshot at init_server(). Settings may be edited while this process is
     # running, but routes, navigation, and Bonjour switch together on restart.
     distributed_inference_enabled: bool = False
+
+    def select_default_model(self) -> None:
+        """Point default_model at a model the pool has. Call after every rescan.
+
+        The default saved in the model settings comes first, then the current
+        one, then the first model unless the user turned the default off.
+        """
+        available = (
+            self.engine_pool.get_model_ids() if self.engine_pool is not None else []
+        )
+        saved, turned_off = None, False
+        if self.settings_manager is not None:
+            saved = self.settings_manager.get_default_model_id()
+            turned_off = self.settings_manager.default_model_off
+        if saved in available:
+            selected = saved
+        elif self.default_model in available:
+            selected = self.default_model
+        elif available and not turned_off:
+            selected = available[0]
+        else:
+            selected = None
+        if saved is not None and saved != selected:
+            logger.warning(f"Default model '{saved}' not found, using '{selected}'")
+        self.default_model = selected
 
 
 # Global server state instance
@@ -581,7 +608,9 @@ async def lifespan(app: FastAPI):
             if detected:
                 _server_state.global_settings.server.server_aliases = detected
                 try:
-                    _server_state.global_settings.save()
+                    _server_state.global_settings.update(
+                        {"server.server_aliases": detected}
+                    )
                 except Exception as save_exc:  # pragma: no cover - filesystem race
                     logger.warning(
                         "Auto-detected server aliases but could not persist: %s",
@@ -781,6 +810,25 @@ async def lifespan(app: FastAPI):
 
         ttl_task = asyncio.create_task(_ttl_check_loop())
 
+    log_trim_task = None
+    if _server_state.global_settings is not None:
+
+        async def _trim_logs_loop() -> None:
+            while True:
+                settings = _server_state.global_settings
+                try:
+                    await asyncio.to_thread(
+                        trim_logs,
+                        settings.logging.get_log_dir(settings.base_path),
+                        settings.base_path,
+                        settings.logging.max_file_mb,
+                    )
+                except Exception as exc:
+                    logger.warning("Could not check the size of the logs: %s", exc)
+                await asyncio.sleep(LOG_TRIM_INTERVAL_SECONDS)
+
+        log_trim_task = asyncio.create_task(_trim_logs_loop())
+
     # Initialize MCP if config provided
     # Priority: env var > settings.json
     mcp_config = os.environ.get("OMLX_MCP_CONFIG")
@@ -828,6 +876,10 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await preload_task
     get_server_metrics().close()
+    if log_trim_task is not None:
+        log_trim_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await log_trim_task
     if ttl_task is not None:
         ttl_task.cancel()
         try:
@@ -1160,6 +1212,14 @@ async def invalid_request_error_handler(
     )
     content = _error_body_for(request, str(exc), 400, param=exc.field)
     return JSONResponse(status_code=400, content=content)
+
+
+@app.exception_handler(SettingsSaveError)
+async def settings_save_error_handler(request: FastAPIRequest, exc: SettingsSaveError):
+    """Tell the user which file could not be saved."""
+    return await http_exception_handler(
+        request, HTTPException(status_code=500, detail=str(exc))
+    )
 
 
 @app.exception_handler(RequestAbortedError)
@@ -2916,8 +2976,7 @@ def init_server(
         if not global_settings.auth.secret_key:
             import secrets as _secrets
 
-            global_settings.auth.secret_key = _secrets.token_hex(32)
-            global_settings.save()
+            global_settings.update({"auth.secret_key": _secrets.token_hex(32)})
             logger.info("Generated and saved new auth secret key")
         from .admin.auth import init_auth
 
@@ -2946,9 +3005,6 @@ def init_server(
 
     # Get pinned models from settings file only (managed via admin page)
     pinned_models = _server_state.settings_manager.get_pinned_model_ids()
-
-    # Get default model from settings file only (managed via admin page)
-    settings_default = _server_state.settings_manager.get_default_model_id()
 
     # Load default sampling values from global settings
     # Per-model settings will override these via get_sampling_params()
@@ -3052,21 +3108,7 @@ def init_server(
             f"No models found in {', '.join(dir_list)}. Add models to serve them."
         )
 
-    # Set default model (from settings file, fallback to first model)
-    available_models = _server_state.engine_pool.get_model_ids()
-    if available_models:
-        if settings_default:
-            if settings_default in available_models:
-                _server_state.default_model = settings_default
-            else:
-                logger.warning(
-                    f"Default model '{settings_default}' not found, using first model"
-                )
-                _server_state.default_model = available_models[0]
-        else:
-            _server_state.default_model = available_models[0]
-    else:
-        _server_state.default_model = None
+    _server_state.select_default_model()
 
     # Reset server metrics for fresh start (with all-time persistence)
     stats_path = base_path / "stats.json"
@@ -3111,12 +3153,16 @@ def init_server(
             _server_state.engine_pool.apply_settings_overrides(
                 _server_state.settings_manager
             )
+            _server_state.select_default_model()
             logger.info("Model pool refreshed after download completion")
 
+    # Shared by both hubs, so one folder never has two downloads.
+    download_writers: dict = {}
     _server_state.hf_downloader = HFDownloader(
         model_dir=dir_list[0],  # Downloads go to primary directory
         on_complete=_refresh_models_after_download,
         tasks_file=tasks_base / "hf_download_tasks.json",
+        writers=download_writers,
     )
     set_hf_downloader(_server_state.hf_downloader)
     logger.info("HF Downloader initialized")
@@ -3132,6 +3178,7 @@ def init_server(
                 model_dir=dir_list[0],
                 on_complete=_refresh_models_after_download,
                 tasks_file=tasks_base / "ms_download_tasks.json",
+                writers=download_writers,
             )
             set_ms_downloader(_server_state.ms_downloader)
             logger.info("ModelScope Downloader initialized")

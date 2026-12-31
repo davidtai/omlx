@@ -156,7 +156,10 @@ async def test_non_finite_idle_window_is_rejected(monkeypatch, tmp_path):
     assert settings.server.gpu_keep_warm_idle_window == 300.0
 
     settings.server.gpu_keep_warm_idle_window = float("inf")
-    assert "gpu_keep_warm_idle_window must be finite" in settings.validate()
+    assert settings.validate() == [
+        "server.gpu_keep_warm_idle_window must be a number from 0 to 2147483647, "
+        "got inf"
+    ]
 
 
 @pytest.mark.asyncio
@@ -173,11 +176,6 @@ async def test_admin_update_applies_idle_window(monkeypatch, tmp_path):
     )
     monkeypatch.setitem(sys.modules, "omlx.server", fake_server)
     monkeypatch.setattr(admin_routes, "_get_global_settings", lambda: settings)
-
-    async def save(_settings):
-        return None
-
-    monkeypatch.setattr(admin_routes, "_save_global_settings_async", save)
 
     result = await admin_routes.update_global_settings(
         admin_routes.GlobalSettingsRequest(gpu_keep_warm_idle_window=3600),

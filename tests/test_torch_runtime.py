@@ -272,7 +272,11 @@ def test_start_that_did_not_finish_switches_latest_off_with_the_reason(tmp_path,
     pypi("transformers", "9.0", {"transformers/__init__.py": ""})
     base = tmp_path / "base"
     LatestTransformers(base).install()
-    saved = {"integrations": {"latest_transformers_enabled": True}, "custom": 1}
+    saved = {
+        "version": "1.0",
+        "integrations": {"latest_transformers_enabled": True},
+        "custom": 1,
+    }
     (base / "settings.json").write_text(json.dumps(saved))
     crashed = LatestTransformers(base)
     assert crashed.activate(True) == ""

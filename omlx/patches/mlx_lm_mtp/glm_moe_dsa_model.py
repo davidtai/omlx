@@ -62,6 +62,14 @@ def apply() -> bool:
             "expected for non-GLM models)"
         )
         return False
+    if not getattr(glm, "_OMLX_GLM_DSA_OPTIMIZED", False):
+        # mlx-lm's load_tokenizer imports the model's own module, for example
+        # when the Transformers engine serves a GLM checkpoint.
+        logger.warning(
+            "mlx_lm.models.glm_moe_dsa is mlx-lm's own module, not oMLX's; a "
+            "GLM model built from it runs without its MTP draft head"
+        )
+        return False
 
     _patch_model_args(glm)
     _register_mtp_block(glm)

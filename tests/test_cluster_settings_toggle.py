@@ -4,32 +4,23 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 from omlx.admin import routes
+from omlx.settings import GlobalSettings
 
 
-def test_distributed_opt_in_is_saved_for_the_next_restart():
-    settings = MagicMock()
-    settings.server = SimpleNamespace(distributed_inference_enabled=False)
-    settings.validate.return_value = []
-    settings.save.return_value = None
-    original = routes._get_global_settings
-    routes._get_global_settings = lambda: settings
-    try:
-        result = asyncio.run(
-            routes.update_global_settings(
-                request=routes.GlobalSettingsRequest(
-                    distributed_inference_enabled=True
-                ),
-                is_admin=True,
-            )
+def test_distributed_opt_in_is_saved_for_the_next_restart(tmp_path, monkeypatch):
+    settings = GlobalSettings(base_path=tmp_path)
+    monkeypatch.setattr(routes, "_get_global_settings", lambda: settings)
+    result = asyncio.run(
+        routes.update_global_settings(
+            request=routes.GlobalSettingsRequest(distributed_inference_enabled=True),
+            is_admin=True,
         )
-    finally:
-        routes._get_global_settings = original
+    )
 
     assert result["success"] is True
     assert "distributed_inference_enabled" not in result["runtime_applied"]
     assert settings.server.distributed_inference_enabled is True
-    settings.save.assert_called_once()
+    loaded = GlobalSettings.load(base_path=tmp_path)
+    assert loaded.server.distributed_inference_enabled is True

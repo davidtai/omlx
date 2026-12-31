@@ -3,6 +3,7 @@
 
 import asyncio
 import importlib.metadata
+import json
 from dataclasses import fields as dataclass_fields
 from pathlib import Path
 from types import SimpleNamespace
@@ -529,10 +530,10 @@ class TestLoginRejectsSubKey:
 class TestSubKeyCRUD:
     """Tests for sub key create/delete endpoints."""
 
-    def test_create_sub_key_success(self):
+    def test_create_sub_key_success(self, tmp_path):
         """Creating a valid sub key should succeed."""
-        mock_settings = _mock_global_settings(api_key="main-key")
-        mock_settings.auth.sub_keys = []
+        mock_settings = GlobalSettings(base_path=tmp_path)
+        mock_settings.auth.api_key = "key-from-the-command-line"
         original = _patch_getter(mock_settings)
         try:
             request = admin_routes.CreateSubKeyRequest(key="new-sub-key", name="My Sub Key")
@@ -541,7 +542,8 @@ class TestSubKeyCRUD:
             assert result["sub_key"]["key"] == "new-sub-key"
             assert result["sub_key"]["name"] == "My Sub Key"
             assert len(mock_settings.auth.sub_keys) == 1
-            mock_settings.save.assert_called_once()
+            saved = json.loads((tmp_path / "settings.json").read_text())
+            assert saved["auth"] == {"sub_keys": [result["sub_key"]]}
         finally:
             _restore_getter(original)
 
@@ -594,19 +596,21 @@ class TestSubKeyCRUD:
         finally:
             _restore_getter(original)
 
-    def test_delete_sub_key_success(self):
+    def test_delete_sub_key_success(self, tmp_path):
         """Deleting an existing sub key should succeed."""
         from omlx.settings import SubKeyEntry
 
-        mock_settings = _mock_global_settings(api_key="main-key")
-        mock_settings.auth.sub_keys = [SubKeyEntry(key="sub-to-delete", name="Test")]
+        mock_settings = GlobalSettings(base_path=tmp_path)
+        mock_settings.update(
+            {"auth.sub_keys": [SubKeyEntry(key="sub-to-delete", name="Test")]}
+        )
         original = _patch_getter(mock_settings)
         try:
             request = admin_routes.DeleteSubKeyRequest(key="sub-to-delete")
             result = asyncio.run(admin_routes.delete_sub_key(request, is_admin=True))
             assert result["success"] is True
             assert len(mock_settings.auth.sub_keys) == 0
-            mock_settings.save.assert_called_once()
+            assert GlobalSettings.load(base_path=tmp_path).auth.sub_keys == []
         finally:
             _restore_getter(original)
 
@@ -649,20 +653,18 @@ class TestSubKeyCRUD:
         finally:
             _restore_getter(original)
 
-    def test_create_sub_key_rollback_on_save_failure(self):
-        """Sub key should be rolled back if save() fails."""
+    def test_failed_save_changes_no_sub_key(self, tmp_path):
         from fastapi import HTTPException
 
-        mock_settings = _mock_global_settings(api_key="main-key")
-        mock_settings.auth.sub_keys = []
-        mock_settings.save.side_effect = IOError("disk full")
+        base_path = tmp_path / "file"
+        base_path.write_text("a file, so no settings can be saved below it")
+        mock_settings = GlobalSettings(base_path=base_path)
         original = _patch_getter(mock_settings)
         try:
             request = admin_routes.CreateSubKeyRequest(key="new-sub-key")
             with pytest.raises(HTTPException) as exc_info:
                 asyncio.run(admin_routes.create_sub_key(request, is_admin=True))
             assert exc_info.value.status_code == 500
-            # Sub key should be rolled back
             assert len(mock_settings.auth.sub_keys) == 0
         finally:
             _restore_getter(original)
@@ -825,7 +827,7 @@ class TestSetupApiKeyEndpoint:
 
             assert exc_info.value.status_code == 403
             assert "only available over loopback" in exc_info.value.detail
-            mock_settings.save.assert_not_called()
+            mock_settings.update.assert_not_called()
         finally:
             _restore_getter(original)
 
@@ -847,15 +849,15 @@ class TestSetupApiKeyEndpoint:
 
             assert exc_info.value.status_code == 403
             assert "only available over loopback" in exc_info.value.detail
-            mock_settings.save.assert_not_called()
+            mock_settings.update.assert_not_called()
         finally:
             _restore_getter(original)
 
-    def test_setup_success_saves_key(self):
+    def test_setup_success_saves_key(self, tmp_path):
         """Successful setup should save key to settings and server state."""
         from unittest.mock import patch
 
-        mock_settings = _mock_global_settings(api_key=None)
+        mock_settings = GlobalSettings(base_path=tmp_path)
         mock_response = MagicMock()
         mock_server_state = MagicMock()
         mock_server_state.api_key = None
@@ -875,7 +877,8 @@ class TestSetupApiKeyEndpoint:
                 assert result["success"] is True
                 assert mock_settings.auth.api_key == "validkey123"
                 assert mock_server_state.api_key == "validkey123"
-                mock_settings.save.assert_called_once()
+                loaded = GlobalSettings.load(base_path=tmp_path)
+                assert loaded.auth.api_key == "validkey123"
                 mock_response.set_cookie.assert_called_once()
         finally:
             _restore_getter(original)

@@ -8,6 +8,7 @@ import os
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -37,39 +38,37 @@ from omlx.utils.network import (
 # =============================================================================
 
 
+_base_path: Path
+
+
 @pytest.fixture(autouse=True)
 def answered_reverse_lookup(monkeypatch):
     monkeypatch.setattr(network.socket, "getfqdn", lambda: "mac.example")
 
 
+@pytest.fixture(autouse=True)
+def settings_folder(tmp_path):
+    global _base_path
+    _base_path = tmp_path / "settings"
+
+
 def _make_global_settings(
     server_aliases: list[str] | None = None, host: str = "127.0.0.1"
-):
-    """Build a MagicMock GlobalSettings with the fields the alias paths touch."""
-    gs = MagicMock()
+) -> GlobalSettings:
+    gs = GlobalSettings(base_path=_base_path)
     gs.server.host = host
-    gs.server.port = 8000
-    gs.server.log_level = "info"
     gs.server.server_aliases = list(server_aliases or [])
-    gs.server.preserve_mid_system_cache = True
-    gs.auth.api_key = None
-    gs.auth.skip_api_key_verification = False
-    # Validation is invoked at the end of update_global_settings; return no errors.
-    gs.validate.return_value = []
-    gs.save.return_value = None
     return gs
+
+
+def _saved(gs: GlobalSettings) -> dict:
+    path = gs.base_path / "settings.json"
+    return json.loads(path.read_text()) if path.exists() else {}
 
 
 @contextmanager
 def _patched_global_settings(gs):
     """Patch the module-level _get_global_settings getter without disturbing others."""
-    if isinstance(gs, MagicMock):
-        if not isinstance(gs.server.host, str):
-            gs.server.host = "127.0.0.1"
-        if not isinstance(gs.auth.api_key, (str, type(None))):
-            gs.auth.api_key = None
-        if not isinstance(gs.auth.skip_api_key_verification, bool):
-            gs.auth.skip_api_key_verification = False
     original = admin_routes._get_global_settings
     admin_routes._get_global_settings = lambda: gs
     try:
@@ -447,7 +446,7 @@ class TestUpdateGlobalSettingsAliases:
         assert result["success"] is True
         assert "server_aliases" in result["runtime_applied"]
         assert gs.server.server_aliases == ["custom.local", "10.0.0.5"]
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
     def test_strips_whitespace_and_dedupes(self):
         gs = _make_global_settings(server_aliases=[])
@@ -476,7 +475,7 @@ class TestUpdateGlobalSettingsAliases:
 
         assert exc_info.value.status_code == 400
         assert "not valid!!!" in exc_info.value.detail
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
     def test_rejects_unspecified_address_with_400(self):
         """0.0.0.0 must be rejected — bind address, not a routable URL host."""
@@ -491,7 +490,7 @@ class TestUpdateGlobalSettingsAliases:
 
         assert exc_info.value.status_code == 400
         assert "0.0.0.0" in exc_info.value.detail
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
     def test_rejects_ipv6_unspecified_with_400(self):
         gs = _make_global_settings(server_aliases=[])
@@ -546,12 +545,12 @@ class TestUpdateGlobalSettingsNetworkAuth:
         assert exc_info.value.status_code == 400
         assert "API key is required" in exc_info.value.detail
         assert gs.server.host == "127.0.0.1"
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
     def test_accepts_api_key_and_network_bind_in_one_update(self):
         gs = _make_global_settings(host="127.0.0.1")
         request = GlobalSettingsRequest(host="0.0.0.0", api_key="secret-key")
-        server_state = SimpleNamespace(api_key=None)
+        server_state = SimpleNamespace(api_key=None, engine_pool=None)
 
         with (
             _patched_global_settings(gs),
@@ -565,7 +564,7 @@ class TestUpdateGlobalSettingsNetworkAuth:
         assert gs.server.host == "0.0.0.0"
         assert gs.auth.api_key == "secret-key"
         assert server_state.api_key == "secret-key"
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
     def test_rejects_auth_bypass_on_network_bind_before_mutation(self):
         gs = _make_global_settings(host="0.0.0.0")
@@ -583,7 +582,7 @@ class TestUpdateGlobalSettingsNetworkAuth:
         assert exc_info.value.status_code == 400
         assert "cannot be skipped" in exc_info.value.detail
         assert gs.auth.skip_api_key_verification is False
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
     def test_rejects_auth_bypass_until_loopback_restart(self):
         gs = _make_global_settings(host="0.0.0.0")
@@ -610,7 +609,7 @@ class TestUpdateGlobalSettingsNetworkAuth:
         assert "running server" in exc_info.value.detail
         assert gs.server.host == "0.0.0.0"
         assert gs.auth.skip_api_key_verification is False
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
     def test_allows_auth_bypass_on_loopback(self):
         gs = _make_global_settings(host="127.0.0.1, ::1")
@@ -623,7 +622,7 @@ class TestUpdateGlobalSettingsNetworkAuth:
 
         assert result["success"] is True
         assert gs.auth.skip_api_key_verification is True
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
 
 class TestUpdateGlobalSettingsHotCache:
@@ -646,7 +645,7 @@ class TestUpdateGlobalSettingsHotCache:
         assert "auto" in exc_info.value.detail
         assert gs.cache.enabled is True
         assert gs.cache.hot_cache_max_size == "0"
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
 
 class TestUpdateGlobalSettingsGdnSplit:
@@ -670,7 +669,7 @@ class TestUpdateGlobalSettingsGdnSplit:
         assert result["success"] is True
         assert gs.cache.gdn_ssd_split_enabled is True
         assert gs.cache.gdn_ssd_pending_max_size == "1GB"
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
     def test_rejects_split_with_hot_cache_only(self):
         gs = _make_global_settings()
@@ -687,7 +686,7 @@ class TestUpdateGlobalSettingsGdnSplit:
         assert exc_info.value.status_code == 400
         assert "hot_cache_only" in exc_info.value.detail
         assert gs.cache.gdn_ssd_split_enabled is False
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
     def test_rejects_invalid_pending_size(self):
         gs = _make_global_settings()
@@ -702,11 +701,10 @@ class TestUpdateGlobalSettingsGdnSplit:
 
         assert exc_info.value.status_code == 400
         assert "gdn_ssd_pending_max_size" in exc_info.value.detail
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
     def test_saves_auto_storage_policy_with_explicit_rht_int16(self):
-        gs = GlobalSettings()
-        gs.save = MagicMock()
+        gs = _make_global_settings()
         gs.cache.gdn_ssd_split_enabled = False
         gs.cache.gdn_sidecar_state_dtype = "fp32"
         request = GlobalSettingsRequest(
@@ -724,11 +722,10 @@ class TestUpdateGlobalSettingsGdnSplit:
         assert gs.cache.get_gdn_snapshot_storage() == "auto"
         assert gs.cache.get_gdn_ssd_split_enabled() is True
         assert gs.cache.gdn_sidecar_state_dtype == "rht_int16"
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
     def test_auto_storage_falls_back_to_embedded_in_hot_only_mode(self):
-        gs = GlobalSettings()
-        gs.save = MagicMock()
+        gs = _make_global_settings()
         request = GlobalSettingsRequest(
             hot_cache_only=True,
             gdn_snapshot_storage="auto",
@@ -742,11 +739,10 @@ class TestUpdateGlobalSettingsGdnSplit:
         assert result["success"] is True
         assert gs.cache.gdn_ssd_split_enabled is None
         assert gs.cache.get_gdn_ssd_split_enabled() is False
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
     def test_rejects_conflicting_new_mode_and_legacy_bool(self):
-        gs = GlobalSettings()
-        gs.save = MagicMock()
+        gs = _make_global_settings()
         request = GlobalSettingsRequest(
             gdn_snapshot_storage="embedded",
             gdn_ssd_split_enabled=True,
@@ -760,7 +756,7 @@ class TestUpdateGlobalSettingsGdnSplit:
 
         assert exc_info.value.status_code == 400
         assert "cannot be combined" in exc_info.value.detail
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
 
 class TestGetGlobalSettingsGdnSplit:
@@ -816,7 +812,7 @@ class TestUpdateGlobalSettingsAudioUpload:
         assert result["success"] is True
         assert "max_audio_upload_size" in result["runtime_applied"]
         assert gs.server.max_audio_upload_size == "250MB"
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
     @pytest.mark.parametrize("value", ["bogus", "1e999MB"])
     def test_rejects_invalid_max_audio_upload_size(self, value):
@@ -831,7 +827,7 @@ class TestUpdateGlobalSettingsAudioUpload:
 
         assert exc_info.value.status_code == 400
         assert "max_audio_upload_size" in exc_info.value.detail
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
 
 class TestHuggingFaceTokenSetting:
@@ -929,7 +925,7 @@ class TestUpdateGlobalSettingsMidSystemCache:
         assert result["success"] is True
         assert "preserve_mid_system_cache" in result["runtime_applied"]
         assert gs.server.preserve_mid_system_cache is False
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
 
 class TestUpdateGlobalSettingsSampling:
@@ -948,11 +944,10 @@ class TestUpdateGlobalSettingsSampling:
         )
 
     def test_saves_and_hot_applies_context_window_policy(self):
-        gs = MagicMock()
-        gs.sampling = self._make_sampling_settings()
-        gs.validate.return_value = []
-        gs.save.return_value = None
-        server_state = SimpleNamespace(sampling=self._make_sampling_settings())
+        gs = _make_global_settings()
+        server_state = SimpleNamespace(
+            sampling=self._make_sampling_settings(), engine_pool=None
+        )
         request = GlobalSettingsRequest(sampling_max_context_window_policy=128000)
 
         with (
@@ -971,15 +966,13 @@ class TestUpdateGlobalSettingsSampling:
         assert "sampling" in result["runtime_applied"]
         assert gs.sampling.max_context_window_policy == 128000
         assert server_state.sampling.max_context_window_policy == 128000
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
     def test_explicit_null_clears_context_window_policy(self):
-        gs = MagicMock()
-        gs.sampling = self._make_sampling_settings(policy=128000)
-        gs.validate.return_value = []
-        gs.save.return_value = None
+        gs = _make_global_settings()
+        gs.update({"sampling.max_context_window_policy": 128000})
         server_state = SimpleNamespace(
-            sampling=self._make_sampling_settings(policy=128000)
+            sampling=self._make_sampling_settings(policy=128000), engine_pool=None
         )
         request = GlobalSettingsRequest(sampling_max_context_window_policy=None)
 
@@ -1000,25 +993,14 @@ class TestUpdateGlobalSettingsSampling:
         assert "sampling" in result["runtime_applied"]
         assert gs.sampling.max_context_window_policy is None
         assert server_state.sampling.max_context_window_policy is None
-        gs.save.assert_called_once()
+        assert _saved(gs)["sampling"] == {"max_context_window_policy": None}
 
 
 class TestUpdateGlobalSettingsEmbeddingBatchSize:
     """update_global_settings: saving and hot-applying embedding batch size."""
 
-    def _make_scheduler_settings(self):
-        return SimpleNamespace(
-            max_concurrent_requests=8,
-            embedding_batch_size=32,
-            chunked_prefill=False,
-        )
-
     def test_saves_and_hot_applies_embedding_batch_size(self):
-        gs = MagicMock()
-        gs.scheduler = self._make_scheduler_settings()
-        gs.validate.return_value = []
-        gs.save.return_value = None
-
+        gs = _make_global_settings()
         pool = SimpleNamespace(apply_embedding_batch_size=AsyncMock())
         server_state = SimpleNamespace(engine_pool=pool)
         request = GlobalSettingsRequest(embedding_batch_size=5)
@@ -1039,13 +1021,10 @@ class TestUpdateGlobalSettingsEmbeddingBatchSize:
         assert "embedding_batch_size" in result["runtime_applied"]
         assert gs.scheduler.embedding_batch_size == 5
         pool.apply_embedding_batch_size.assert_awaited_once_with(5)
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
     def test_rejects_invalid_embedding_batch_size(self):
-        gs = MagicMock()
-        gs.scheduler = self._make_scheduler_settings()
-        gs.validate.return_value = []
-        gs.save.return_value = None
+        gs = _make_global_settings()
         request = GlobalSettingsRequest(embedding_batch_size=0)
 
         with _patched_global_settings(gs):
@@ -1056,16 +1035,13 @@ class TestUpdateGlobalSettingsEmbeddingBatchSize:
 
         assert exc_info.value.status_code == 400
         assert "embedding_batch_size" in exc_info.value.detail
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
     def test_does_not_hot_apply_embedding_batch_size_when_validation_fails(self):
-        gs = MagicMock()
-        gs.scheduler = self._make_scheduler_settings()
-        gs.validate.return_value = ["invalid unrelated setting"]
-        gs.save.return_value = None
+        gs = _make_global_settings()
         pool = SimpleNamespace(apply_embedding_batch_size=AsyncMock())
         server_state = SimpleNamespace(engine_pool=pool)
-        request = GlobalSettingsRequest(embedding_batch_size=5)
+        request = GlobalSettingsRequest(embedding_batch_size=5, tls_port=0)
 
         with (
             _patched_global_settings(gs),
@@ -1083,13 +1059,10 @@ class TestUpdateGlobalSettingsEmbeddingBatchSize:
         assert exc_info.value.status_code == 400
         pool.apply_embedding_batch_size.assert_not_awaited()
         assert gs.scheduler.embedding_batch_size == 32
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
     def test_does_not_mutate_embedding_batch_size_when_api_key_is_invalid(self):
-        gs = MagicMock()
-        gs.scheduler = self._make_scheduler_settings()
-        gs.validate.return_value = []
-        gs.save.return_value = None
+        gs = _make_global_settings()
         pool = SimpleNamespace(apply_embedding_batch_size=AsyncMock())
         server_state = SimpleNamespace(engine_pool=pool)
         request = GlobalSettingsRequest(embedding_batch_size=5, api_key="abc")
@@ -1110,13 +1083,11 @@ class TestUpdateGlobalSettingsEmbeddingBatchSize:
         assert exc_info.value.status_code == 400
         pool.apply_embedding_batch_size.assert_not_awaited()
         assert gs.scheduler.embedding_batch_size == 32
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
     def test_does_not_hot_apply_embedding_batch_size_when_save_fails(self):
-        gs = MagicMock()
-        gs.scheduler = self._make_scheduler_settings()
-        gs.validate.return_value = []
-        gs.save.side_effect = OSError("disk full")
+        gs = _make_global_settings()
+        gs.base_path.write_text("a file, so no settings can be saved below it")
         pool = SimpleNamespace(apply_embedding_batch_size=AsyncMock())
         server_state = SimpleNamespace(engine_pool=pool)
         request = GlobalSettingsRequest(embedding_batch_size=5)
@@ -1142,15 +1113,9 @@ class TestUpdateGlobalSettingsEmbeddingBatchSize:
 class TestUpdateGlobalSettingsMaxConcurrentRequests:
     """update_global_settings: saving and hot-applying max concurrent requests."""
 
-    def _setup(self, validate_errors=()):
-        gs = MagicMock()
-        gs.scheduler = SimpleNamespace(
-            max_concurrent_requests=1,
-            embedding_batch_size=32,
-            chunked_prefill=False,
-        )
-        gs.validate.return_value = list(validate_errors)
-        gs.save.return_value = None
+    def _setup(self):
+        gs = _make_global_settings()
+        gs.scheduler.max_concurrent_requests = 1
         return gs, SimpleNamespace(apply_max_concurrent_requests=AsyncMock())
 
     def _save(self, gs, pool, value):
@@ -1183,7 +1148,7 @@ class TestUpdateGlobalSettingsMaxConcurrentRequests:
         pool.apply_max_concurrent_requests.assert_not_awaited()
 
     def test_does_not_hot_apply_when_validation_fails(self):
-        gs, pool = self._setup(validate_errors=["invalid max_concurrent_requests"])
+        gs, pool = self._setup()
 
         with pytest.raises(HTTPException) as exc_info:
             self._save(gs, pool, 0)
@@ -1191,7 +1156,7 @@ class TestUpdateGlobalSettingsMaxConcurrentRequests:
         assert exc_info.value.status_code == 400
         assert gs.scheduler.max_concurrent_requests == 1
         pool.apply_max_concurrent_requests.assert_not_awaited()
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
 
 class TestUpdateGlobalSettingsGdnSidecarStateDtype:
@@ -1224,7 +1189,7 @@ class TestUpdateGlobalSettingsGdnSidecarStateDtype:
 
         assert result["success"] is True
         assert gs.cache.gdn_sidecar_state_dtype == "rht_int8"
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
     def test_accepts_dormant_reduced_dtype_when_embedded(self):
         gs = _make_global_settings()
@@ -1240,7 +1205,7 @@ class TestUpdateGlobalSettingsGdnSidecarStateDtype:
 
         assert result["success"] is True
         assert gs.cache.gdn_sidecar_state_dtype == "rht_int8"
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
     def test_accepts_embedded_mode_while_a_reduced_dtype_is_dormant(self):
         gs = _make_global_settings()
@@ -1257,7 +1222,7 @@ class TestUpdateGlobalSettingsGdnSidecarStateDtype:
         assert result["success"] is True
         assert gs.cache.gdn_ssd_split_enabled is False
         assert gs.cache.gdn_sidecar_state_dtype == "rht_int8"
-        gs.save.assert_called_once()
+        assert _saved(gs)
 
     @pytest.mark.parametrize(
         "value", ["RHT_INT8", "Rht_Int8", "RHT_INT16", "INT8", "BF16"]
@@ -1294,7 +1259,7 @@ class TestUpdateGlobalSettingsGdnSidecarStateDtype:
         assert exc_info.value.status_code == 400
         assert "gdn_sidecar_precision" in exc_info.value.detail
         assert gs.cache.gdn_sidecar_state_dtype == "int8"
-        gs.save.assert_not_called()
+        assert not _saved(gs)
 
     def test_invalid_dtype_leaves_other_fields_in_the_same_request_untouched(self):
         """Validation runs before any field is applied."""
@@ -1319,7 +1284,193 @@ class TestUpdateGlobalSettingsGdnSidecarStateDtype:
         assert gs.cache.enabled is True
         assert gs.cache.gdn_ssd_pending_max_size == "512MB"
         assert gs.cache.gdn_sidecar_state_dtype == "fp32"
-        gs.save.assert_not_called()
+        assert not _saved(gs)
+
+
+# One new value for each setting that the page applies to the running server.
+_LIVE_CHANGES = {
+    "log_level": "debug",
+    "sse_keepalive_mode": "off",
+    "burst_decode_mode": "off",
+    "gpu_keep_warm_interval": 2.0,
+    "gpu_keep_warm_idle_window": 60.0,
+    "server_aliases": ["mac.example"],
+    "model_fallback": True,
+    "single_model_mode": True,
+    "memory_guard_tier": "custom",
+    "memory_guard_custom_ceiling_gb": 20.0,
+    "memory_prefill_memory_guard": False,
+    "max_concurrent_requests": 3,
+    "embedding_batch_size": 5,
+    "chunked_prefill": True,
+    "prefill_priority": "speed",
+    "concurrent_priority": "decode",
+    "ane_compile_cache": True,
+    "hot_cache_max_size": "2GB",
+    "mcp_expose_tools": False,
+    "usage_history": False,
+    "hf_endpoint": "https://hub.example",
+    "hf_token": "new-token",
+    "ms_endpoint": "https://scope.example",
+    "network_http_proxy": "http://proxy.example",
+    "network_ca_bundle": "/tmp/ca.pem",
+    "sampling_temperature": 0.5,
+    "claude_code_mode": "local",
+    "claude_code_desktop_enabled": True,
+    "markitdown_enabled": False,
+    "api_key": "new-key",
+}
+
+
+class TestPageChecksThenSavesThenApplies:
+    @pytest.fixture(autouse=True)
+    def running_server(self, monkeypatch):
+        self.gs = _make_global_settings()
+        self.gs.model.model_dirs = [str(_base_path / "models")]
+        self.pool = MagicMock(
+            apply_max_concurrent_requests=AsyncMock(),
+            apply_embedding_batch_size=AsyncMock(),
+            _scheduler_config=SchedulerConfig(),
+        )
+        self.pool.get_loaded_model_ids.return_value = []
+        self.desktop = MagicMock(return_value=True)
+        self.log_level = MagicMock()
+        self.state = SimpleNamespace(
+            api_key=None,
+            engine_pool=self.pool,
+            process_memory_enforcer=MagicMock(),
+            sampling=GlobalSettings().sampling,
+        )
+        monkeypatch.setattr(omlx.server, "_server_state", self.state)
+        monkeypatch.setattr(admin_routes, "_get_global_settings", lambda: self.gs)
+        monkeypatch.setattr(admin_routes, "_get_engine_pool", lambda: self.pool)
+        monkeypatch.setattr(admin_routes, "_apply_log_level_runtime", self.log_level)
+        monkeypatch.setattr(
+            "omlx.integrations.claude_desktop.configure_omlx_gateway", self.desktop
+        )
+        monkeypatch.setattr(os, "environ", dict(os.environ))
+
+    def _post(self, **fields):
+        request = GlobalSettingsRequest(**fields)
+        return asyncio.run(admin_routes.update_global_settings(request, is_admin=True))
+
+    def _assert_unchanged(self, before, environment):
+        assert self.gs.to_dict() == before
+        assert os.environ == environment
+        assert self.state.api_key is None
+        assert self.state.sampling == GlobalSettings().sampling
+        assert self.pool.mock_calls == []
+        assert self.state.process_memory_enforcer.mock_calls == []
+        self.log_level.assert_not_called()
+        self.desktop.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "refused",
+        [
+            {"web_search_max_results": 11},
+            {"web_search_ddgs_backends": "altavista"},
+            {"tls_enabled": True},
+            {"splash_path": "/missing/splash"},
+            {"model_dirs": ["/dev/null/models"]},
+            {"memory_guard_custom_ceiling_gb": float("inf")},
+            {"host": "0.0.0.0", "api_key": None},
+        ],
+    )
+    def test_a_refused_request_changes_nothing(self, refused):
+        before, environment = self.gs.to_dict(), dict(os.environ)
+
+        with pytest.raises(HTTPException) as error:
+            self._post(**_LIVE_CHANGES | refused)
+
+        assert error.value.status_code == 400
+        self._assert_unchanged(before, environment)
+        assert not _saved(self.gs)
+
+    def test_a_failed_save_changes_nothing(self, monkeypatch):
+        before, environment = self.gs.to_dict(), dict(os.environ)
+        monkeypatch.setattr(os, "fsync", MagicMock(side_effect=OSError("disk full")))
+
+        with pytest.raises(HTTPException, match="disk full") as error:
+            self._post(**_LIVE_CHANGES)
+
+        assert error.value.status_code == 500
+        self._assert_unchanged(before, environment)
+        assert not _saved(self.gs)
+
+    def test_every_change_is_saved_and_applied(self):
+        result = self._post(**_LIVE_CHANGES)
+
+        assert {"cache", "network", "sampling", "api_key", "claude_desktop"} <= set(
+            result["runtime_applied"]
+        )
+        self.gs.model.model_dirs = []
+        loaded = GlobalSettings.load(base_path=_base_path)
+        assert loaded.to_dict() == self.gs.to_dict()
+        assert self.state.api_key == "new-key"
+        assert self.state.sampling.temperature == 0.5
+        assert os.environ["HF_TOKEN"] == "new-token"
+        assert self.state.process_memory_enforcer.memory_guard_tier == "custom"
+        self.pool.apply_max_concurrent_requests.assert_awaited_once_with(3)
+
+    def test_a_failure_after_the_save_names_the_setting(self):
+        self.pool.apply_max_concurrent_requests.side_effect = RuntimeError("stuck")
+
+        with pytest.raises(HTTPException) as error:
+            self._post(**_LIVE_CHANGES)
+
+        assert error.value.status_code == 500
+        assert "could not apply: max_concurrent_requests." in error.value.detail
+        assert _saved(self.gs)["scheduler"]["max_concurrent_requests"] == 3
+        assert self.state.api_key == "new-key"
+        self.pool.apply_embedding_batch_size.assert_awaited_once_with(5)
+
+
+def test_each_request_field_has_an_existing_setting():
+    settings = GlobalSettings()
+    for target in admin_routes._REQUEST_SETTINGS.values():
+        section, field = target.split(".")
+        assert hasattr(getattr(settings, section), field), target
+    assert GlobalSettingsRequest.model_fields.keys() - (
+        admin_routes._REQUEST_SETTINGS.keys()
+    ) == {
+        "api_key",
+        "decode_fairness",
+        "gdn_snapshot_storage",
+        "gdn_ssd_split_enabled",
+        "mcp_config",
+        "model_dir",
+        "model_dirs",
+        "restart_desktop",
+        "server_aliases",
+        "splash_path",
+        "ssd_cache_dir",
+        "tls_cert_file",
+        "tls_key_file",
+        "ui_custom_theme",
+        "ui_dashboard_layout",
+        "web_search_brave_api_key",
+        "web_search_ddgs_backends",
+        "web_search_searxng_url",
+    }
+
+
+def test_page_saves_only_what_the_user_changed(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMLX_API_KEY", "runtime-key")
+    monkeypatch.setenv("OMLX_MAX_CONCURRENT_REQUESTS", "16")
+    monkeypatch.setattr(_server_state, "api_key", None)
+    gs = GlobalSettings.load(base_path=tmp_path)
+
+    def post(**fields):
+        request = GlobalSettingsRequest(max_concurrent_requests=16, **fields)
+        with _patched_global_settings(gs):
+            asyncio.run(admin_routes.update_global_settings(request, is_admin=True))
+
+    post(sampling_top_k=5)
+    assert _saved(gs) == {"version": "1.0", "sampling": {"top_k": 5}}
+
+    post(sampling_top_k=5, api_key="runtime-key")
+    assert _saved(gs)["auth"] == {"api_key": "runtime-key"}
+    assert "scheduler" not in _saved(gs)
 
 
 def test_global_defaults_ignore_overrides_and_do_not_write(tmp_path, monkeypatch):
@@ -1332,7 +1483,7 @@ def test_global_defaults_ignore_overrides_and_do_not_write(tmp_path, monkeypatch
     gs.cache.ssd_cache_max_size = "321GB"
     gs.auth.api_key = "keep-key"
     gs.model.model_dirs = [str(tmp_path / "models")]
-    gs.save()
+    gs.update({"server.port": 9123})
     original = (tmp_path / "settings.json").read_bytes()
     monkeypatch.setenv("OMLX_PORT", "9456")
     app = FastAPI()
@@ -1360,7 +1511,6 @@ def test_cache_settings_roundtrip_preserves_engines(tmp_path, cache_size):
     from omlx.server import _server_state
 
     gs = GlobalSettings(base_path=tmp_path)
-    gs.save = MagicMock()
     gs.cache.ssd_cache_max_size = cache_size
     pool = MagicMock()
     pool._scheduler_config = SchedulerConfig()
@@ -1401,13 +1551,13 @@ def test_cache_settings_roundtrip_preserves_engines(tmp_path, cache_size):
 
 @pytest.mark.parametrize("alias, split", [("ssd", True), ("hot", False)])
 def test_gdn_storage_alias_only_rebuilds_on_policy_change(alias, split):
-    gs = GlobalSettings()
-    gs.save = MagicMock()
+    gs = _make_global_settings()
     gs.cache.gdn_ssd_split_enabled = split
     request = GlobalSettingsRequest(gdn_snapshot_storage=alias)
 
     with (
         _patched_global_settings(gs),
+        patch.object(_server_state, "engine_pool", MagicMock()),
         patch.object(
             admin_routes,
             "_apply_cache_settings_runtime",
@@ -1430,7 +1580,6 @@ def test_unavailable_ssd_cache_dir_stays_off_on_save(tmp_path):
     gs.cache.ssd_cache_dir = str(not_a_dir / "cache")
     gs.cache.ssd_cache_max_size = "1GB"
     gs.ensure_directories()
-    gs.save = MagicMock()
 
     # The dashboard sends the configured dir back. It is not a dir change.
     request = GlobalSettingsRequest(ssd_cache_dir=gs.cache.ssd_cache_dir)
