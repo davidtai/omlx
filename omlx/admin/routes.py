@@ -39,6 +39,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -127,6 +128,7 @@ from ..request import live_decode_rate
 from ..torch_runtime import latest_transformers, torch_runtime
 from ..settings import (
     BURST_DECODE_MODES,
+    SAMPLING_RULES,
     ConcurrentPriority,
     GlobalSettings,
     SubKeyEntry,
@@ -480,8 +482,8 @@ class ModelSettingsRequest(BaseModel):
     temperature: float | None = None
     top_p: float | None = None
     top_k: int | None = None
-    repetition_penalty: float | None = Field(default=None, ge=0)
-    min_p: float | None = Field(default=None, ge=0, le=1)
+    repetition_penalty: float | None = None
+    min_p: float | None = None
     presence_penalty: float | None = None
     force_sampling: bool | None = None
     max_tool_result_tokens: int | None = None
@@ -580,6 +582,20 @@ class ModelSettingsRequest(BaseModel):
     embedding_audio_max_seconds: float | None = Field(default=None, gt=0)
     embedding_query_prompt: str | None = None
     embedding_document_prompt: str | None = None
+
+    @field_validator(
+        "temperature",
+        "top_p",
+        "top_k",
+        "repetition_penalty",
+        "min_p",
+        "presence_penalty",
+    )
+    @classmethod
+    def validate_sampling(cls, value: float | None, info: ValidationInfo):
+        if value is not None and (expected := SAMPLING_RULES[info.field_name](value)):
+            raise ValueError(f"must be {expected}")
+        return value
 
     @field_validator("turboquant_kv_bits")
     @classmethod

@@ -532,7 +532,7 @@
                                     </label>
                                     <label class="block min-w-0" x-show="!modelSettings.is_diffusion_model">
                                         <span class="block text-xs text-neutral-500 mb-1">{{ t('modal.model_settings.repetition_penalty') }}</span>
-                                        <input type="number" x-model.number="modelSettings.repetition_penalty" step="0.05" min="0" placeholder="{{ t('modal.model_settings.placeholder_default') }}"
+                                        <input type="number" x-model.number="modelSettings.repetition_penalty" step="0.05" min="0.05" placeholder="{{ t('modal.model_settings.placeholder_default') }}"
                                                :disabled="modelSettings.vlm_mtp_enabled"
                                                :class="modelSettings.vlm_mtp_enabled ? 'opacity-40 cursor-not-allowed' : ''"
                                                class="{{ ms_field_compact }}">
