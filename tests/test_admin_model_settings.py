@@ -1222,6 +1222,11 @@ def test_output_token_caps_below_one_are_rejected(value):
     [
         ("ModelSettingsRequest", "min_p", 99),
         ("ModelSettingsRequest", "repetition_penalty", -1),
+        ("ModelSettingsRequest", "repetition_penalty", 0),
+        ("ModelSettingsRequest", "temperature", -0.1),
+        ("ModelSettingsRequest", "top_k", -2),
+        ("ModelSettingsRequest", "top_p", float("nan")),
+        ("ModelSettingsRequest", "presence_penalty", float("inf")),
         ("GlobalSettingsRequest", "sampling_repetition_penalty", -1),
     ],
 )

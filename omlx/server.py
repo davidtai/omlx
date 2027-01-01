@@ -51,14 +51,14 @@ import os
 import shutil
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
-from typing import Optional, Union
+from typing import Any, Optional, Union
 from urllib.parse import quote
 
 import anyio
@@ -285,7 +285,7 @@ from .prefill_helper.routes import set_engine_pool_getter as set_prefill_helper_
 from .prefill_progress import get_prefill_tracker
 from .process_memory_enforcer import is_memory_pressure_reason, memory_pressure_reason
 from .server_metrics import get_server_metrics, reset_server_metrics
-from .settings import create_model_dir
+from .settings import SAMPLING_RULES, create_model_dir
 from .utils import gpu_power, macos_say
 from .utils.model_loading import dflash_batched_supported, dflash_draft_for
 from .utils.network import is_loopback_bind
@@ -1896,6 +1896,26 @@ def _reject_lone_surrogates(request: BaseModel) -> None:
         )
 
 
+def _reject_text_parts_without_text(contents: Iterable[Any], field: str) -> None:
+    """Refuse a text part whose text is null, missing or not a string."""
+    for content in contents:
+        for part in content if isinstance(content, list) else [content]:
+            if isinstance(part, BaseModel):
+                part = part.model_dump()
+            if not isinstance(part, dict):
+                continue
+            part_type = part.get("type")
+            if part_type == "tool_result":
+                _reject_text_parts_without_text([part.get("content")], field)
+            elif part_type in ("text", "input_text", "output_text") and not isinstance(
+                part.get("text"), str
+            ):
+                raise InvalidRequestError(
+                    f"A content part of type '{part_type}' needs a string in 'text'.",
+                    field=field,
+                )
+
+
 @dataclass
 class _LLMEngineLease:
     """Release handle for an LLM engine lease taken from EnginePool."""
@@ -2175,6 +2195,27 @@ async def get_decision_engine(model: str, lease: _LLMEngineLease) -> DecisionEng
     return engine
 
 
+@lru_cache(maxsize=256)
+def _warn_unusable_saved_sampling(name: str, value: str, expected: str) -> None:
+    """Log each unusable saved value once, not again for every request."""
+    logger.warning(
+        "Saved model setting ignored: %s must be %s, got %s. Using the default.",
+        name,
+        expected,
+        value,
+    )
+
+
+def _saved_sampling(model_settings: ModelSettings | None, name: str):
+    value = getattr(model_settings, name, None)
+    if value is None:
+        return None
+    if expected := SAMPLING_RULES[name](value):
+        _warn_unusable_saved_sampling(name, repr(value), expected)
+        return None
+    return value
+
+
 def _resolve_baseline_sampling(
     model_settings: ModelSettings | None,
     global_sampling: SamplingDefaults,
@@ -2196,7 +2237,7 @@ def _resolve_baseline_sampling(
         "model" if model_force else ("global" if global_force else "default"),
     )
 
-    temp = getattr(model_settings, "temperature", None)
+    temp = _saved_sampling(model_settings, "temperature")
     if temp is not None:
         _set("temperature", temp, "model")
     elif ocr_defaults and "temperature" in ocr_defaults:
@@ -2204,13 +2245,13 @@ def _resolve_baseline_sampling(
     else:
         _set("temperature", global_sampling.temperature, "global")
 
-    top_p = getattr(model_settings, "top_p", None)
+    top_p = _saved_sampling(model_settings, "top_p")
     if top_p is not None:
         _set("top_p", top_p, "model")
     else:
         _set("top_p", global_sampling.top_p, "global")
 
-    top_k = getattr(model_settings, "top_k", None)
+    top_k = _saved_sampling(model_settings, "top_k")
     if top_k is not None:
         _set("top_k", top_k, "model")
     elif not force and ocr_defaults and "top_k" in ocr_defaults:
@@ -2218,13 +2259,13 @@ def _resolve_baseline_sampling(
     else:
         _set("top_k", global_sampling.top_k, "global")
 
-    min_p = getattr(model_settings, "min_p", None)
+    min_p = _saved_sampling(model_settings, "min_p")
     if min_p is not None:
         _set("min_p", min_p, "model")
     else:
         _set("min_p", 0.0, "default")
 
-    rep_penalty = getattr(model_settings, "repetition_penalty", None)
+    rep_penalty = _saved_sampling(model_settings, "repetition_penalty")
     if rep_penalty is not None:
         _set("repetition_penalty", rep_penalty, "model")
     elif ocr_defaults and "repetition_penalty" in ocr_defaults:
@@ -2232,7 +2273,7 @@ def _resolve_baseline_sampling(
     else:
         _set("repetition_penalty", global_sampling.repetition_penalty, "global")
 
-    presence_penalty = getattr(model_settings, "presence_penalty", None)
+    presence_penalty = _saved_sampling(model_settings, "presence_penalty")
     if presence_penalty is not None:
         _set("presence_penalty", presence_penalty, "model")
     else:
@@ -2462,37 +2503,14 @@ def _parse_logit_bias(request, engine: BaseEngine) -> dict[str, dict[int, float]
     return {"logit_bias": bias}
 
 
-_SAMPLING_NUMBER_RANGES = (
-    ("min_p", 0.0, 1.0),
-    ("xtc_probability", 0.0, 1.0),
-    ("xtc_threshold", 0.0, 0.5),
-    ("repetition_penalty", 0.0, None),
-    ("temperature", None, None),
-    ("top_p", None, None),
-    ("presence_penalty", None, None),
-    ("frequency_penalty", None, None),
-)
-
-
 def _validate_sampling_params(request) -> None:
-    for name, low, high in _SAMPLING_NUMBER_RANGES:
+    for name, rule in SAMPLING_RULES.items():
         if name == "xtc_threshold" and not getattr(request, "xtc_probability", None):
             continue
         value = getattr(request, name, None)
         if value is None:
             continue
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            or (low is not None and value < low)
-            or (high is not None and value > high)
-        ):
-            expected = "a finite number"
-            if low is not None and high is not None:
-                expected = f"a number between {low} and {high}"
-            elif low is not None:
-                expected = f"a number of at least {low}"
+        if expected := rule(value):
             raise InvalidRequestError(
                 f"{name} must be {expected}, but is {value!r}.",
                 field=name,
@@ -5714,6 +5732,7 @@ async def create_chat_completion(
     ```
     """
     _reject_lone_surrogates(request)
+    _reject_text_parts_without_text((m.content for m in request.messages), "messages")
     # Log incoming request summary at debug, message content at trace
     logger.debug(
         f"Chat completion request received: model={request.model}, "
@@ -8931,6 +8950,7 @@ async def create_anthropic_message(
     Streaming is supported with `stream: true`.
     """
     _reject_lone_surrogates(request)
+    _reject_text_parts_without_text((m.content for m in request.messages), "messages")
     logger.debug(
         f"Anthropic Messages request: model={request.model}, "
         f"messages={len(request.messages)}, stream={request.stream}, "
@@ -9228,6 +9248,7 @@ async def count_anthropic_tokens(
     This is compatible with Anthropic's token counting API.
     """
     _reject_lone_surrogates(request)
+    _reject_text_parts_without_text((m.content for m in request.messages), "messages")
     if _server_state.oq_manager and _server_state.oq_manager.is_quantizing:
         raise HTTPException(
             status_code=503,
@@ -9428,6 +9449,9 @@ async def tokenize(
                 "template is always used.",
                 field="chat_template",
             )
+        _reject_text_parts_without_text(
+            (m.content for m in request.messages), "messages"
+        )
         _reject_tokenize_media_parts(request.messages)
     if _server_state.oq_manager and _server_state.oq_manager.is_quantizing:
         raise HTTPException(
@@ -9572,6 +9596,8 @@ async def create_response(
 ):
     """Create a response (OpenAI Responses API)."""
     _reject_lone_surrogates(request)
+    if isinstance(request.input, list):
+        _reject_text_parts_without_text((i.content for i in request.input), "input")
     if _server_state.oq_manager and _server_state.oq_manager.is_quantizing:
         raise HTTPException(
             status_code=503,

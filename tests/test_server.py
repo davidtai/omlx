@@ -3,6 +3,7 @@
 
 import asyncio
 import base64
+import inspect
 import io
 import json
 import threading
@@ -2108,6 +2109,13 @@ def test_responses_request_sampling_params_reach_the_engine(
         ("/v1/chat/completions", "min_p", 99),
         ("/v1/completions", "min_p", 99),
         ("/v1/completions", "repetition_penalty", -1),
+        ("/v1/chat/completions", "repetition_penalty", 0),
+        ("/v1/chat/completions", "temperature", -0.1),
+        ("/v1/chat/completions", "top_k", -2),
+        ("/v1/messages", "temperature", -0.1),
+        ("/v1/messages", "top_k", -2),
+        ("/v1/responses", "top_k", -2),
+        ("/v1/responses", "presence_penalty", 10**400),
         ("/v1/responses", "min_p", 99),
         ("/v1/responses", "xtc_probability", 1.5),
         ("/v1/responses", "presence_penalty", "abc"),
@@ -2143,6 +2151,136 @@ def test_invalid_sampling_value_rejected_before_scheduling(
     assert response.json()["error"]["param"] == field
     engine.chat.assert_not_awaited()
     engine.generate.assert_not_awaited()
+
+
+def test_every_sampling_number_of_a_request_has_a_rule():
+    parameters = inspect.signature(get_sampling_params).parameters
+    numbers = {name.removeprefix("req_") for name in parameters if name[:4] == "req_"}
+    assert srv.SAMPLING_RULES.keys() == numbers - {"max_tokens"}
+
+
+@pytest.mark.parametrize(
+    ("field", "values"),
+    [
+        ("top_k", [-1, 0, 40]),
+        ("temperature", [0, 0.7, 5]),
+        ("repetition_penalty", [0.5, 1, 1.3]),
+    ],
+)
+def test_usable_sampling_values_are_accepted(field, values):
+    for value in values:
+        srv._validate_sampling_params(SimpleNamespace(**{field: value}))
+
+
+def test_unusable_saved_sampling_values_become_the_default(monkeypatch, caplog):
+    state = ServerState()
+    state.sampling = SamplingDefaults(temperature=0.4, top_k=7)
+    monkeypatch.setattr(srv, "_server_state", state)
+    monkeypatch.setattr(srv, "resolve_model_id", lambda name: name)
+    saved = ModelSettings(temperature=-0.25, top_k=-3, repetition_penalty=0, min_p=7)
+    monkeypatch.setattr(srv, "get_model_settings_for_request", lambda name: saved)
+    srv._warn_unusable_saved_sampling.cache_clear()
+
+    for _ in range(2):
+        temperature, _, top_k, repetition_penalty, min_p, *_ = get_sampling_params(
+            None, None
+        )
+        assert (temperature, top_k, repetition_penalty, min_p) == (0.4, 7, 1.0, 0.0)
+
+    warnings = [m for m in caplog.messages if "Saved model setting ignored" in m]
+    assert len(warnings) == 4
+    assert any("temperature" in m and "-0.25" in m for m in warnings)
+
+
+_TEXT_PARTS = [
+    {"type": "text", "text": None},
+    {"type": "text"},
+    {"type": "text", "text": 123},
+    {"type": "input_text", "text": None},
+]
+_PNG = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+
+
+@pytest.mark.parametrize("part", _TEXT_PARTS)
+@pytest.mark.parametrize(
+    ("path", "field", "body"),
+    [
+        (
+            "/v1/chat/completions",
+            "messages",
+            lambda part: {"messages": [{"role": "user", "content": [part]}]},
+        ),
+        (
+            "/v1/chat/completions",
+            "messages",
+            lambda part: {"messages": [{"role": "user", "content": [_PNG, part]}]},
+        ),
+        (
+            "/v1/messages",
+            "messages",
+            lambda part: {
+                "max_tokens": 16,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": "t1",
+                                "content": [part],
+                            }
+                        ],
+                    }
+                ],
+            },
+        ),
+        (
+            "/v1/responses",
+            "input",
+            lambda part: {"input": [{"role": "user", "content": [part]}]},
+        ),
+        (
+            "/v1/messages/count_tokens",
+            "messages",
+            lambda part: {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": "t1",
+                                "content": part,
+                            }
+                        ],
+                    }
+                ],
+            },
+        ),
+        (
+            "/tokenize",
+            "messages",
+            lambda part: {"messages": [{"role": "user", "content": [part]}]},
+        ),
+    ],
+)
+def test_text_part_without_text_is_rejected_before_the_model_loads(
+    monkeypatch, path, field, body, part
+):
+    load = AsyncMock()
+    monkeypatch.setattr(srv, "get_engine_for_model", load)
+    monkeypatch.setitem(
+        srv.app.dependency_overrides, srv.verify_inference_api_key, lambda: True
+    )
+
+    client = TestClient(srv.app, raise_server_exceptions=False)
+    response = client.post(path, json={"model": "test-model", **body(part)})
+
+    assert response.status_code == 400, response.text
+    error = response.json()["error"]
+    assert error["param"] == field
+    assert part["type"] in error["message"]
+    load.assert_not_awaited()
 
 
 def test_xtc_threshold_accepted_when_xtc_is_disabled(monkeypatch, prepared_chat_engine):

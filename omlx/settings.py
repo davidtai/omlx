@@ -1244,16 +1244,20 @@ def _number(
     *,
     whole: bool = False,
     optional: bool = False,
+    above_low: bool = False,
 ) -> _Rule:
     types = (int,) if whole else (int, float)
-    expected = f"a {'whole ' if whole else ''}number from {low} to {high}"
+    start = f"above {low}, up to" if above_low else f"from {low} to"
+    expected = f"a {'whole ' if whole else ''}number {start} {high}"
     if optional:
         expected += " or null"
 
     def check(value: Any) -> str | None:
         if value is None and optional:
             return None
-        return None if type(value) in types and low <= value <= high else expected
+        if type(value) not in types or not low <= value <= high:
+            return expected
+        return expected if above_low and value == low else None
 
     return check
 
@@ -1328,6 +1332,20 @@ def _optional_object(value: Any) -> str | None:
     return None if value is None or isinstance(value, dict) else "an object or null"
 
 
+# The sampling numbers of API requests and of saved model settings.
+SAMPLING_RULES: dict[str, _Rule] = {
+    "temperature": _number(0),
+    "top_p": _number(-_MAX_NUMBER),
+    # vLLM clients send -1 for "off", which 0 also means.
+    "top_k": _number(-1, whole=True),
+    "min_p": _number(0, 1),
+    "repetition_penalty": _number(0, above_low=True),
+    "presence_penalty": _number(-_MAX_NUMBER),
+    "frequency_penalty": _number(-_MAX_NUMBER),
+    "xtc_probability": _number(0, 1),
+    "xtc_threshold": _number(0, 0.5),
+}
+
 # Keys are the names in settings.json. A field that is not here needs only the
 # type of its default.
 _ALLOWED: dict[str, _Rule] = {
@@ -1380,8 +1398,8 @@ _ALLOWED: dict[str, _Rule] = {
     "sampling.max_tokens": _number(1, whole=True),
     "sampling.temperature": _number(0, 2),
     "sampling.top_p": _number(0, 1),
-    "sampling.top_k": _number(0, whole=True),
-    "sampling.repetition_penalty": _number(0),
+    "sampling.top_k": SAMPLING_RULES["top_k"],
+    "sampling.repetition_penalty": SAMPLING_RULES["repetition_penalty"],
     "logging.retention_days": _number(0, whole=True),
     "logging.max_file_mb": _number(0, whole=True),
     "claude_code.mode": _choice(("local", "cloud")),
