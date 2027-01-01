@@ -3700,22 +3700,8 @@ async def _with_json_keepalive(
             logger.warning(f"JSON keepalive prefill rejected: {e}")
             yield json.dumps(_prefill_memory_openai_error_body(e))
             return
-        except RequestAbortedError as e:
-            logger.warning("JSON keepalive request aborted: %s", e)
-            yield json.dumps(_openai_error_body(str(e), 409))
-            return
-        except HTTPException as e:
-            # Headers are already sent; preserve the API error in the body.
-            logger.warning(
-                "JSON keepalive request failed (%d): %s", e.status_code, e.detail
-            )
-            yield json.dumps(
-                _openai_error_body(
-                    e.detail, e.status_code, code=getattr(e, "code", None)
-                )
-            )
-            return
         except Exception as e:
+            # Headers are already sent; keep the body of the route's error format.
             handler = next(
                 app.exception_handlers[cls]
                 for cls in type(e).__mro__

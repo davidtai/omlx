@@ -678,20 +678,28 @@ class TestResolveKeepalive:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "status_code,error_type", [(400, "invalid_request_error"), (500, "server_error")]
+    "path,status_code,error_type,envelope",
+    [
+        ("/v1/chat/completions", 400, "invalid_request_error", {}),
+        ("/v1/chat/completions", 500, "server_error", {}),
+        ("/v1/messages", 400, "invalid_request_error", {"type": "error"}),
+        ("/v1/messages", 500, "api_error", {"type": "error"}),
+    ],
 )
 async def test_json_keepalive_preserves_http_error_after_first_byte(
-    status_code, error_type
+    path, status_code, error_type, envelope
 ):
+    request = Mock(is_disconnected=AsyncMock(return_value=False))
+    request.url.path = path
     result = asyncio.get_running_loop().create_future()
-    stream = _with_json_keepalive(None, result)
+    stream = _with_json_keepalive(request, result)
     assert await anext(stream) == " "
     result.set_exception(
         HTTPException(status_code=status_code, detail="Request failed")
     )
 
     chunks = [chunk async for chunk in stream]
-    assert json.loads("".join(chunks)) == {
+    assert json.loads("".join(chunks)) == envelope | {
         "error": {
             "message": "Request failed",
             "type": error_type,
