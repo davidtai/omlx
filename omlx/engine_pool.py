@@ -21,6 +21,7 @@ import logging
 import time
 import traceback
 from collections import OrderedDict
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -440,7 +441,6 @@ class EngineEntry:
     is_loading: bool = False  # Prevent concurrent loads
     loading_started_at: float | None = None  # Timestamp when current load started
     is_pinned: bool = False  # Never evict if True
-    abort_loading: bool = False  # Set by memory enforcer to abort in-progress load
     in_use: int = 0  # in-flight acquire/use lease count; never evict while > 0
     abort_requested: bool = False  # Set under hard pressure for leased requests
     pending_unload_reason: str | None = None  # Unload as soon as leases/activity drain
@@ -4660,7 +4660,6 @@ class EnginePool:
         load_started_at = entry.loading_started_at
         load_completed = False
         entry_detached = False
-        entry.abort_loading = False
         resident_size = self._entry_resident_size(entry)
         pre_load_memory = max(mx.get_active_memory(), get_phys_footprint())
         try:
@@ -5008,24 +5007,6 @@ class EnginePool:
                     # No loaded model will take the started helper over.
                     prepare_prefill_helper(entry.model_path, None, None, None)
 
-            # Check if memory enforcer requested abort during loading
-            if entry.abort_loading:
-                logger.warning(f"Model load aborted by memory enforcer: {model_id}")
-                try:
-                    await engine.stop()
-                except Exception as e:
-                    logger.warning(f"Error stopping aborted engine for {model_id}: {e}")
-                gc.collect()
-                loop = asyncio.get_running_loop()
-                await loop.run_in_executor(
-                    get_mlx_executor(),
-                    lambda: (mx.synchronize(), mx.clear_cache()),
-                )
-                raise ModelLoadingError(
-                    model_id,
-                    f"Model '{model_id}' load aborted: process memory limit exceeded",
-                )
-
             self._validate_llm_engine_ready(model_id, engine)
             if isinstance(engine, SplashEngine) and engine.reserved_bytes() > 0:
                 # Splash may grow into the whole budget it planned, so the
@@ -5263,11 +5244,7 @@ class EnginePool:
             # inflated and the memory-ceiling admission check rejects all
             # subsequent loads until a server restart.
             self._schedule_failed_load_reclaim(model_id, pre_load_memory)
-            if (
-                not entry.abort_loading
-                and not entry_detached
-                and is_metal_out_of_memory(exc)
-            ):
+            if not entry_detached and is_metal_out_of_memory(exc):
                 # Depends on what else is resident, so do not cache it: a retry
                 # after memory is freed can succeed with the same files.
                 logger.exception(
@@ -5282,7 +5259,7 @@ class EnginePool:
                         "another model) and retry."
                     ),
                 ) from exc
-            if not entry.abort_loading and not entry_detached:
+            if not entry_detached:
                 message = self._mark_load_failure(entry, exc, profile)
                 logger.exception(
                     "Model load failed for '%s'; caching failure until next discovery refresh",
@@ -5315,7 +5292,6 @@ class EnginePool:
                     )
             entry.is_loading = False
             entry.loading_started_at = None
-            entry.abort_loading = False
             if not load_completed:
                 entry.runtime_estimated_size = None
                 entry.runtime_settle_size = None
@@ -5456,6 +5432,27 @@ class EnginePool:
             "profile": deployment.execution.profile,
         }
 
+    @asynccontextmanager
+    async def lock_unless_busy(self) -> AsyncIterator[bool]:
+        """Take the pool lock, or yield False if it is still held after 50 ms.
+
+        A model load holds the lock until it ends, and the memory enforcer must
+        not wait for that. ``self._lock.locked()`` cannot replace the time limit:
+        it reads False while the lock passes to a load that is next in line.
+        """
+        try:
+            async with asyncio.timeout(0.05):
+                await self._lock.acquire()
+        except TimeoutError:
+            locked = False
+        else:
+            locked = True
+        try:
+            yield locked
+        finally:
+            if locked:
+                self._lock.release()
+
     async def check_ttl_expirations(
         self,
         settings_manager: ModelSettingsManager,
@@ -5466,6 +5463,7 @@ class EnginePool:
         Pinned models are skipped (TTL is ignored for pinned models).
         Models with active requests are skipped and their last_access is refreshed.
         Suppressed during benchmark runs via _suppress_ttl flag.
+        While a model loads, nothing is unloaded; the next check catches up.
 
         Args:
             settings_manager: The settings manager to read TTL values from.
@@ -5480,7 +5478,9 @@ class EnginePool:
         now = time.time()
         expired: list[str] = []
 
-        async with self._lock:
+        async with self.lock_unless_busy() as locked:
+            if not locked:
+                return []
             # _unload_engine awaits, and cluster registration mutates _entries
             # without this lock.
             for model_id, entry in list(self._entries.items()):

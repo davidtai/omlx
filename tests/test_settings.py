@@ -3660,6 +3660,8 @@ _NUMBERS = [
     ("sampling.max_context_window", 0),
     ("sampling.max_context_window_policy", "8192"),
     ("sampling.temperature", 5),
+    ("sampling.top_k", -2),
+    ("sampling.repetition_penalty", 0),
     ("sampling.repetition_penalty", float("inf")),
     ("logging.retention_days", -1),
     ("integrations.splash_max_memory_gb", float("inf")),

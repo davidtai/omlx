@@ -5561,18 +5561,18 @@ async def test_tool_generation_error_code_survives_json_keepalive(delayed):
     error = _ToolCallGenerationError(
         {"code": "incomplete_tool_call", "message": "Incomplete tool call"}
     )
+    request = SimpleNamespace(
+        url=SimpleNamespace(path="/v1/chat/completions"), method="POST"
+    )
     if delayed:
 
         async def fail():
             raise error
 
         task = asyncio.create_task(fail())
-        body = "".join([part async for part in _with_json_keepalive(None, task)])
+        body = "".join([part async for part in _with_json_keepalive(request, task)])
         response = json.loads(body)
     else:
-        request = SimpleNamespace(
-            url=SimpleNamespace(path="/v1/chat/completions"), method="POST"
-        )
         result = await http_exception_handler(request, error)
         assert result.status_code == 500
         response = json.loads(result.body)

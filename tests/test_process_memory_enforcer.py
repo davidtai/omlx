@@ -5,6 +5,7 @@ import asyncio
 import base64
 import io
 from contextlib import suppress
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -19,6 +20,7 @@ from omlx.decode_activity import get_decode_activity
 from omlx.engine.embedding import EmbeddingEngine
 from omlx.engine.tts import TTSEngine
 from omlx.engine_core import EngineCore
+from omlx.engine_pool import EnginePool
 from omlx.process_memory_enforcer import ProcessMemoryEnforcer, tier_reserve_bytes
 from omlx.scheduler import SchedulerConfig
 
@@ -128,7 +130,6 @@ def _make_entry(model_id, engine=None, is_loading=False, is_pinned=False):
     entry.engine = engine
     entry.is_loading = is_loading
     entry.is_pinned = is_pinned
-    entry.abort_loading = False
     entry.in_use = 0
     entry.last_access = 0.0
     entry.pending_unload_reason = None
@@ -205,6 +206,7 @@ def mock_engine_pool():
     """Create a mock EnginePool with required methods."""
     pool = MagicMock()
     pool._lock = asyncio.Lock()
+    pool.lock_unless_busy = partial(EnginePool.lock_unless_busy, pool)
     pool._find_lru_victim = MagicMock(return_value="model-a")
     pool._unload_engine = AsyncMock()
     pool._entries = {}
@@ -482,68 +484,6 @@ class TestCheckAndEnforce:
             )
             await enforcer._check_and_enforce()
         assert enforcer._engine_pool._unload_engine.call_count == 2
-
-    @pytest.mark.asyncio
-    async def test_aborts_loading_model_when_no_lru_victim(self, enforcer):
-        """Aborts a loading model when no LRU victim is available."""
-        enforcer._engine_pool._find_lru_victim.return_value = None
-        loading_entry = _make_entry("loading-model", engine=None, is_loading=True)
-        enforcer._engine_pool._entries = {"loading-model": loading_entry}
-
-        with patch("omlx.process_memory_enforcer.mx") as mock_mx:
-            mock_mx.get_active_memory.side_effect = _cycling(
-                [
-                    15 * 1024**3,  # Initial check
-                    15 * 1024**3,  # Re-check in loop
-                ]
-            )
-            await enforcer._check_and_enforce()
-
-        assert loading_entry.abort_loading is True
-        enforcer._engine_pool._unload_engine.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_evicts_lru_before_aborting_loading(self, enforcer):
-        """Evicts LRU models first, then aborts loading model."""
-        # Need 2 loaded non-pinned so model-a gets evicted (not abort path)
-        engine_a = MagicMock()
-        engine_a.abort_all_requests = AsyncMock(return_value=0)
-        engine_b = MagicMock()
-        engine_b.abort_all_requests = AsyncMock(return_value=0)
-        entry_a = _make_entry("model-a", engine=engine_a)
-        entry_b = _make_entry("model-b", engine=engine_b)
-        loading_entry = _make_entry("loading-model", engine=None, is_loading=True)
-        enforcer._engine_pool._entries = {
-            "model-a": entry_a,
-            "model-b": entry_b,
-            "loading-model": loading_entry,
-        }
-
-        async def fake_unload(model_id):
-            enforcer._engine_pool._entries[model_id].engine = None
-
-        enforcer._engine_pool._unload_engine.side_effect = fake_unload
-
-        # First call returns victim, second call returns None
-        enforcer._engine_pool._find_lru_victim.side_effect = [
-            "model-a",
-            None,
-        ]
-
-        with patch("omlx.process_memory_enforcer.mx") as mock_mx:
-            mock_mx.get_active_memory.side_effect = _cycling(
-                [
-                    20 * 1024**3,  # Initial check
-                    20 * 1024**3,  # Re-check (still over)
-                    15 * 1024**3,  # After eviction (still over)
-                ]
-            )
-            await enforcer._check_and_enforce()
-
-        # LRU victim evicted first
-        enforcer._engine_pool._unload_engine.assert_called_once_with("model-a")
-        # Then loading model abort requested
-        assert loading_entry.abort_loading is True
 
     @pytest.mark.asyncio
     async def test_no_models_loaded_or_loading(self, enforcer):
@@ -2563,6 +2503,7 @@ class TestTwoWatermarkPressureLevels:
     def pool(self):
         p = MagicMock()
         p._lock = asyncio.Lock()
+        p.lock_unless_busy = partial(EnginePool.lock_unless_busy, p)
         p._find_lru_victim = MagicMock(return_value=None)
         p._unload_engine = AsyncMock()
         p._find_pending_unload_ready_locked = MagicMock(return_value=None)
@@ -2861,8 +2802,7 @@ class TestTwoWatermarkPressureLevels:
             gpf.return_value = 99 * 1024**3
             await enforcer_2wm._check_and_enforce()
 
-        # No in-progress loads to abort, all pinned → enforcer just logs warning,
-        # doesn't crash.
+        # All pinned → enforcer just logs warning, doesn't crash.
         assert enforcer_2wm._pressure_level == "hard"
         engine.abort_all_requests.assert_not_awaited()
 
@@ -2922,36 +2862,23 @@ class TestTwoWatermarkPressureLevels:
         assert entry.engine is engine
 
     @pytest.mark.asyncio
-    async def test_soft_does_not_abort_loading(self, enforcer_2wm, pool):
-        loading_entry = _make_entry("loading", engine=None, is_loading=True)
-        pool._entries = {"loading": loading_entry}
-        pool._find_lru_victim.return_value = None
+    async def test_polls_during_a_load_do_not_count_toward_an_emergency(
+        self, enforcer_2wm, pool
+    ):
+        engine = MagicMock()
+        engine.abort_all_requests = AsyncMock(return_value=2)
+        pool._entries = {"pinned": _make_entry("pinned", engine, is_pinned=True)}
+        enforcer_2wm._current_usage_bytes = lambda: 101 * 1024**3
+        enforcer_2wm._pool_bytes = lambda: 0
 
-        with (
-            patch("omlx.process_memory_enforcer.mx") as mock_mx,
-            patch("omlx.process_memory_enforcer.get_phys_footprint") as gpf,
-        ):
-            mock_mx.get_active_memory.return_value = 50 * 1024**3
-            gpf.return_value = 88 * 1024**3  # soft
-            await enforcer_2wm._check_and_enforce()
+        async with pool._lock:  # a load holds it until it ends
+            for _ in range(3):
+                await enforcer_2wm._check_and_enforce()
+        await enforcer_2wm._check_and_enforce()
+        engine.abort_all_requests.assert_not_awaited()
 
-        assert loading_entry.abort_loading is False  # soft must not abort load
-
-    @pytest.mark.asyncio
-    async def test_hard_aborts_loading(self, enforcer_2wm, pool):
-        loading_entry = _make_entry("loading", engine=None, is_loading=True)
-        pool._entries = {"loading": loading_entry}
-        pool._find_lru_victim.return_value = None
-
-        with (
-            patch("omlx.process_memory_enforcer.mx") as mock_mx,
-            patch("omlx.process_memory_enforcer.get_phys_footprint") as gpf,
-        ):
-            mock_mx.get_active_memory.return_value = 60 * 1024**3
-            gpf.return_value = 99 * 1024**3  # hard
-            await enforcer_2wm._check_and_enforce()
-
-        assert loading_entry.abort_loading is True
+        await enforcer_2wm._check_and_enforce()
+        engine.abort_all_requests.assert_awaited_once()
 
     def test_get_status_uses_max_active_and_phys(self, enforcer_2wm):
         """get_status must report the same value enforcer compares against,
