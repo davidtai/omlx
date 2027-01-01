@@ -450,9 +450,8 @@ class ProcessMemoryEnforcer:
                 soft action. None, or the legacy 0.85 default, uses the tier
                 default instead.
             hard_threshold: Optional fraction of ceiling that triggers hard
-                action (LRU/non-pinned aborts, loading aborts, and idle
-                reclaim). None, or the legacy 0.95 default, uses the tier
-                default instead.
+                action (LRU/non-pinned aborts and idle reclaim). None, or the
+                legacy 0.95 default, uses the tier default instead.
             prefill_safe_zone_ratio: Fraction of hard cap below which prefill
                 runs at full chunk size; above triggers adaptive shrink.
             prefill_min_chunk_tokens: Floor for adaptive shrink.
@@ -489,6 +488,8 @@ class ProcessMemoryEnforcer:
         # admission control. Updated on every poll iteration.
         self._pressure_level: str = "ok"
         self._over_ceiling_polls: int = 0
+        # (model id, highest usage, ceiling at that time) of the running load.
+        self._load_peak: tuple[str, int, int] | None = None
         # Consecutive hard-pressure polls we have deferred destructive
         # enforcement while a fat Metal buffer pool drains at the next
         # prefill chunk / step boundary. See the grace check in
@@ -1765,6 +1766,30 @@ class ProcessMemoryEnforcer:
             ),
         )
 
+    def _track_load_peak(self, current: int, ceiling: int) -> None:
+        """Log the highest usage seen during a model load, once it has ended."""
+        loading = next(
+            (
+                model_id
+                for model_id, entry in self._engine_pool._entries.items()
+                if getattr(entry, "is_loading", False)
+            ),
+            None,
+        )
+        if self._load_peak is not None and self._load_peak[0] != loading:
+            model_id, peak, limit = self._load_peak
+            logger.info(
+                "Highest memory use seen while loading '%s': %s (ceiling=%s)",
+                model_id,
+                _format_gb(peak),
+                _format_gb(limit),
+            )
+            self._load_peak = None
+        if loading is not None and (
+            self._load_peak is None or current > self._load_peak[1]
+        ):
+            self._load_peak = (loading, current, ceiling)
+
     async def _check_and_enforce(self) -> None:
         """Check current memory and enforce 2-watermark policy.
 
@@ -1777,9 +1802,12 @@ class ProcessMemoryEnforcer:
         - soft (soft <= current < hard): LRU non-pinned eviction + signal
           schedulers to pause new admissions (in-flight requests proceed).
         - hard (current >= hard): LRU evict, abort a sole non-pinned
-          victim's in-flight requests, abort in-progress model loads, and
-          request idle reclaim when no victim exists. Pinned active requests
-          are only aborted under emergency pressure beyond the real ceiling.
+          victim's in-flight requests, and request idle reclaim when no
+          victim exists. Pinned active requests are only aborted under
+          emergency pressure beyond the real ceiling.
+
+        While a model loads, the pool lock is held: eviction and aborts wait
+        for a later tick, everything else runs.
         """
         # Always propagate so the scheduler sees the latest ceiling /
         # admission_paused, even when usage stays below the soft mark.
@@ -1796,6 +1824,7 @@ class ProcessMemoryEnforcer:
             return
 
         current = self._current_usage_bytes()
+        self._track_load_peak(current, ceiling)
         soft = int(ceiling * self._soft_threshold)
         hard = int(ceiling * self._hard_threshold)
         # Reclaim decoded CPU images before pausing admission or evicting
@@ -1912,9 +1941,14 @@ class ProcessMemoryEnforcer:
         # at the boundary.
         target = soft
 
-        async with self._engine_pool._lock:
-            self._engine_pool._drop_engram_codes()
-            while self._current_usage_bytes() > target:
+        async with self._engine_pool.lock_unless_busy() as locked:
+            if locked:
+                self._engine_pool._drop_engram_codes()
+            else:
+                # A poll that cannot act does not count toward an emergency:
+                # busy models keep their poll of grace after a load.
+                self._over_ceiling_polls = 0
+            while locked and self._current_usage_bytes() > target:
                 pending = self._engine_pool._find_pending_unload_ready_locked()
                 if pending is not None:
                     await self._engine_pool._unload_pending_if_idle_locked(pending)
@@ -1998,65 +2032,53 @@ class ProcessMemoryEnforcer:
                         )
                         break
 
-                    # Hard only: abort any in-progress model loads.
-                    aborted_any = False
-                    for entry in self._engine_pool._entries.values():
-                        if entry.is_loading and not entry.abort_loading:
-                            logger.warning(
-                                f"Aborting in-progress load of "
-                                f"'{entry.model_id}' (hard memory pressure)"
-                            )
-                            entry.abort_loading = True
-                            aborted_any = True
-                    if not aborted_any:
-                        has_loaded = any(
-                            e.engine is not None
-                            for e in self._engine_pool._entries.values()
-                        )
-                        if has_loaded:
-                            if emergency:
-                                emergency_current = self._current_usage_bytes()
-                            else:
-                                emergency_current = 0
-                            if emergency and emergency_current >= emergency_limit:
-                                aborted = await (
-                                    self._abort_loaded_requests_for_memory_emergency()
-                                )
-                                if aborted > 0:
-                                    logger.warning(
-                                        "Emergency memory pressure: aborted "
-                                        "%d in-flight request(s) "
-                                        "(current=%s, ceiling=%s); models "
-                                        "kept loaded.",
-                                        aborted,
-                                        _format_gb(emergency_current),
-                                        _format_gb(ceiling),
-                                    )
-                                    break
-
-                            # Nothing to evict (all pinned) and no load to
-                            # abort — but the resident footprint may still hold
-                            # reclaimable Metal transients from a finished turn.
-                            # Ask each loaded scheduler to trim them between
-                            # turns. This only sets a flag; the actual reclaim
-                            # runs on the inference thread when it is idle, so
-                            # we never touch Metal from the enforcer thread.
-                            requested = 0
-                            for entry in self._engine_pool._entries.values():
-                                sched = self._resolve_scheduler(entry)
-                                if sched is not None and hasattr(
-                                    sched, "request_idle_reclaim"
-                                ):
-                                    sched.request_idle_reclaim()
-                                    requested += 1
-                            logger.warning(
-                                "Hard memory pressure, no evictable models "
-                                "and no loads in progress: requested "
-                                "idle reclaim on %d scheduler(s).",
-                                requested,
-                            )
+                    has_loaded = any(
+                        e.engine is not None
+                        for e in self._engine_pool._entries.values()
+                    )
+                    if has_loaded:
+                        if emergency:
+                            emergency_current = self._current_usage_bytes()
                         else:
-                            logger.warning("Hard memory pressure but no models loaded.")
+                            emergency_current = 0
+                        if emergency and emergency_current >= emergency_limit:
+                            aborted = await (
+                                self._abort_loaded_requests_for_memory_emergency()
+                            )
+                            if aborted > 0:
+                                logger.warning(
+                                    "Emergency memory pressure: aborted "
+                                    "%d in-flight request(s) "
+                                    "(current=%s, ceiling=%s); models "
+                                    "kept loaded.",
+                                    aborted,
+                                    _format_gb(emergency_current),
+                                    _format_gb(ceiling),
+                                )
+                                break
+
+                        # Nothing to evict (all pinned) — but the resident
+                        # footprint may still hold reclaimable Metal transients
+                        # from a finished turn. Ask each loaded scheduler to
+                        # trim them between turns. This only sets a flag; the
+                        # actual reclaim runs on the inference thread when it
+                        # is idle, so we never touch Metal from the enforcer
+                        # thread.
+                        requested = 0
+                        for entry in self._engine_pool._entries.values():
+                            sched = self._resolve_scheduler(entry)
+                            if sched is not None and hasattr(
+                                sched, "request_idle_reclaim"
+                            ):
+                                sched.request_idle_reclaim()
+                                requested += 1
+                        logger.warning(
+                            "Hard memory pressure, no evictable models: "
+                            "requested idle reclaim on %d scheduler(s).",
+                            requested,
+                        )
+                    else:
+                        logger.warning("Hard memory pressure but no models loaded.")
                 # soft + all pinned: nothing to do beyond admission pause.
                 break
 
