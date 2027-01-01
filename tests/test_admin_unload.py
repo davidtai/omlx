@@ -198,14 +198,20 @@ def test_unload_abort_of_scheduled_request_returns_409():
 
 
 @pytest.mark.asyncio
-async def test_unload_abort_after_json_keepalive_started_keeps_409_body():
+@pytest.mark.parametrize(
+    ("path", "envelope"),
+    [("/v1/chat/completions", {}), ("/v1/messages", {"type": "error"})],
+)
+async def test_unload_abort_after_json_keepalive_started_keeps_409_body(path, envelope):
+    request = MagicMock(is_disconnected=AsyncMock(return_value=False))
+    request.url.path = path
     result = asyncio.get_running_loop().create_future()
-    stream = server._with_json_keepalive(None, result)
+    stream = server._with_json_keepalive(request, result)
     assert await anext(stream) == " "
     result.set_exception(_unload_abort_error())
 
     chunks = [chunk async for chunk in stream]
-    assert json.loads("".join(chunks)) == {
+    assert json.loads("".join(chunks)) == envelope | {
         "error": {
             "message": UNLOAD_ABORT_MESSAGE,
             "type": "invalid_request_error",
