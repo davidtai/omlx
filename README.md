@@ -53,7 +53,7 @@ brew install quicksilver-ai/tap/qpk
 # curl -fsSL https://raw.githubusercontent.com/quicksilver-ai/quicksilver/main/scripts/install-qpk.sh | sh
 
 # 2. Install 0MLX (provisions hash-pinned Python dependencies + prebuilt Quicksilver MLX wheel;
-#    resolves the signed `omlx-v0.8.10` Quickpack release)
+#    `^0.8.10` resolves the newest signed 0.8.x Quickpack release, `omlx-v0.8.11`)
 qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.10
 
 # 3. Serve any supported model directory on Quicksilver (libquicksilver.dylib)
