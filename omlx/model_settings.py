@@ -503,7 +503,8 @@ def _put_model_settings(records: dict, old: dict, new: dict) -> None:
         }
     _put_entries(records, old, saved)
     # Once a record that failed to load is repaired, it must not take back the
-    # default or an alias that another model got in the meantime.
+    # default or an alias that another model got in the meantime. An alias goes to
+    # the first model that has it, so these records move to the end.
     has_default = any(settings.is_default for settings in new.values())
     for model_id in [name for name in records if name not in new]:
         record = records.pop(model_id)
