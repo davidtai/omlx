@@ -117,8 +117,8 @@ def test_runtime_requirements_pins_quicksilver_mlx_wheels_and_forbids_mlx_metal(
     seen_abis: set[str] = set()
     for entry in mlx_entries:
         assert not entry.startswith("mlx=="), f"stock PyPI mlx== pin is forbidden: {entry}"
-        assert "https://github.com/quicksilver-ai/quicksilver/releases/download/mlx-v0.33.0-qs.1/" in entry
-        assert "%2Bquicksilver.1-" in entry
+        assert "https://github.com/quicksilver-ai/quicksilver/releases/download/mlx-v0.33.0-qs.2/" in entry
+        assert "%2Bquicksilver.2-" in entry
         assert _SHA256_RE.findall(entry), f"missing SHA-256 hash on {entry}"
         m = re.search(r'python_version\s*==\s*"(3\.1[123])"', entry)
         assert m is not None, f"missing python_version marker on {entry}"
