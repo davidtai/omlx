@@ -25,7 +25,7 @@ Measured comparisons on **Apple M5 Ultra (512 GB unified memory, macOS 27.2)** c
 brew install quicksilver-ai/tap/qpk
 
 # 2. Install 0MLX (provisions hash-pinned Python dependencies + prebuilt Quicksilver MLX wheel)
-qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.10
+qpk add -g github:quicksilver-ai/omlx//packages/omlx@^0.8.11
 
 # 3. Serve any supported model directory on Quicksilver (libquicksilver.dylib)
 0mlx serve --model-dir ~/models
