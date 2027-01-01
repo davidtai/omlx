@@ -1896,19 +1896,26 @@ def _reject_lone_surrogates(request: BaseModel) -> None:
         )
 
 
-def _reject_text_parts_without_text(contents: Iterable[Any], field: str) -> None:
-    """Refuse a text part whose text is null, missing or not a string."""
+def _reject_text_parts_without_text(
+    contents: Iterable[Any], field: str, *, allow_empty: bool = False
+) -> None:
+    """Refuse a text part whose text is null, missing or not a string.
+
+    ``allow_empty`` accepts null and missing text.
+    """
     for content in contents:
         for part in content if isinstance(content, list) else [content]:
             if isinstance(part, BaseModel):
                 part = part.model_dump()
             if not isinstance(part, dict):
                 continue
-            part_type = part.get("type")
+            part_type, text = part.get("type"), part.get("text")
             if part_type == "tool_result":
                 _reject_text_parts_without_text([part.get("content")], field)
-            elif part_type in ("text", "input_text", "output_text") and not isinstance(
-                part.get("text"), str
+            elif (
+                part_type in ("text", "input_text", "output_text")
+                and not isinstance(text, str)
+                and not (allow_empty and text is None)
             ):
                 raise InvalidRequestError(
                     f"A content part of type '{part_type}' needs a string in 'text'.",
@@ -9598,6 +9605,10 @@ async def create_response(
     _reject_lone_surrogates(request)
     if isinstance(request.input, list):
         _reject_text_parts_without_text((i.content for i in request.input), "input")
+        # Tool outputs without text already count as empty.
+        _reject_text_parts_without_text(
+            (i.output for i in request.input), "input", allow_empty=True
+        )
     if _server_state.oq_manager and _server_state.oq_manager.is_quantizing:
         raise HTTPException(
             status_code=503,

@@ -2283,6 +2283,46 @@ def test_text_part_without_text_is_rejected_before_the_model_loads(
     load.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("part", "status"),
+    [
+        ({"type": "output_text", "text": 123}, 400),
+        ({"type": "output_text", "text": None}, 200),
+        ({"type": "output_text"}, 200),
+    ],
+)
+def test_responses_tool_output_text_is_checked(
+    monkeypatch, prepared_chat_engine, part, status
+):
+    engine = prepared_chat_engine
+    engine.preflight_chat = AsyncMock()
+    engine.chat = AsyncMock(return_value=GenerationOutput(text="Hi"))
+    state = ServerState()
+    state.engine_pool = _mock_pool()
+    monkeypatch.setattr(srv, "_server_state", state)
+    monkeypatch.setattr(srv, "get_engine_for_model", AsyncMock(return_value=engine))
+    monkeypatch.setattr(srv, "resolve_model_id", lambda name: name)
+    monkeypatch.setattr(srv, "get_model_settings_for_request", lambda name: None)
+    monkeypatch.setattr(srv, "validate_context_window", MagicMock())
+    monkeypatch.setitem(
+        srv.app.dependency_overrides, srv.verify_inference_api_key, lambda: True
+    )
+    items = [
+        {"role": "user", "content": "Look it up"},
+        {"type": "function_call", "call_id": "c1", "name": "find", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c1", "output": [part]},
+    ]
+
+    client = TestClient(srv.app, raise_server_exceptions=False)
+    response = client.post(
+        "/v1/responses", json={"model": "test-model", "input": items, "store": False}
+    )
+
+    assert response.status_code == status, response.text
+    if status == 400:
+        assert response.json()["error"]["param"] == "input"
+
+
 def test_xtc_threshold_accepted_when_xtc_is_disabled(monkeypatch, prepared_chat_engine):
     engine = prepared_chat_engine
     engine.preflight_chat = AsyncMock()
