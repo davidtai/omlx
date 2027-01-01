@@ -119,7 +119,7 @@ from .api.embedding_utils import (
 from .api.grammar import (
     JSON_CONTAINER_SCHEMA,
     compile_mistral5_grammar,
-    compile_qwen4_grammar,
+    compile_prefilled_think_grammar,
     with_search_patterns,
     with_tool_call_alternative,
 )
@@ -242,6 +242,7 @@ from .engine.distributed import DistributedInferenceError
 from .engine.vlm import MINIMAX_M3_MODEL_TYPES, _apply_qwen4_moe_reasoning_mode
 from .engine.embedding import EmbeddingEngine
 from .engine.reranker import RerankerEngine
+from .engine.splash import SplashEngine
 from .engine.decision import DecisionEngine
 from .engine_pool import (
     CLAUDE_DESKTOP_TIER_FAMILY,
@@ -2876,6 +2877,10 @@ def _prepare_chat_prompt_for_request(
             messages, tools, chat_template_kwargs, is_partial
         )
         return len(prepared[1]) + getattr(prepared, "image_tokens", 0), prepared
+    if type(engine) is SplashEngine and not is_partial:
+        prepared = engine.prepare_chat_prompt(messages, tools, chat_template_kwargs)
+        if prepared is not None:
+            return len(prepared[1]), prepared
     return (
         engine.count_chat_tokens(
             messages,
@@ -2888,11 +2893,7 @@ def _prepare_chat_prompt_for_request(
 
 
 async def _prepare_prompt_off_loop(engine: BaseEngine, prepare, *args, **kwargs):
-    """Call ``prepare(engine, ...)`` in a worker thread for batched engines.
-
-    Encoding a long prompt on the event loop stalls every other stream.
-    """
-    if type(engine) in (BatchedEngine, VLMBatchedEngine):
+    if type(engine) in (BatchedEngine, VLMBatchedEngine, SplashEngine):
         return await asyncio.to_thread(prepare, engine, *args, **kwargs)
     return prepare(engine, *args, **kwargs)
 
@@ -2920,6 +2921,16 @@ def validate_context_window(
                 f"{max_ctx} maximum context length"
             ),
         )
+
+
+async def _refresh_models_after_download() -> None:
+    if _server_state.engine_pool and _server_state.settings_manager:
+        pool = _server_state.engine_pool
+        pinned = _server_state.settings_manager.get_pinned_model_ids()
+        pool.discover_models(pinned_models=pinned)
+        pool.apply_settings_overrides(_server_state.settings_manager)
+        _server_state.select_default_model()
+        logger.info("Model pool refreshed after download completion")
 
 
 def init_server(
@@ -3185,16 +3196,6 @@ def init_server(
         if global_settings is not None
         else resolve_default_base_path()
     )
-
-    async def _refresh_models_after_download():
-        if _server_state.engine_pool and _server_state.settings_manager:
-            pinned = _server_state.settings_manager.get_pinned_model_ids()
-            _server_state.engine_pool.discover_models(pinned_models=pinned)
-            _server_state.engine_pool.apply_settings_overrides(
-                _server_state.settings_manager
-            )
-            _server_state.select_default_model()
-            logger.info("Model pool refreshed after download completion")
 
     # Shared by both hubs, so one folder never has two downloads.
     download_writers: dict = {}
@@ -5852,6 +5853,14 @@ async def create_chat_completion(
             )
             if json_instruction:
                 messages = _inject_json_instruction(messages, json_instruction)
+            elif "response_format" not in merged_ct_kwargs:
+                template_rf = _template_response_format(
+                    engine,
+                    structured_outputs=structured_outputs,
+                    response_format=response_format,
+                )
+                if template_rf is not None:
+                    merged_ct_kwargs["response_format"] = template_rf
 
         # Resolve template defaults before preparing the prompt for reuse.
         _apply_preserve_thinking_default(resolved_model, merged_ct_kwargs)
@@ -6464,6 +6473,23 @@ def _json_instruction_for_request(
     return build_json_system_prompt(response_format, tools_available=bool(tools))
 
 
+def _template_response_format(
+    engine: BaseEngine,
+    *,
+    structured_outputs=None,
+    response_format=None,
+) -> dict | None:
+    if getattr(engine, "model_type", None) not in MUSE_GLIMMER_MODEL_TYPES:
+        return None
+    fmt = _build_format_element(structured_outputs, response_format)
+    if fmt is None or fmt.get("type") != "json_schema":
+        return None
+    schema = fmt.get("json_schema")
+    if not isinstance(schema, dict) or not schema:
+        return None
+    return {"type": "json_schema", "json_schema": {"schema": schema}}
+
+
 def _patch_output_format(tag_dict: dict, user_grammar: dict) -> bool:
     """Replace the output ``any_text`` slot in a builtin structural tag.
 
@@ -6564,7 +6590,7 @@ def _grammar_reasoning_parser(engine, reasoning_parser: str | None) -> str | Non
         return "inkling2"
     if reasoning_parser is None and engine.model_type == "qwen4_moe":
         return "qwen4"
-    if reasoning_parser is None and engine.model_type == "qwen4_exp":
+    if reasoning_parser is None and engine.model_type in ("qwen4_exp", "agnes_pro"):
         return "qwen_3_5"
     if reasoning_parser is None and engine.model_type == "mistral_large5":
         return "mistral_large5"
@@ -6587,6 +6613,7 @@ _TEMPLATE_GRAMMAR_PARSERS = {
         ("minimax_m3", "minimax_m3 minimax_m3_vl"),
         ("kimi", "kimi_k25"),
         ("gemma_4", "gemma4 gemma4_text gemma4_unified"),
+        ("hy_v4", "hy_v4_vl hy_v4_flash"),
     )
     for model_type in model_types.split()
 }
@@ -6647,7 +6674,7 @@ def _compile_with_structural_tag(
     if reasoning_parser == "qwen4":
         template_kwargs = dict(ct_kwargs)
         _apply_qwen4_moe_reasoning_mode("qwen4_moe", template_kwargs)
-        return compile_qwen4_grammar(
+        return compile_prefilled_think_grammar(
             compiler,
             fmt,
             thinking=(
@@ -6655,6 +6682,15 @@ def _compile_with_structural_tag(
                 and template_kwargs.get("reasoning_effort") != "off"
             ),
             max_whitespace_cnt=_JSON_SCHEMA_MAX_WHITESPACE_CNT,
+        )
+    if reasoning_parser == "hy_v4":
+        return compile_prefilled_think_grammar(
+            compiler,
+            fmt,
+            thinking=True,
+            max_whitespace_cnt=_JSON_SCHEMA_MAX_WHITESPACE_CNT,
+            open_tag="<think:opensource>",
+            close_tag="</think:opensource>",
         )
     if reasoning_parser == "inkling2":
         return compile_answer_grammar(
@@ -9793,6 +9829,13 @@ async def create_response(
                     )
                     if json_instruction:
                         messages = _inject_json_instruction(messages, json_instruction)
+                    elif "response_format" not in merged_ct_kwargs:
+                        template_rf = _template_response_format(
+                            engine,
+                            response_format=rf,
+                        )
+                        if template_rf is not None:
+                            merged_ct_kwargs["response_format"] = template_rf
             else:
                 compiled_grammar = None
 

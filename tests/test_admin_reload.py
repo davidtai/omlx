@@ -564,3 +564,22 @@ def test_global_settings_reports_initial_settings_pending(monkeypatch, tmp_path)
 
     assert result["settings_pending"] == ["model-a"]
     assert result["settings_error"] == "Permission denied"
+
+
+def test_model_dirs_change_after_empty_start_selects_default(tmp_path, monkeypatch):
+    _, state, _ = _default_model_client(tmp_path, monkeypatch, None)
+    state.engine_pool._entries.clear()
+
+    asyncio.run(admin_routes._apply_model_dirs_runtime([str(tmp_path / "models")]))
+
+    assert state.default_model == "model-a"
+
+
+def test_cleared_default_stays_cleared_after_a_download(tmp_path, monkeypatch):
+    client, state, _ = _default_model_client(tmp_path, monkeypatch, "model-a", True)
+    off = client.put("/admin/api/models/model-a/settings", json={"is_default": False})
+    assert off.status_code == 200
+
+    asyncio.run(omlx.server._refresh_models_after_download())
+
+    assert state.default_model is None
