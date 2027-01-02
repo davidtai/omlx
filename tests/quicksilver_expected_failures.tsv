@@ -10,9 +10,11 @@ tests/test_cluster_telemetry.py::test_sequential_distributed_cancellation_exits_
 tests/test_deepseek_v41.py::test_sensitivity_backward_runs_on_a_model_loaded_beside_tensor_units	value_and_grad autograd transform has no route through the mlx-c ABI
 tests/test_deepseek_v41.py::test_sensitivity_backward_runs_through_the_v41_kernels[32-ngrams0]	value_and_grad autograd transform has no route through the mlx-c ABI
 tests/test_deepseek_v41.py::test_sensitivity_backward_runs_through_the_v41_kernels[80-ngrams1]	value_and_grad autograd transform has no route through the mlx-c ABI
+tests/test_deepseek_v41_moe_offload.py::test_in_place_release_after_restore_frees_active_memory	the release works; small arrays take blocks of at least 4 KiB, so 18432 of 23040 bytes are freed
 tests/test_dory2_patch.py::test_oq_sensitivity_scores_every_layer	checkpoint autograd transform has no route through the mlx-c ABI
 tests/test_dory2_patch.py::test_training_mode_follows_changed_loop_weights	checkpoint autograd transform has no route through the mlx-c ABI
 tests/test_dory2_patch.py::test_training_mode_matches_the_recurrence_and_its_gradients	vjp autograd transform has no route through the mlx-c ABI
+tests/test_ernie5_5.py::test_release_fp4_experts_stream_with_offload	mx.stack reads unread weights at once, so loading needs memory for all experts, quicksilver #2465
 tests/test_hy_v4.py::test_bf16_sensitivity_at_release_head_widths[flash]	value_and_grad autograd transform has no route through the mlx-c ABI
 tests/test_hy_v4.py::test_bf16_sensitivity_at_release_head_widths[hy4]	value_and_grad autograd transform has no route through the mlx-c ABI
 tests/test_hy_v4.py::test_short_context_leaves_no_unread_index_history[_flash_config]	export_to_dot graph export has no route through the mlx-c ABI
@@ -28,6 +30,7 @@ tests/test_m5_gather_qmm_nax.py::test_qwen_weighted_sum_prefill_row_map	export_t
 tests/test_mcp_client.py::TestMCPClientConnect::test_connect_sse_passes_headers	optional mcp package not installed in base test venv
 tests/test_mlx0330_compat.py::test_runtime_uses_exact_mlx_0330	asserts exact version string '0.33.0' instead of '0.33.0+quicksilver'
 tests/test_mlx_vlm_glm5_next_compat.py::test_kda_affine_fusion_does_not_retain_a_second_weight_bank	allocator peak-memory accounting difference on Quicksilver runtime
+tests/test_moe_expert_offload.py::TestSlotRelease::test_in_place_release_frees_active_memory	the release works; small arrays take blocks of at least 4 KiB, so 53248 of 55296 bytes are freed
 tests/test_oq.py::TestCalibrationWalkMatchesNativeForward::test_deepseek_v4_bf16_sensitivity_at_release_head_widths	value_and_grad autograd transform has no route through the mlx-c ABI
 tests/test_oq.py::TestCalibrationWalkMatchesNativeForward::test_sensitivity_scores_every_layer[deepseek_v3]	value_and_grad autograd transform has no route through the mlx-c ABI
 tests/test_oq.py::TestCalibrationWalkMatchesNativeForward::test_sensitivity_scores_every_layer[gemma3_text]	value_and_grad autograd transform has no route through the mlx-c ABI

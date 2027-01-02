@@ -415,7 +415,11 @@ def _record_eager_and_compiled_decode_verify(
 ) -> tuple[mx.array, mx.array]:
     """Record both eager first-call and compiled steady-state `_verify_gdp` steps."""
     armed = int(qwen35_verify_qmm._is_armed())
-    gdp_layers = [lyr for lyr in lm.model.layers if lyr.is_linear_attention]
+    # MoE layers run in stages and are never compiled.
+    gdp_layers = [
+        lyr for lyr in lm.model.layers if lyr.is_linear_attention and not lyr.spec.is_moe
+    ]
+    assert gdp_layers
 
     m1_ids = mx.array([[next_tok]], dtype=mx.int32)
     c_m1_eager = _clone_caches(caches)
