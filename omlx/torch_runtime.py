@@ -38,6 +38,7 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
 from ._version import __version__
+from .utils.json_store import read_json_object
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +113,15 @@ def _write_json(path: Path, data: dict) -> None:
         out.flush()
         os.fsync(out.fileno())
     os.replace(pending, path)
+
+
+def _read_state(path: Path) -> dict:
+    """The JSON object in ``path``, or {} when it is missing or damaged."""
+    try:
+        return read_json_object(path)
+    except (OSError, ValueError) as exc:
+        logger.warning("Ignoring a damaged runtime file: %s", exc)
+        return {}
 
 
 def _folder_size(path: Path) -> int:
@@ -202,7 +212,7 @@ class TorchRuntime(_Download):
             status["state"] = "installing"
         elif self.installed():
             status["state"] = "installed"
-            status["size_bytes"] = json.loads(self._marker.read_text())["size_bytes"]
+            status["size_bytes"] = _read_state(self._marker).get("size_bytes")
         elif self._error:
             status["state"] = "error"
         return status
@@ -329,15 +339,17 @@ class LatestTransformers(_Download):
         return f"oMLX {__version__}, transformers {self.bundled_version()}"
 
     def installed(self) -> dict | None:
-        """The newest download, which passed the import check."""
+        """The newest download, which passed the import check. A download with
+        a damaged marker does not count."""
         markers = sorted(
             self.root.glob("transformers-*/installed.json"),
             key=lambda marker: marker.stat().st_mtime,
         )
-        return json.loads(markers[-1].read_text()) if markers else None
+        installed = _read_state(markers[-1]) if markers else {}
+        return installed if installed.get("version") else None
 
     def _boot_record(self) -> dict:
-        return json.loads(self._boot.read_text()) if self._boot.is_file() else {}
+        return _read_state(self._boot)
 
     def status(self) -> dict:
         """State for the admin API: not_installed, installing, installed or error."""
@@ -415,7 +427,7 @@ class LatestTransformers(_Download):
         self._download_bytes = 0
         version, wheels, packages = self._resolve(version)
         target = self._folder(version)
-        if (target / "installed.json").is_file():
+        if _read_state(target / "installed.json").get("version"):
             return
         self._download_bytes = sum(wheel.size for wheel in wheels)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -488,7 +500,7 @@ class LatestTransformers(_Download):
         boot = self._boot_record()
         if boot.get("state") == "pending":
             return self._fail(
-                f"oMLX could not start with transformers {boot['version']}, so it "
+                f"oMLX could not start with transformers {boot.get('version')}, so it "
                 f"went back to the bundled transformers {self.bundled_version()}. "
                 "Latest transformers is now off. The server log has the error."
             )
@@ -499,7 +511,7 @@ class LatestTransformers(_Download):
         self._prune(keep=folder)
         if not enabled:
             return ""
-        if installed["bundle"] != self._bundle_id():
+        if installed.get("bundle") != self._bundle_id():
             error = self._check(folder / "site-packages")
             if error:
                 shutil.rmtree(folder)

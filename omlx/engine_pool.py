@@ -5401,6 +5401,8 @@ class EnginePool:
                     "model_format": e.model_format,
                     "source_path": e.source_path,
                     "last_access": e.last_access if e.last_access > 0 else None,
+                    "load_failed": e.load_failed,
+                    "load_failure_message": e.load_failure_message,
                     "drafter_error": e.drafter_error,
                 }
             )

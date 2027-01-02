@@ -1898,11 +1898,17 @@ class TestEnginePoolAsync:
         assert entry is not None
         assert entry.load_failed is True
         assert "broken weights" in (entry.load_failure_message or "")
+        status = {model["id"]: model for model in pool.get_status()["models"]}
+        assert status["model-a"]["load_failed"] is True
+        assert "broken weights" in status["model-a"]["load_failure_message"]
 
         pool.discover_models(str(small_mock_model_dir))
         refreshed = pool.get_entry("model-a")
         assert refreshed is not None
         assert refreshed.load_failed is False
+        status = {model["id"]: model for model in pool.get_status()["models"]}
+        assert status["model-a"]["load_failed"] is False
+        assert status["model-a"]["load_failure_message"] is None
 
     @pytest.mark.asyncio
     async def test_metal_oom_load_failure_is_not_cached(self, pool_with_mock_engines):

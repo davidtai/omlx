@@ -2871,6 +2871,8 @@ async def list_models(is_admin: bool = Depends(require_admin)):
             "dflash_compatibility_reason": compat_reason,
             "mtp_compatible": mtp_compat_ok,
             "mtp_compatibility_reason": mtp_compat_reason,
+            "load_failed": bool(model_info.get("load_failed")),
+            "load_failure_message": model_info.get("load_failure_message"),
             "drafter_error": model_info.get("drafter_error"),
             "moe_expert_offload_supported": moe_offload_supported,
             "moe_offload_allows_mtp": (
