@@ -50,7 +50,8 @@ MOE_OFFLOAD_MTP_MODEL_TYPES = (
     "mistral_large5",
 )
 
-QWEN4_EXP_MODEL_TYPES = frozenset({"qwen4_exp", "qwen4_moe"})
+QWEN4_EXP_MODEL_TYPES = frozenset({"qwen4_exp", "qwen4_moe", "agnes_pro"})
+LINEAR_ATTENTION_LAYER_TYPES = frozenset({"linear_attention", "agnes_delta_attention"})
 
 
 def is_qwen4_exp_model_type(model_type: str | None) -> bool:
@@ -501,6 +502,15 @@ def _put_model_settings(records: dict, old: dict, new: dict) -> None:
             **settings.to_dict(),
         }
     _put_entries(records, old, saved)
+    # Once a record that failed to load is repaired, it must not take back the
+    # default or an alias that another model got in the meantime. An alias goes to
+    # the first model that has it, so these records move to the end.
+    has_default = any(settings.is_default for settings in new.values())
+    for model_id in [name for name in records if name not in new]:
+        record = records.pop(model_id)
+        if has_default and isinstance(record, dict):
+            record.pop("is_default", None)
+        records[model_id] = record
 
 
 def _put_profiles(records: dict, old: dict, new: dict) -> None:
@@ -1060,9 +1070,10 @@ class ModelSettings:
         # Get valid field names
         valid_fields = {f.name for f in fields(cls)}
 
-        # Filter to only valid keys
         filtered_data = {
-            k: v for k, v in rename_legacy_fields(data).items() if k in valid_fields
+            k: copy.deepcopy(v)
+            for k, v in rename_legacy_fields(data).items()
+            if k in valid_fields
         }
 
         return cls(**filtered_data)
@@ -1100,6 +1111,8 @@ class ModelSettingsManager:
         self.templates_file = self.base_path / "global_templates.json"
         self._lock = threading.Lock()
         self._settings: Dict[str, ModelSettings] = {}
+        # Models whose saved record failed to load. The record stays in the file.
+        self._unloaded: set[str] = set()
         # The user turned the default model off, so none is selected for them.
         self.default_model_off = False
         self._profiles: Dict[str, Dict[str, Dict[str, Any]]] = {}
@@ -1183,6 +1196,7 @@ class ModelSettingsManager:
         with self._lock:
             data, _ = self._read_store(self.settings_file, _MODEL_STORE)
             settings = {}
+            unloaded = set()
             for model_id, record in data["models"].items():
                 try:
                     settings[model_id] = self._load_model_settings(model_id, record)
@@ -1190,7 +1204,9 @@ class ModelSettingsManager:
                     logger.warning(
                         f"Failed to load settings for model '{model_id}': {e}"
                     )
+                    unloaded.add(model_id)
             self._settings = settings
+            self._unloaded = unloaded
             self.default_model_off = data.get("default_model_off") is True
             logger.info(f"Loaded settings for {len(settings)} models")
 
@@ -1236,12 +1252,14 @@ class ModelSettingsManager:
         profiles: dict[str, dict[str, dict]] | None = None,
         templates: dict[str, dict] | None = None,
         default_model_off: bool | None = None,
+        deleted: str | None = None,
     ) -> None:
         """Save what differs in the given maps, then use them.
 
         Entries are compared by identity, so callers replace an entry and never
-        edit it in place. When a save fails, no file and no map has changed.
-        Must be called while holding the lock.
+        edit it in place. ``deleted`` also removes a settings record that is in
+        no map because it failed to load. When a save fails, no file and no map
+        has changed. Must be called while holding the lock.
         """
         changes = [
             (path, store, old, new)
@@ -1264,6 +1282,7 @@ class ModelSettingsManager:
                     store.open(data)
                     store.put(data[store.key], saved, new)
                     if store is _MODEL_STORE:
+                        data["models"].pop(deleted, None)
                         data.pop("default_model_off", None)
                         if default_model_off:
                             data["default_model_off"] = True
@@ -1427,14 +1446,15 @@ class ModelSettingsManager:
         """
         with self._lock:
             settings = profiles = None
-            if model_id in self._settings:
+            if model_id in self._settings or model_id in self._unloaded:
                 settings = self._settings.copy()
-                del settings[model_id]
+                settings.pop(model_id, None)
             if model_id in self._profiles:
                 profiles = self._with_profiles(model_id, {})
             if settings is None and profiles is None:
                 return False
-            self._commit(settings=settings, profiles=profiles)
+            self._commit(settings=settings, profiles=profiles, deleted=model_id)
+            self._unloaded.discard(model_id)
             logger.info(f"Deleted settings for model '{model_id}'")
             return True
 

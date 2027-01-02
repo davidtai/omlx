@@ -1465,6 +1465,7 @@ class TestMetalWiredLimit:
         # balanced @ 48 GB => static_ceiling = 48 - 3.84 GB
         static = 48 * 1024**3 - tier_reserve_bytes("balanced", 48 * 1024**3)
         mock_mx.set_wired_limit.assert_called_once_with(static)
+        assert enforcer.wired_limit_applied
         # Stored value is the desired ceiling (not the post-clamp value)
         # so the admin UI can detect a kernel cap that's below the
         # request and surface the sysctl-raise hint.
@@ -1525,6 +1526,7 @@ class TestMetalWiredLimit:
         # still clamps to the 128 GB effective cap, but MLX's wired limit is
         # left untouched.
         mock_mx.set_wired_limit.assert_not_called()
+        assert not enforcer.wired_limit_applied
         total = 512 * 1024**3
         expected = (total - total // 20) // (1024**2) * 1024**2
         assert enforcer._metal_wired_limit_request == expected
@@ -1550,6 +1552,7 @@ class TestMetalWiredLimit:
         ):
             mock_mx.set_wired_limit.side_effect = RuntimeError("unsupported")
             enforcer.start()  # must not raise
+        assert not enforcer.wired_limit_applied
         # We store the desired static_ceiling even when the call fails,
         # so the admin UI can still surface a warning.
         static = 48 * 1024**3 - tier_reserve_bytes("balanced", 48 * 1024**3)

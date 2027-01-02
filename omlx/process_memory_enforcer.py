@@ -499,6 +499,8 @@ class ProcessMemoryEnforcer:
         # or the call failed). Used by the admin dashboard to surface a
         # warning when the kernel iogpu.wired_limit_mb is below this.
         self._metal_wired_limit_request: int = 0
+        # Whether start() set MLX's wired limit. A model load sets it otherwise.
+        self.wired_limit_applied: bool = False
         # Cached Metal cap. The poll loop re-reads it at most every
         # _METAL_CAP_RESAMPLE_INTERVAL_S.
         self._effective_metal_cap_bytes: int | None = None
@@ -636,6 +638,7 @@ class ProcessMemoryEnforcer:
             # clamping keeps the banner from telling users to wire nearly
             # all of physical RAM (#2184).
             self._metal_wired_limit_request = _wired_limit_suggestion_bytes(target)
+            self.wired_limit_applied = applied > 0
             if applied > 0:
                 logger.info(
                     "Metal wired limit raised: %s -> %s "

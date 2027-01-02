@@ -1,6 +1,6 @@
 package:
   name: omlx
-  version: 0.8.12
+  version: 0.8.13
   publish: true
   kind: lib
   license: Apache-2.0

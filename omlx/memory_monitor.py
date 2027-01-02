@@ -694,7 +694,9 @@ class MemoryMonitor:
 
         return total
 
-    def estimate_prompt_kv_bytes(self, num_tokens: int) -> float:
+    def estimate_prompt_kv_bytes(
+        self, num_tokens: int, *, chunk_tokens: int | None = None
+    ) -> float:
         """
         Estimate KV cache memory for a prompt of given length.
 
@@ -703,6 +705,8 @@ class MemoryMonitor:
 
         Args:
             num_tokens: Number of prompt tokens.
+            chunk_tokens: Tokens a sliding-window layer of a model profile may
+                hold beyond its window. Defaults to num_tokens.
 
         Returns:
             Estimated KV cache memory in bytes.
@@ -710,7 +714,7 @@ class MemoryMonitor:
         if self._prefill_memory_profile is not None:
             return self._prefill_memory_profile.estimate_resident_kv_bytes(
                 num_tokens,
-                chunk_tokens=max(int(num_tokens), 1),
+                chunk_tokens=max(int(chunk_tokens or num_tokens), 1),
             )
 
         # A genuine 0 means the model has no full-attention KVCache layers.

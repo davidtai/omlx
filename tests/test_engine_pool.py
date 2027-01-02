@@ -1793,6 +1793,31 @@ class TestEnginePoolAsync:
         assert pool.current_model_memory > 0
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("guard_applied", "expected"),
+        [(None, ["wire", "load"]), (False, ["wire", "load"]), (True, ["load"])],
+    )
+    async def test_wired_limit_is_set_before_weights_load_unless_the_guard_did(
+        self, pool_with_mock_engines, monkeypatch, guard_applied, expected
+    ):
+        if guard_applied is not None:
+            pool_with_mock_engines._process_memory_enforcer = MagicMock(
+                wired_limit_applied=guard_applied
+            )
+        order = []
+        monkeypatch.setattr(
+            "omlx.engine_pool.maybe_set_recommended_wired_limit",
+            lambda: order.append("wire"),
+        )
+        mock_engine = MagicMock(stop=AsyncMock())
+        mock_engine.start = AsyncMock(side_effect=lambda: order.append("load"))
+
+        with patch("omlx.engine_pool.BatchedEngine", return_value=mock_engine):
+            await pool_with_mock_engines.get_engine("model-a")
+
+        assert order == expected
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("startup_fails", [False, True])
     async def test_cancelled_startup_drains_loader_before_stopping(
         self, pool_with_mock_engines, startup_fails
