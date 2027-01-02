@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import errno
 import hashlib
 import json
 import shutil
@@ -297,6 +298,48 @@ def test_start_that_did_not_finish_switches_latest_off_with_the_reason(tmp_path,
     retried.finish_boot()
     assert LatestTransformers(base).activate(True) == ""
     assert LatestTransformers(base).status()["failure"] == ""
+
+
+def test_a_download_with_a_damaged_marker_can_be_downloaded_again(
+    tmp_path, pypi, wheels
+):
+    pypi("transformers", "9.0", {"transformers/__init__.py": ""})
+    latest = LatestTransformers(tmp_path / "base")
+    latest.install()
+    (latest.root / "transformers-9.0" / "installed.json").write_text("{not json")
+    assert latest.status()["state"] == "not_installed"
+
+    latest.install()
+
+    assert latest.status()["state"] == "installed"
+    torch = TorchRuntime(tmp_path / "base")
+    torch.install()
+    torch._marker.write_text("{not json")
+    assert torch.status()["state"] == "installed"
+    assert torch.status()["size_bytes"] is None
+
+
+def test_a_full_disk_starts_with_the_bundled_transformers(
+    tmp_path, pypi, monkeypatch, capsys
+):
+    pypi("transformers", "9.0", {"transformers/__init__.py": ""})
+    settings = GlobalSettings(base_path=tmp_path / "base")
+    settings.integrations.latest_transformers_enabled = True
+    latest = latest_transformers(settings.base_path)
+    latest.install()
+    path = list(sys.path)
+
+    def full_disk(target, data):
+        raise OSError(errno.ENOSPC, "No space left on device", str(target))
+
+    monkeypatch.setattr(runtime_module, "_write_json", full_disk)
+
+    assert _activate_runtimes(settings) == ""
+
+    assert sys.path == path
+    assert latest.active_path is None
+    assert settings.integrations.latest_transformers_enabled
+    assert "No space left on device" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])

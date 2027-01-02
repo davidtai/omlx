@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import stat
+import sys
 from contextlib import contextmanager
 
 import pytest
@@ -14,11 +15,12 @@ from fastapi import HTTPException
 from omlx import server, server_metrics
 from omlx.admin import routes as admin_routes
 from omlx.api.responses_utils import ResponseStore
-from omlx.cli import _limit_unprotected_network_address
+from omlx.cli import _activate_runtimes, _limit_unprotected_network_address
 from omlx.cluster.pairing import DEVICE_SCHEMA_VERSION, KEY_SCHEMA_VERSION
 from omlx.cluster.registry import REGISTRY_SCHEMA_VERSION
 from omlx.server_metrics import ServerMetrics
 from omlx.settings import GlobalSettings
+from omlx.torch_runtime import latest_transformers
 
 needs_permissions = pytest.mark.skipif(
     os.geteuid() == 0, reason="root can write to a locked folder"
@@ -92,6 +94,26 @@ def test_the_server_starts_with_damaged_files(base, tmp_path, content):
     _start(base, tmp_path)
 
     assert server.get_server_state().settings_manager.get_all_settings() == {}
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize(
+    "content", [b"{not json", b"[]", b'"text"', b"null", b"\xff", b"{}"]
+)
+def test_damaged_runtime_files_do_not_stop_the_start(base, content, enabled):
+    runtimes = base / "runtimes"
+    (runtimes / "transformers-9.0").mkdir(parents=True)
+    (runtimes / "transformers-boot.json").write_bytes(content)
+    (runtimes / "transformers-9.0" / "installed.json").write_bytes(content)
+    settings = GlobalSettings.load(base_path=str(base))
+    settings.integrations.latest_transformers_enabled = enabled
+    path = list(sys.path)
+
+    assert _activate_runtimes(settings) == ""
+
+    assert sys.path == path
+    status = latest_transformers(settings.base_path).status()
+    assert (status["state"], status["failure"]) == ("not_installed", "")
 
 
 def test_the_server_starts_with_damaged_cluster_records(base, tmp_path, caplog):

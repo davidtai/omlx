@@ -22,6 +22,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
 import pytest
+import requests
 import uvicorn
 
 from omlx import cli
@@ -1172,6 +1173,86 @@ class TestLaunchCommandFunction:
         requests_get.assert_not_called()
         integration.launch.assert_not_called()
         assert "not enabled" in capsys.readouterr().out
+
+    @staticmethod
+    def _launch_with_health(health):
+        from omlx.cli import launch_command
+
+        integration = MagicMock()
+        integration.display_name = "Codex"
+        integration.is_installed.return_value = True
+        integration.requires_model_selection = False
+        settings = MagicMock()
+        settings.server.host = "127.0.0.1"
+        settings.server.port = 8000
+        settings.tls.enabled = False
+        settings.claude_code = None
+        args = argparse.Namespace(
+            tool="codex",
+            host=None,
+            port=None,
+            api_key="test-key",
+            model="model-a",
+            tools_profile="coding",
+        )
+        status = MagicMock()
+        status.ok = True
+        status.json.return_value = {"models": []}
+        with (
+            patch("requests.get", side_effect=[health, status]),
+            patch("omlx.integrations.get_integration", return_value=integration),
+            patch("omlx.settings.GlobalSettings.load", return_value=settings),
+        ):
+            launch_command(args)
+        return integration
+
+    @staticmethod
+    def _health_response(status_code, body):
+        response = requests.Response()
+        response.status_code = status_code
+        response._content = json.dumps(body).encode()
+        return response
+
+    def test_launch_goes_on_while_the_server_loads_its_pinned_models(self, capsys):
+        body = {"status": "loading", "default_model": "model-a", "pid": 7}
+
+        integration = self._launch_with_health(self._health_response(503, body))
+
+        out = capsys.readouterr().out
+        assert "still loading its pinned models" in out
+        assert "not running" not in out
+        assert integration.launch.call_args.args[0].default_model == "model-a"
+
+    @pytest.mark.parametrize("body", [{"status": "loading"}, [], {"pid": 7}])
+    def test_launch_refuses_a_503_that_is_not_omlx_loading(self, capsys, body):
+        with pytest.raises(SystemExit):
+            self._launch_with_health(self._health_response(503, body))
+
+        out = capsys.readouterr().out
+        assert "did not pass its health check: 503" in out
+        assert "not running" not in out
+
+    @pytest.mark.parametrize(
+        "program, background, hint",
+        [
+            ("0mlx", False, "0mlx serve"),
+            ("0mlx", True, "0mlx start"),
+            ("omlx", False, "omlx serve"),
+        ],
+    )
+    def test_launch_names_the_start_command_of_this_install(
+        self, capsys, monkeypatch, program, background, hint
+    ):
+        monkeypatch.setattr(sys, "argv", [f"/some/bin/{program}", "launch", "codex"])
+        with (
+            patch("omlx.utils.install.is_homebrew", return_value=background),
+            pytest.raises(SystemExit),
+        ):
+            self._launch_with_health(requests.ConnectionError("refused"))
+
+        out = capsys.readouterr().out
+        assert "oMLX server is not running at http://127.0.0.1:8000" in out
+        assert f"Start the server first: {hint}\n" in out
 
 
 class TestLaunchArgvParsing:

@@ -155,7 +155,11 @@ def _post_startup_notice(message: str) -> None:
 
 def _activate_runtimes(settings) -> str:
     latest = latest_transformers(settings.base_path)
-    failure = latest.activate(settings.integrations.latest_transformers_enabled)
+    try:
+        failure = latest.activate(settings.integrations.latest_transformers_enabled)
+    except OSError as e:
+        print(f"Warning: this start uses the bundled transformers: {e}", flush=True)
+        failure = ""
     if failure:
         try:
             settings.update({"integrations.latest_transformers_enabled": False})
@@ -605,6 +609,14 @@ def serve_command(args):
             sock.close()
 
 
+def _start_hint() -> str:
+    from .utils.install import get_cli_command_prefix, is_app_bundle, is_homebrew
+
+    name = Path(sys.argv[0]).name
+    command = name if name == "0mlx" else get_cli_command_prefix()
+    return f"{command} {'start' if is_app_bundle() or is_homebrew() else 'serve'}"
+
+
 def launch_command(args, extra_args: list[str] | None = None):
     """Launch an external tool integrated with oMLX.
 
@@ -662,10 +674,19 @@ def launch_command(args, extra_args: list[str] | None = None):
     # Check if oMLX server is running
     try:
         resp = requests.get(f"{base_url}/health", timeout=3)
-        resp.raise_for_status()
-    except Exception:
+        if (
+            resp.status_code == 503
+            and (_omlx_health(resp.content) or {}).get("status") == "loading"
+        ):
+            print("oMLX is still loading its pinned models. Requests wait for them.")
+        else:
+            resp.raise_for_status()
+    except requests.ConnectionError:
         print(f"oMLX server is not running at {base_url}")
-        print("Start the server first: omlx start")
+        print(f"Start the server first: {_start_hint()}")
+        sys.exit(1)
+    except requests.RequestException as exc:
+        print(f"The server at {base_url} did not pass its health check: {exc}")
         sys.exit(1)
     try:
         default_model = _optional_str(resp.json().get("default_model")) or ""
@@ -920,6 +941,17 @@ def _wait_app_control_state(states: set[str], timeout: float) -> dict:
     return last
 
 
+def _omlx_health(body: bytes) -> dict | None:
+    """The answer of /health, or None when another service sent ``body``."""
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return None
+    if isinstance(payload, dict) and isinstance(payload.get("pid"), int):
+        return payload
+    return None
+
+
 def _probe_omlx_health(host: str, port: int, timeout: float):
     conn = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
@@ -933,11 +965,7 @@ def _probe_omlx_health(host: str, port: int, timeout: float):
     finally:
         conn.close()
 
-    try:
-        payload = json.loads(body)
-    except ValueError:
-        payload = None
-    if isinstance(payload, dict) and isinstance(payload.get("pid"), int):
+    if (payload := _omlx_health(body)) is not None:
         return "running", payload
     return "unknown", f"HTTP {response.status} from a service that is not oMLX"
 
